@@ -1,5 +1,4 @@
-(* The Intel 8080 in Hardcaml: all 256 opcodes, with I/O. The exceptions are HOLD and INT, which stop the
-   core in a fault state that says why; the interrupt-acknowledge cycles and HLDA are not built.
+(* The Intel 8080 in Hardcaml: all 256 opcodes, with I/O, HOLD/HLDA and INT/INTA.
 
    One enabled clock cycle is one T-state (K2). The pins are a function of the state registers only
    (Moore), so the values seen in the cycle that ends T-state k are the pins of T-state k together with
@@ -12,6 +11,7 @@
    registers that effect has just written. *)
 open Hardcaml
 open Signal
+module A = Alu.Make (Signal)
 
 module I = struct
   type 'a t = {
@@ -56,8 +56,6 @@ module O = struct
     cycle : 'a; [@bits 3]
     accept : 'a;  (** a bus transfer is accepted in this T-state (T3, or the first TWH) *)
     opcode : 'a; [@bits 8]  (** the last opcode accepted *)
-    trap : 'a;
-    trap_cause : 'a; [@bits 2]
   }
   [@@deriving hardcaml]
 end
@@ -70,23 +68,27 @@ let tw = 3
 let t3 = 4
 let t4 = 5
 let twh = 6
-let fault = 7
-
-(* trap causes *)
-let cause_input = 2
+let thold = 7
 let reset_flags = 0x02
-let parity x = ~:(List.fold_left ( ^: ) gnd (bits_msb x))
-let is_zero x = x ==:. 0
 
 let create (i : _ I.t) =
-  let spec = Reg_spec.create ~clock:i.clock () in
-  let reg w = Always.Variable.reg ~enable:i.tick ~width:w spec in
+  (* RESET is the synchronous clear of every register: it does not wait for [tick] *)
+  let spec = Reg_spec.create ~clock:i.clock ~clear:i.rst_in () in
+  let reg ?clear_to w =
+    let spec =
+      match clear_to with
+      | None -> spec
+      | Some v -> Reg_spec.override spec ~clear_to:(of_int ~width:w v)
+    in
+    Always.Variable.reg ~enable:i.tick ~width:w spec
+  in
   let t = reg 3 and cyc = reg 3 and xc = reg 4 and addr = reg 16 in
   let pc = reg 16 and sp = reg 16 and wz = reg 16 in
-  let ir = reg 8 and dlat = reg 8 and tmp = reg 8 and flags = reg 8 in
+  let ir = reg 8 and dlat = reg 8 and tmp = reg 8 and flags = reg ~clear_to:reset_flags 8 in
   let ra = reg 8 and rb = reg 8 and rc = reg 8 and rd = reg 8 and re = reg 8 in
   let rh = reg 8 and rl = reg 8 in
-  let inte = reg 1 and first_twh = reg 1 and cause = reg 2 in
+  let inte = reg 1 and first_twh = reg 1 in
+  let hlda = reg 1 and hacc = reg 1 and iack = reg 1 and from_halt = reg 1 and hexit = reg 2 in
   let v = Always.Variable.value in
   let in_t n = v t ==:. n in
   let irv = v ir and cycv = v cyc in
@@ -96,9 +98,18 @@ let create (i : _ I.t) =
       (List.init Plan.max_cycles (fun k ->
            mux irv (List.init 256 (fun op -> of_int ~width (field op k)))))
   in
-  let status = rom ~width:8 (fun op k -> (Plan.cycle op k).status) in
+  let rom_status = rom ~width:8 (fun op k -> (Plan.cycle op k).status) in
   let len = rom ~width:4 (fun op k -> (Plan.cycle op k).len) in
   let src = rom ~width:3 (fun op k -> Plan.src_code (Plan.cycle op k).src) in
+  (* an instruction that INTA supplies: its fetch is the acknowledge cycle (23, or 2b out of a halt), its
+     other bytes come with 03, and PC does not move *)
+  let status =
+    let c = of_int ~width:8 in
+    mux2
+      (v iack &: (cycv ==:. 0))
+      (mux2 (v from_halt) (c 0x2b) (c 0x23))
+      (mux2 (v iack &: (rom_status ==:. 0x82) &: (src ==:. 0)) (c 0x03) rom_status)
+  in
   let last = rom ~width:1 (fun op k -> if Plan.is_last op k then 1 else 0) in
   (* what the opcode is; [&:], [|:] and [==:] share one precedence level, so every mix is bracketed *)
   let hi2 = irv.:[7, 6] and r3 = irv.:[2, 0] and d3 = irv.:[5, 3] and rp = irv.:[5, 4] in
@@ -147,47 +158,16 @@ let create (i : _ I.t) =
         when_ (sel ==:. 3) [ sp <-- value ];
       ]
   in
-  let flag n = (v flags).:[n, n] in
-  let fz = flag 6 and fs = flag 7 and fp = flag 2 and fc = flag 0 and fac = flag 4 in
-  let pack ~s ~z ~ac ~p ~c = concat_msb [ s; z; gnd; ac; gnd; p; vdd; c ] in
-  let flags_of res ~ac ~c = pack ~s:res.:[7, 7] ~z:(is_zero res) ~ac ~p:(parity res) ~c in
+  let f = A.unpack (v flags) in
+  let fz = f.z and fs = f.s and fp = f.p and fc = f.c and fac = f.ac in
   let cond = mux d3 [ ~:fz; fz; ~:fc; fc; ~:fp; fp; ~:fs; fs ] in
-  (* the ALU: ADD ADC SUB SBB ANA XRA ORA CMP, the bits 5..3 of the opcode *)
+  (* the arithmetic ({!Alu}); operand 6 is the byte just read, an immediate included *)
   let a = v ra in
-  let y = mux2 is_alu_i (v dlat) (get8 r3) in
-  let alu_sub = d_is 2 ||: d_is 3 ||: d_is 7 in
-  let alu_logic = d_is 4 ||: d_is 5 ||: d_is 6 in
-  let cin = mux d3 [ gnd; fc; vdd; ~:fc; gnd; gnd; gnd; vdd ] in
-  let yin = mux2 alu_sub ~:y y in
-  let sum9 = uresize a 9 +: uresize yin 9 +: uresize cin 9 in
-  let sum = sum9.:[7, 0] in
-  let sum_ac = a.:[4, 4] ^: yin.:[4, 4] ^: sum.:[4, 4] in
-  let sum_c = mux2 alu_sub ~:(sum9.:[8, 8]) sum9.:[8, 8] in
-  let alu_res = mux d3 [ sum; sum; sum; sum; a &: y; a ^: y; a |: y; sum ] in
-  let alu_ac = mux2 (d_is 4) (a.:[3, 3] |: y.:[3, 3]) (mux2 alu_logic gnd sum_ac) in
-  let alu_c = mux2 alu_logic gnd sum_c in
-  let alu_flags = flags_of alu_res ~ac:alu_ac ~c:alu_c in
-  (* INR and DCR, on the register named by bits 5..3 or the byte just read *)
-  let incdec_src = get8 d3 in
-  let incdec_res = mux2 (r_is 4) (incdec_src +:. 1) (incdec_src -:. 1) in
-  let incdec_ac = mux2 (r_is 4) (incdec_src.:[3, 0] ==:. 0xf) ~:(incdec_src.:[3, 0] ==:. 0) in
-  let incdec_flags = flags_of incdec_res ~ac:incdec_ac ~c:fc in
-  (* RLC RRC RAL RAR *)
-  let left_c = a.:[7, 7] and right_c = a.:[0, 0] in
-  let rot_res =
-    mux d3.:[1, 0] [ a.:[6, 0] @: left_c; right_c @: a.:[7, 1]; a.:[6, 0] @: fc; fc @: a.:[7, 1] ]
-  in
-  let rot_c = mux d3.:[1, 0] [ left_c; right_c; left_c; right_c ] in
-  (* DAA *)
-  let lo_adj = a.:[3, 0] >:. 9 ||: fac and hi_adj = a >:. 0x99 ||: fc in
-  let daa_cor =
-    mux2 hi_adj
-      (mux2 lo_adj (of_int ~width:8 0x66) (of_int ~width:8 0x60))
-      (mux2 lo_adj (of_int ~width:8 0x06) (zero 8))
-  in
-  let daa_res = a +: daa_cor in
-  let daa_ac = (uresize a.:[3, 0] 5 +: uresize daa_cor.:[3, 0] 5).:[4, 4] in
-  let daa_flags = flags_of daa_res ~ac:daa_ac ~c:hi_adj in
+  let alu_res, alu_f = A.alu ~op:d3 ~a ~y:(get8 r3) ~c:fc in
+  let incdec_res, incdec_f = A.incdec ~dec:(r_is 5) ~x:(get8 d3) ~c:fc in
+  let rot_res, rot_c = A.rotate ~op:d3.:[1, 0] ~a ~c:fc in
+  let daa_res, daa_f = A.daa ~a ~ac:fac ~c:fc in
+  let alu_flags = A.pack alu_f and incdec_flags = A.pack incdec_f and daa_flags = A.pack daa_f in
   let dad17 = uresize hl 17 +: uresize (get_pair rp) 17 in
   (* what a write cycle puts on the data bus *)
   let push_hi = mux rp [ v rb; v rd; v rh; v ra ]
@@ -219,24 +199,64 @@ let create (i : _ I.t) =
   let early_end = is_rcc &&: cyc_is 0 ||: (is_ccc &&: cyc_is 2) &&: ~:cond in
   let finished = last ||: early_end in
   let fin = in_t t3 &&: (len ==:. 3) ||: (in_t t4 &&: (v xc ==:. 0)) in
+  (* HOLD is taken in T2 (or the last Tw) of a cycle: HLDA rises with T3 of a read and after T3 of a
+     write, the cycle runs to its end and the core then idles in [thold] until HOLD falls. HLDA follows
+     a HOLD that falls earlier, and the core goes on. *)
+  let hold_track =
+    Always.[ when_ (v hacc) [ hlda <-- i.hold; when_ ~:(i.hold) [ hacc <--. 0 ] ] ]
+  in
+  (* INT is sampled in the last T-state of an instruction, not after EI or DI and not while a HOLD is
+     being acknowledged *)
+  let int_take = i.int_req &&: v inte &&: ~:(is_ei ||: is_di) &&: ~:(v hacc) in
   let advance =
-    Always.[ when_ fin [ t <--. t1; if_ finished [ cyc <--. 0 ] [ cyc <-- cycv +:. 1 ] ] ]
+    Always.
+      [
+        when_ fin
+          [
+            if_ (v hacc &&: i.hold) [ t <--. thold ] [ t <--. t1 ];
+            if_ finished
+              [ cyc <--. 0; iack <-- int_take; from_halt <--. 0; when_ int_take [ inte <--. 0 ] ]
+              [ cyc <-- cycv +:. 1 ];
+          ];
+      ]
+  in
+  (* halted: HLDA follows HOLD; an INT with INTE set ends the halt two T-states later with an
+     acknowledge cycle *)
+  let halted =
+    Always.
+      [
+        hlda <-- i.hold;
+        if_
+          (v hexit ==:. 0)
+          [ when_ (i.int_req &&: v inte &&: ~:(v hlda)) [ hexit <--. 1 ] ]
+          [
+            if_
+              (v hexit ==:. 1)
+              [ hexit <--. 2 ]
+              [ hexit <--. 0; t <--. t1; cyc <--. 0; iack <--. 1; from_halt <--. 1; inte <--. 0 ];
+          ];
+      ]
   in
   (* T2 and each Tw: READY decides between T3 and one more wait; the halt cycle ignores it *)
   let wait_state =
     Always.
       [
         if_ halt_cycle
-          [ t <--. twh; first_twh <--. 1 ]
+          ([ t <--. twh; first_twh <--. 1 ] @ halted)
           [
             if_ i.ready
-              [ t <--. t3; when_ rd_like [ dlat <-- i.di ]; when_ (cyc_is 0) [ ir <-- i.di ] ]
+              [
+                t <--. t3;
+                when_ rd_like [ dlat <-- i.di ];
+                when_ (cyc_is 0) [ ir <-- i.di ];
+                when_ i.hold [ hacc <--. 1; when_ rd_like [ hlda <--. 1 ] ];
+              ]
               [ t <--. tw ];
           ];
       ]
   in
-  let t3_state = Always.[ when_ (len <>:. 3) [ t <--. t4; xc <-- len -:. 4 ] ] in
-  let t4_state = Always.[ when_ (v xc <>:. 0) [ xc <-- v xc -:. 1 ] ] in
+  let t3_state = Always.[ when_ (len <>:. 3) [ t <--. t4; xc <-- len -:. 4 ]; proc hold_track ] in
+  let t4_state = Always.[ when_ (v xc <>:. 0) [ xc <-- v xc -:. 1 ]; proc hold_track ] in
   (* the effects of a cycle, in its last T-state *)
   let at n = fin &&: cyc_is n in
   let pc_next = v dlat @: (v wz).:[7, 0] in
@@ -245,7 +265,7 @@ let create (i : _ I.t) =
   let sp_pop = Always.[ sp <-- v sp +:. 1 ] and sp_push = Always.[ sp <-- v sp -:. 1 ] in
   let take = ~:(is_jcc ||: is_ccc) ||: cond in
   let wz16 = is_lxi ||: (is_ld_st &&: d3.:[2, 2]) ||: is_jcc ||: is_jmp ||: is_ccc ||: is_call in
-  let other_flags_unchanged ~c = pack ~s:fs ~z:fz ~ac:fac ~p:fp ~c in
+  let other_flags_unchanged ~c = A.pack { f with c } in
   let alu_now =
     at 0 &&: is_alu_r &&: ~:(r_is 6) ||: (at 1 &&: (is_alu_r &&: r_is 6 ||: is_alu_i))
   in
@@ -328,54 +348,24 @@ let create (i : _ I.t) =
   Always.(
     compile
       [
-        if_ i.rst_in
+        switch (v t)
           [
-            t <--. idle;
-            cyc <--. 0;
-            xc <--. 0;
-            addr <--. 0;
-            pc <--. 0;
-            sp <--. 0;
-            wz <--. 0;
-            ir <--. 0;
-            dlat <--. 0;
-            tmp <--. 0;
-            ra <--. 0;
-            rb <--. 0;
-            rc <--. 0;
-            rd <--. 0;
-            re <--. 0;
-            rh <--. 0;
-            rl <--. 0;
-            first_twh <--. 0;
-            cause <--. 0;
-            inte <--. 0;
-            flags <--. reset_flags;
-          ]
-          [
-            if_
-              (i.hold |: i.int_req &: ~:(in_t fault))
-              [ t <--. fault; cause <--. cause_input ]
+            (of_int ~width:3 idle, [ t <--. t1; cyc <--. 0 ]);
+            ( of_int ~width:3 t1,
               [
-                switch (v t)
-                  [
-                    (of_int ~width:3 idle, [ t <--. t1; cyc <--. 0 ]);
-                    ( of_int ~width:3 t1,
-                      [
-                        t <--. t2;
-                        addr <-- a_now;
-                        when_ (rd_like &: (src_sel ==:. 0)) [ pc <-- v pc +:. 1 ];
-                      ] );
-                    (of_int ~width:3 t2, wait_state);
-                    (of_int ~width:3 tw, wait_state);
-                    (of_int ~width:3 t3, t3_state);
-                    (of_int ~width:3 t4, t4_state);
-                    (of_int ~width:3 twh, [ first_twh <--. 0 ]);
-                  ];
-                proc advance;
-                proc effects;
-              ];
+                t <--. t2;
+                addr <-- a_now;
+                when_ (rd_like &: (src_sel ==:. 0) &: ~:(v iack)) [ pc <-- v pc +:. 1 ];
+              ] );
+            (of_int ~width:3 t2, wait_state);
+            (of_int ~width:3 tw, wait_state);
+            (of_int ~width:3 t3, t3_state);
+            (of_int ~width:3 t4, t4_state);
+            (of_int ~width:3 twh, (first_twh <--. 0) :: halted);
+            (of_int ~width:3 thold, [ when_ ~:(i.hold) [ t <--. t1; hlda <--. 0; hacc <--. 0 ] ]);
           ];
+        proc advance;
+        proc effects;
       ]);
   let sync = in_t t1 in
   let writing = wr_like &&: (in_t t2 ||: in_t tw ||: in_t t3) in
@@ -387,7 +377,7 @@ let create (i : _ I.t) =
     dbin = rd_like &&: (in_t t2 ||: in_t tw);
     wr_n = ~:(wr_like &&: (in_t tw ||: in_t t3));
     wait_ = in_t tw ||: in_t twh;
-    hlda = gnd;
+    hlda = v hlda;
     inte = v inte;
     sample = i.tick;
     acc = v ra;
@@ -406,6 +396,4 @@ let create (i : _ I.t) =
     cycle = v cyc;
     accept = in_t t3 ||: (in_t twh &&: (v first_twh ==:. 1));
     opcode = v ir;
-    trap = in_t fault;
-    trap_cause = v cause;
   }

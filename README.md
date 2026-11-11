@@ -55,16 +55,16 @@ The manifest format is in [observatory/docs/manifest.md](observatory/docs/manife
 ## The Hardcaml core (`local/`)
 
 `i8080_rtl` (library, `local/rtl`) and `i8080_rtl_run` (command): the 8080 in Hardcaml v0.17.1 with **all 256
-opcodes** and I/O, on one sequencing ROM built from `Plan`, the bus-visible machine cycles of each opcode.
-`HOLD` and `INT` are not built: they stop the core in a fault state with a `trap_cause`, nothing is silently
-ignored (no `INTA` cycle, no `HLDA`). One enabled cycle is one T-state (`tick`), the pins are a function of
+opcodes**, I/O, `HOLD`/`HLDA` and `INT`/`INTA`, on one sequencing ROM built from `Plan`, the bus-visible
+machine cycles of each opcode. One enabled cycle is one T-state (`tick`), the pins are a function of
 the state only, and the observation ports (`sample`, `acc`, `bc`.. `pc`, `wz`, the flags, `tstate`, `cycle`,
-`accept`, `opcode`, `trap`) carry the register and control state.
+`accept`, `opcode`) carry the register and control state.
 
 | Module | What it does |
 | --- | --- |
 | `Plan` | Per opcode: the machine cycles the pins show (status word, T-states, address source). DAD's idle cycles and the fifth state of PUSH, CALL, RST, Rcc and XTHL's last write are extra T-states of the cycle before, as on vm80a. Pure data, tested against Rivet's table. |
-| `Core` | The datapath and sequencer (`local/rtl/core.ml`): register file, ALU, flags, DAA, stack, calls. A cycle's effects happen in its last T-state. |
+| `Alu` | The arithmetic as functions over any `Comb.S`: the ALU, INR/DCR, the rotates, DAA and the flag byte. The core instantiates them on signals; the tests evaluate them on `Bits` for every input against Rivet's model. |
+| `Core` | The datapath and sequencer (`local/rtl/core.ml`): register file, ALU, flags, DAA, stack, calls, hold and interrupt acknowledge. A cycle's effects happen in its last T-state. |
 | `Stimulus` | The K4 stimulus schedule: `ready`, `hold`, `int`, `reset` from a sample or a machine cycle (`m5+1`), `io` bytes per port and `inta` bytes. |
 | `Harness` | Cyclesim around the core with 64 KiB of RAM and I/O ports: runs a program (optionally the K5 shim behind the release's boot preamble), stops at the halt cycle or after an OUT to a stop port, counts T-states (K2), records writes and OUTs and the K4 pin trace, and writes the `Vcd.wrap` waveform. |
 
@@ -89,17 +89,23 @@ make rtl-lockstep-test   # Rivet's seeded programs on the core, in lockstep with
 - `vm80a_sim` and the exerciser images come from the
   [devcontainer.retrocpu-tools](https://github.com/TheCBaH/devcontainer.retrocpu-tools) release named in
   `scripts/retrocpu.pin`, by tag and SHA-256 (`scripts/retrocpu-fetch.sh` refuses anything else). No
-  simulator, assembler or Verilator is built here.
+  simulator or assembler is built here; Icarus Verilog and Verilator are the image's Debian packages.
 
 ## Tests
 
-`make ci`: format check, build, unit tests (ppx_expect, no simulator needed; they include all 256 opcodes of the
-core, from three starting states, replayed in Rivet's model), `observe-test` (the
+`make ci`: format check, build, unit tests (ppx_expect, no simulator needed; they include every input of
+the core's ALU against Rivet's model and all 256 opcodes of the core, from three starting states, replayed in Rivet's model), `observe-test` (the
 MVI/STA/HLT fixtures against the K4 hand traces and the committed events, a manifest that names a missing
 path, `8080PRE` in lockstep with planted model bugs, byte-exact replay) and `lockstep-test` (24 seeded
 programs of 150 units under `vm80a_sim`, against the model; a planted bug must be caught), `rtl-test` (the Hardcaml
-core's fixtures, then `io-console` and `8080PRE` run on both cores: the same OUTs, T-states, bus transfers and
-instructions) and `rtl-lockstep-test` (the same seeded programs on the Hardcaml core).
+core's fixtures, then `io-console`, the interrupt fixtures, a HOLD schedule and `8080PRE` run on both cores: the
+same OUTs, T-states, bus transfers and instructions, and for HOLD and INT the same control pins in every T-state), `verilog-test` (the emitted Verilog under Icarus Verilog: the generated testbench replays the
+inputs of Cyclesim's runs and compares every output in every clock cycle) and `rtl-lockstep-test` (the same seeded programs on the Hardcaml core).
+
+`make exerciser-test` is not part of `make ci` (about half an hour of one core; the `exerciser` workflow runs
+it when the RTL changes): `8080EX1` on the emitted Verilog under Verilator, with the bench that
+`i8080_rtl_run verilog --bench` writes (RAM, the K5 shim, the console). 25 of 25 groups `OK` in 23,803,352,043
+T-states, the count of Rivet's model and of `vm80a_sim`.
 
 `observatory/lockstep-known.txt` lists the differences between the core and the model that were investigated;
 anything else stops the run.

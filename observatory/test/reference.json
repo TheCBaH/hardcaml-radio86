@@ -1,0 +1,256 @@
+{
+  "format": "i8080-observation-manifest/1",
+  "id": "reference",
+  "profile": "i8080a/1",
+  "description": "The bench layout of Synth, the synthetic waveform of the common tests: a pin_clk with two rising edges per T-state, f2 high at the second, the pins and the registers directly under i8080_tb, sampled after the edge. It has the exchange register, so the DE/HL swap is covered; it is not any RTL's manifest.",
+  "clock": {
+    "path": [
+      "i8080_tb",
+      "clk"
+    ],
+    "rule": "after_rising",
+    "enable": {
+      "path": [
+        "i8080_tb",
+        "f2"
+      ]
+    }
+  },
+  "snapshot": "fetch_accepted",
+  "signals": [
+    {
+      "name": "a",
+      "path": [
+        "i8080_tb",
+        "pin_a"
+      ],
+      "width": 16,
+      "kind": "pin"
+    },
+    {
+      "name": "do",
+      "path": [
+        "i8080_tb",
+        "pin_dout"
+      ],
+      "width": 8,
+      "kind": "pin"
+    },
+    {
+      "name": "di",
+      "path": [
+        "i8080_tb",
+        "pin_din"
+      ],
+      "width": 8,
+      "kind": "pin"
+    },
+    {
+      "name": "sync",
+      "path": [
+        "i8080_tb",
+        "pin_sync"
+      ],
+      "width": 1,
+      "kind": "pin"
+    },
+    {
+      "name": "dbin",
+      "path": [
+        "i8080_tb",
+        "pin_dbin"
+      ],
+      "width": 1,
+      "kind": "pin"
+    },
+    {
+      "name": "wr_n",
+      "path": [
+        "i8080_tb",
+        "pin_wr_n"
+      ],
+      "width": 1,
+      "kind": "pin"
+    },
+    {
+      "name": "wait",
+      "path": [
+        "i8080_tb",
+        "pin_wait"
+      ],
+      "width": 1,
+      "kind": "pin"
+    },
+    {
+      "name": "hlda",
+      "path": [
+        "i8080_tb",
+        "pin_hlda"
+      ],
+      "width": 1,
+      "kind": "pin"
+    },
+    {
+      "name": "inte",
+      "path": [
+        "i8080_tb",
+        "pin_inte"
+      ],
+      "width": 1,
+      "kind": "pin"
+    },
+    {
+      "name": "ready",
+      "path": [
+        "i8080_tb",
+        "pin_ready"
+      ],
+      "width": 1,
+      "kind": "pin"
+    },
+    {
+      "name": "hold",
+      "path": [
+        "i8080_tb",
+        "pin_hold"
+      ],
+      "width": 1,
+      "kind": "pin"
+    },
+    {
+      "name": "int",
+      "path": [
+        "i8080_tb",
+        "pin_int"
+      ],
+      "width": 1,
+      "kind": "pin"
+    },
+    {
+      "name": "reset",
+      "path": [
+        "i8080_tb",
+        "pin_reset"
+      ],
+      "width": 1,
+      "kind": "pin"
+    },
+    {
+      "name": "acc",
+      "path": [
+        "i8080_tb",
+        "acc"
+      ],
+      "width": 8,
+      "kind": "register"
+    },
+    {
+      "name": "bc",
+      "path": [
+        "i8080_tb",
+        "r16_bc"
+      ],
+      "width": 16,
+      "kind": "register"
+    },
+    {
+      "name": "de",
+      "path": [
+        "i8080_tb",
+        "r16_de"
+      ],
+      "width": 16,
+      "kind": "register"
+    },
+    {
+      "name": "hl",
+      "path": [
+        "i8080_tb",
+        "r16_hl"
+      ],
+      "width": 16,
+      "kind": "register"
+    },
+    {
+      "name": "sp",
+      "path": [
+        "i8080_tb",
+        "r16_sp"
+      ],
+      "width": 16,
+      "kind": "register"
+    },
+    {
+      "name": "pc",
+      "path": [
+        "i8080_tb",
+        "r16_pc"
+      ],
+      "width": 16,
+      "kind": "register"
+    },
+    {
+      "name": "wz",
+      "path": [
+        "i8080_tb",
+        "r16_wz"
+      ],
+      "width": 16,
+      "kind": "register"
+    },
+    {
+      "name": "z",
+      "path": [
+        "i8080_tb",
+        "psw_z"
+      ],
+      "width": 1,
+      "kind": "register"
+    },
+    {
+      "name": "s",
+      "path": [
+        "i8080_tb",
+        "psw_s"
+      ],
+      "width": 1,
+      "kind": "register"
+    },
+    {
+      "name": "p",
+      "path": [
+        "i8080_tb",
+        "psw_p"
+      ],
+      "width": 1,
+      "kind": "register"
+    },
+    {
+      "name": "c",
+      "path": [
+        "i8080_tb",
+        "psw_c"
+      ],
+      "width": 1,
+      "kind": "register"
+    },
+    {
+      "name": "ac",
+      "path": [
+        "i8080_tb",
+        "psw_ac"
+      ],
+      "width": 1,
+      "kind": "register"
+    },
+    {
+      "name": "xchg",
+      "path": [
+        "i8080_tb",
+        "xchg_dh"
+      ],
+      "width": 1,
+      "kind": "register"
+    }
+  ]
+}

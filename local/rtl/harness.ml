@@ -119,7 +119,7 @@ let run ?(tick_every = 1) ?(halt_samples = 2) ?(halt_stop = true) ?(max_tstates 
   let booting = ref (saved_boot <> None) in
   let samples = ref [] and writes = ref [] and io_out = ref [] in
   let pending = ref None in
-  let t1s = Hashtbl.create 16 in
+  let schedule = Stimulus.start stim in
   let cycles = ref (-1) in
   let first_sync = ref None and halted_at = ref None in
   (* an OUT to a stop port: the port, then the first sample after its WR pulse *)
@@ -157,7 +157,6 @@ let run ?(tick_every = 1) ?(halt_samples = 2) ?(halt_stop = true) ?(max_tstates 
     let a, dout, dout_en, sync, dbin, wr_n, wait = !pins in
     if sync then begin
       incr cycles;
-      Hashtbl.replace t1s !cycles k;
       (if not strobes then
          kind :=
            match dout with
@@ -170,11 +169,11 @@ let run ?(tick_every = 1) ?(halt_samples = 2) ?(halt_stop = true) ?(max_tstates 
           let _, saved = Option.get saved_boot in
           Bytes.blit saved 0 memory 0 (Bytes.length saved);
           booting := false;
+          Stimulus.new_epoch schedule;
           cycles := 0;
-          Hashtbl.reset t1s;
-          Hashtbl.replace t1s 0 k;
           first_sync := Some k
       | _ -> ());
+      Stimulus.open_cycle schedule ~cycle:!cycles ~n:k;
       if !first_sync = None && not !booting then first_sync := Some k
     end;
     if strobes then begin
@@ -197,12 +196,11 @@ let run ?(tick_every = 1) ?(halt_samples = 2) ?(halt_stop = true) ?(max_tstates 
       | None, true -> ()
       | _ -> disagree "WR"
     end;
-    let t1 c = Hashtbl.find_opt t1s c in
-    let sig_ s = Stimulus.value stim ~t1 ~n:k s in
+    let sig_ s = Stimulus.value schedule ~n:k s in
     let ready = sig_ Ready and hold = sig_ Hold and int_ = sig_ Int and reset = sig_ Reset in
     if reset then begin
       cycles := -1;
-      Hashtbl.reset t1s
+      Stimulus.new_epoch schedule
     end;
     (* the memory (or the port) answers while DBIN is high; the byte stays for the sample that ends the read *)
     let drives = dbin || !prev_dbin in

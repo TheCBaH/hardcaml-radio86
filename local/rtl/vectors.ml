@@ -23,30 +23,38 @@ let testbench =
   let p fmt = Printf.bprintf b fmt in
   let range w = if w = 1 then "" else Printf.sprintf "[%d:0] " (w - 1) in
   let names l = String.concat ", " (List.map fst l) in
-  p "module i8080_system_tb;\n";
-  p "  reg clock = 0;\n  reg [%d:0] v;\n" (wi + wo - 1);
+  p {|module i8080_system_tb;
+  reg clock = 0;
+  reg [%d:0] v;
+|} (wi + wo - 1);
   List.iter (fun (n, w) -> p "  wire %s%s;\n" (range w) n) (ins @ outs);
   p "  assign {%s} = v[%d:%d];\n" (names ins) (wi + wo - 1) wo;
   p "  wire [%d:0] got = {%s};\n" (wo - 1) (names outs);
   p "  i8080_system dut (.clock(clock)";
   List.iter (fun (n, _) -> p ", .%s(%s)" n n) (ins @ outs);
-  p ");\n";
-  p "  always #5 clock = ~clock;\n";
-  p "  integer fd, n, bad;\n  reg [1023:0] file;\n";
-  p "  initial begin\n";
   p
-    "    if (!$value$plusargs(\"vectors=%%s\", file)) begin $display(\"tb: +vectors=<file> is \
-     needed\"); $finish; end\n";
-  p "    fd = $fopen(file, \"r\");\n";
-  p "    if (fd == 0) begin $display(\"tb: cannot open the vectors\"); $finish; end\n";
-  p "    n = 0; bad = 0;\n";
-  p "    while ($fscanf(fd, \"%%b\", v) == 1) begin\n";
-  p "      #4;\n";
-  p "      if (n > 0 && got !== v[%d:0]) begin\n" (wo - 1);
-  p "        bad = bad + 1;\n";
-  p "        if (bad <= 10) $display(\"tb: cycle %%0d: got %%h, expected %%h\", n, got, v[%d:0]);\n"
-    (wo - 1);
-  p "      end\n";
-  p "      #6;\n      n = n + 1;\n    end\n";
-  p "    $display(\"tb: %%0d cycles, %%0d mismatches\", n, bad);\n    $finish;\n  end\nendmodule\n";
+    {|);
+  always #5 clock = ~clock;
+  integer fd, n, bad;
+  reg [1023:0] file;
+  initial begin
+    if (!$value$plusargs("vectors=%%s", file)) begin $display("tb: +vectors=<file> is needed"); $finish; end
+    fd = $fopen(file, "r");
+    if (fd == 0) begin $display("tb: cannot open the vectors"); $finish; end
+    n = 0; bad = 0;
+    while ($fscanf(fd, "%%b", v) == 1) begin
+      #4;
+      if (n > 0 && got !== v[%d:0]) begin
+        bad = bad + 1;
+        if (bad <= 10) $display("tb: cycle %%0d: got %%h, expected %%h", n, got, v[%d:0]);
+      end
+      #6;
+      n = n + 1;
+    end
+    $display("tb: %%0d cycles, %%0d mismatches", n, bad);
+    $finish;
+  end
+endmodule
+|}
+    (wo - 1) (wo - 1);
   Buffer.contents b

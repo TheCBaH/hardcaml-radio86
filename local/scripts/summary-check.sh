@@ -1,10 +1,9 @@
 #!/bin/sh
-# The one shape of what an RK86 run publishes about itself, <output directory>/rk86/summary/<name>.json:
-#   {"case": "boot", "ranges": [{"first": 0, "last": 30207}], "match": true, "counts": {"frames": 2}}
-# Names are lower-case identifiers and the rest numbers and a boolean: no field holds free text. Each file
-# is rewritten as parsed (a repeated key cannot carry anything) and passed through rom-scan. One bad file
-# fails them all.
+# The check of what an RK86 run publishes about itself, <output directory>/rk86/summary/<name>.json: each
+# file must be a summary as Rk86_summary (observatory/rk86/summary) reads it, is rewritten as parsed and
+# then passes rom-scan. One bad file fails them all.
 # usage: summary-check.sh [output directory]
+# ($SUMMARY_CHECKER replaces the checker dune builds here; without its file for every summary nothing passes)
 set -eu
 export LC_ALL=C
 root=$(cd "$(dirname "$0")/../.." && pwd)
@@ -16,32 +15,29 @@ fail() {
     echo "summary-check: $*" >&2
     exit 1
 }
-schema='
-def name: type == "string" and test("\\A[a-z][a-z0-9_]{0,39}\\z");
-def nat($max): type == "number" and . >= 0 and . <= $max and . == floor;
-def span: type == "object" and keys == ["first", "last"]
-  and (.first | nat(65535)) and (.last | nat(65535)) and .first <= .last;
-def summary: type == "object" and keys == ["case", "counts", "match", "ranges"]
-  and (.case | name)
-  and (.match | type == "boolean")
-  and (.ranges | type == "array" and length <= 16 and all(.[]; span))
-  and (.counts | type == "object" and length <= 16 and all(to_entries[]; (.key | name) and (.value | nat(1e15))));
-if length == 1 and (.[0] | summary) then .[0] else error("shape") end'
+checker() {
+    if [ -n "${SUMMARY_CHECKER:-}" ]; then
+        "$SUMMARY_CHECKER" "$@"
+    else
+        (cd "$root" && opam exec -- dune exec --no-print-directory -- \
+            ./observatory/rk86/summary/rk86_summary_check.exe "$@")
+    fi
+}
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-count=0
+set --
 for file in "$dir"/*.json; do
     [ -e "$file" ] || [ -L "$file" ] || continue
     base=${file##*/}
     [ -f "$file" ] && [ "$(readlink -f "$file")" = "$dir/$base" ] || fail "$base: not a plain file"
     expr "$base" : '[a-z][a-z0-9_]*\.json$' > /dev/null || fail "$base: not a summary name"
-    jq -s -c -S "$schema" "$file" > "$work/$base" 2> /dev/null || fail "$base: not a summary"
-    count=$((count + 1))
+    set -- "$@" "$file"
 done
+checker "$work" "$@" || fail "the check failed"
 verdict=$("$root/local/scripts/rom-scan.sh" "$work") || fail "the scan failed"
-[ "$verdict" = "rom-scan: clean $count files" ] || fail "no verdict on $count files"
+[ "$verdict" = "rom-scan: clean $# files" ] || fail "no verdict on $# files"
 for file in "$work"/*.json; do
     [ ! -e "$file" ] || cp "$file" "$dir/${file##*/}"
 done
-echo "summary-check: $count summaries"
+echo "summary-check: $# summaries"

@@ -1,0 +1,12 @@
+; What an RK86 run publishes about itself: the typed summary, its writer, and the check before upload.
+
+(library
+ (name rk86_summary)
+ (public_name hardcaml-radio86.rk86_summary)
+ (modules rk86_summary)
+ (libraries jsont jsont.bytesrw))
+
+(executable
+ (name rk86_summary_check)
+ (modules rk86_summary_check)
+ (libraries rk86_summary))

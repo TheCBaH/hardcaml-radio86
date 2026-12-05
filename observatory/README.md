@@ -9,6 +9,7 @@ locally generated one ([`../local`](../local)) each bring a manifest and use thi
 | `lib/` | `i8080_trace`: `Manifest`, `Observe`, `Discover`, `Bus`, `Instr`, `Regs`, `Trail`, `Lockstep`, `Events`, `Perfetto`, `Export` and the K4 pin-trace format (see the top-level README). |
 | `bin/` | `i8080_observe`, the command over the library, and `rk86_observe`. |
 | `rk86/` | `rk86_observe`: the Radio-86RK monitor's symbols and the RK trace profile (below). |
+| `rk86/summary/` | `rk86_summary`: the summary an RK86 run publishes (names and numbers only), its writer, and the check `local/scripts/summary-check.sh` runs before upload. |
 | `docs/manifest.md` | The manifest format. |
 | `lockstep-known.txt` | Differences between Rivet's model and the hardware that were investigated (XTHL's write order); `lockstep --known` takes it, anything else stops a run. |
 | `testing/` | `i8080_trace_testing`, support shared by every test directory: the hand-written K4 traces, a synthetic waveform writer (`Synth`) and programs run in Rivet's model (`Model_trace`). |

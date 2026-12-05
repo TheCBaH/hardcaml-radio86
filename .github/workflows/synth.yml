@@ -19,6 +19,7 @@ on:
       - 'local/scripts/stage-uploads.sh'
       - 'local/scripts/rom-scan.sh'
       - 'local/scripts/summary-check.sh'
+      - 'observatory/rk86/summary/**'
       - '.github/workflows/synth.yml'
   workflow_dispatch:
 permissions:
@@ -72,8 +73,8 @@ jobs:
           if-no-files-found: warn
       - name: Check summaries
         id: summaries
-        if: always()
-        run: local/scripts/summary-check.sh
+        if: always() && steps.container.outcome == 'success'
+        run: ${{ steps.container.outputs.exec }} local/scripts/summary-check.sh
       - name: Summaries
         if: always() && steps.summaries.outcome == 'success'
         uses: actions/upload-artifact@v5

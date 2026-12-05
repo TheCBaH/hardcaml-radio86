@@ -127,8 +127,10 @@ anything else stops the run.
 The workflows upload `out/upload/` and `out/rk86/summary/*.json`, nothing else. `make stage-uploads`
 (`local/scripts/stage-uploads.sh`) fills `out/upload/` from an allowlist of the CPU artifacts, never from
 `out/rk86/`, and leaves it empty unless `rom-scan.sh` passes every file: a backstop that knows eight-byte
-pieces of the RK86 monitor and font, raw or as hex, and the monitor's strings. A summary has one shape
-(`summary-check.sh`): a case name, address ranges, a match flag and counts.
+pieces of the RK86 monitor and font, raw or as hex, and the monitor's strings. A summary has one shape,
+`Rk86_summary` (`observatory/rk86/summary`): a case name, address ranges, a match flag and counts.
+`summary-check.sh` rewrites each through that type's codec, refusing unknown or repeated members, and runs
+`rom-scan.sh` on the result; the workflows upload summaries only if it succeeds.
 
 ## Licence
 

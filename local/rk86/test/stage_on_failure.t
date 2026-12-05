@@ -2,6 +2,7 @@ What the workflows do with an output directory: stage-uploads.sh fills upload/ w
 summary-check.sh passes the summaries apart from it.
 
   $ scripts=$PWD/../../scripts rom=$PWD/../../../thirdparty/emu80v4/dist/rk86
+  $ export SUMMARY_CHECKER=$PWD/../../../observatory/rk86/summary/rk86_summary_check.exe
   $ staged() { test -d out/upload && (cd out/upload && find . ! -type d | sort); }
   $ mkdir -p out/rtl out/pre out/rk86/private out/rk86/summary
   $ echo run > out/rtl/a.run.txt; echo vm > out/pre/vm.log; echo other > out/rtl/a.bin
@@ -28,6 +29,23 @@ A listed file with monitor bytes: the scan fails, upload/ is emptied, the summar
   summary-check: 1 summaries
   $ ls out/rk86/summary
   boot.json
+
+The workflows upload summaries only if their check succeeded. It fails when the checker cannot run, when it
+writes nothing, and when one file of several is no summary:
+
+  $ SUMMARY_CHECKER=./missing $scripts/summary-check.sh out > log 2>&1
+  [1]
+  $ tail -n 1 log
+  summary-check: the check failed
+  $ SUMMARY_CHECKER=true $scripts/summary-check.sh out
+  summary-check: no verdict on 1 files
+  [1]
+  $ od -An -v -tx1 -N 64 $rom/rk86.rom > out/rk86/summary/dump.json
+  $ $scripts/summary-check.sh out
+  summary-check: dump.json: not a summary
+  summary-check: the check failed
+  [1]
+  $ rm out/rk86/summary/dump.json
 
 With the scan skipped nothing is staged either, planted file or not:
 

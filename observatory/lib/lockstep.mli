@@ -1,12 +1,12 @@
 (** Lockstep against Rivet's behavioural model of the 8080 (A9): the observed instructions are replayed
     one by one in the model, and the program counter, the fetched bytes, the ordered data accesses, the
-    registers after the instruction and the T-state count are compared. The model gets the same program,
-    the same start state and, for [IN], the byte the bus delivered. The first difference is reported with
-    the T-states and the waveform times that contain it. *)
+    registers after the instruction and the T-state count are compared. The model gets the same program
+    and the same start state; its memory is a parameter ({!Make}), by default {!Flat}. The first
+    difference is reported with the T-states and the waveform times that contain it. *)
 
 type setup = {
   memory : (int * string) list;
-      (** Loaded into the model's 64 KiB before the run: (address, bytes). *)
+      (** Loaded into the model's memory before the run: (address, bytes). *)
   pc : int;  (** The address of the first instruction compared. *)
   sp : int;
   known : (int * string * string) list;
@@ -47,8 +47,43 @@ type report = {
   classified : (divergence * string) list;  (** The known differences met, with their notes. *)
 }
 
+(** The memory the model runs on, with its ports. *)
+module type MEMORY = sig
+  include Rivet_compute.MEMORY with type value = int
+
+  val poke : t -> int -> string -> unit
+  (** Loads a segment of {!setup.memory}. *)
+
+  val input : t -> int -> int
+  (** The byte [IN] reads from a port. *)
+
+  val output : t -> int -> int -> unit
+
+  val start : t -> Instr.t -> unit
+  (** The model is about to run the observed instruction. *)
+end
+
+module Flat : sig
+  include MEMORY
+
+  val create : unit -> t
+  (** 64 KiB of zeroed RAM. [IN] reads the byte the bus delivered; [OUT] goes nowhere. *)
+end
+
+module Make (M : MEMORY) : sig
+  val run :
+    ?plant:plant ->
+    ?all:bool ->
+    M.t ->
+    setup ->
+    time_of:(int -> int64 option) ->
+    Instr.t list ->
+    report
+end
+
 val run :
   ?plant:plant -> ?all:bool -> setup -> time_of:(int -> int64 option) -> Instr.t list -> report
+(** On a fresh {!Flat}. *)
 
 val plant_of_string : string -> plant option
 val pp_divergence : Format.formatter -> divergence -> unit

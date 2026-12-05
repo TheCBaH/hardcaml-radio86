@@ -67,15 +67,59 @@ let cut_tail ~last (i : Instr.t) =
   && contains i.why "end of the capture"
   && List.length i.bytes < Option.value i.expected_len ~default:1
 
-module Make (V : Rivet_compute.VALUE with type t = int) = struct
-  module C = Rivet_i8080_sem.Concrete_of (V)
+module type MEMORY = sig
+  include Rivet_compute.MEMORY with type value = int
 
-  let run ~all setup ~time_of (instrs : Instr.t list) =
-    let next_in = ref 0xff in
-    let st =
-      C.create ~env:{ C.input = (fun _ -> !next_in); output = (fun _ _ -> ()) } (C.create_memory ())
-    in
-    List.iter (fun (a, s) -> C.poke st a s) setup.memory;
+  val poke : t -> int -> string -> unit
+  val input : t -> int -> int
+  val output : t -> int -> int -> unit
+  val start : t -> Instr.t -> unit
+end
+
+(* 64 KiB of RAM; ports are not memory, and IN reads what the bus delivered *)
+module Flat = struct
+  module B = Rivet_compute.Bytes_memory
+
+  type value = int
+  type t = { bytes : B.t; mutable next_in : int }
+
+  let create () = { bytes = B.create 0x10000; next_in = 0xff }
+  let load8 m a = B.load8 m.bytes a
+
+  let store8 m a v =
+    ignore (B.store8 m.bytes a v : B.t);
+    m
+
+  let poke m a s = Bytes.blit_string s 0 m.bytes (a land 0xffff) (String.length s)
+  let input m _ = m.next_in
+  let output _ _ _ = ()
+
+  let start m (i : Instr.t) =
+    match List.find_opt (fun (c : Bus.cycle) -> c.kind = Bus.Io_read) i.accesses with
+    | Some { data = Some d; _ } -> m.next_in <- d
+    | _ -> ()
+end
+
+module Model (V : Rivet_compute.VALUE with type t = int) (M : MEMORY) = struct
+  module C = Rivet_i8080_sem.Make (V) (M)
+
+  let regs (st : C.t) =
+    {
+      Rivet_i8080_sem.ra = st.a;
+      rb = st.b;
+      rc = st.c;
+      rd = st.d;
+      re = st.e;
+      rh = st.h;
+      rl = st.l;
+      flags = C.Lib.flags_byte st;
+      rsp = st.sp;
+      rpc = st.pc;
+    }
+
+  let run ~all mem setup ~time_of (instrs : Instr.t list) =
+    List.iter (fun (a, s) -> M.poke mem a s) setup.memory;
+    let st = C.create ~env:{ C.input = M.input mem; output = M.output mem } mem in
     st.C.pc <- setup.pc;
     st.C.sp <- setup.sp;
     Option.iter
@@ -183,7 +227,7 @@ module Make (V : Rivet_compute.VALUE with type t = int) = struct
             (if !compared = 0 then
                match i.before with
                | Some ob -> (
-                   let mb = C.regs st in
+                   let mb = regs st in
                    let m =
                      Regs.of_ints ~a:mb.Rivet_i8080_sem.ra ~b:mb.rb ~c:mb.rc ~d:mb.rd ~e:mb.re
                        ~h:mb.rh ~l:mb.rl ~f:mb.flags ~sp:mb.rsp ~pc:mb.rpc
@@ -206,15 +250,13 @@ module Make (V : Rivet_compute.VALUE with type t = int) = struct
             else if (not complete) && not partial_ok then
               diverge i "capture" ("the observed instruction is incomplete: " ^ i.why)
             else begin
-              let before = C.regs st in
+              let before = regs st in
               fetched := [];
               accesses := [];
-              (match List.find_opt (fun (c : Bus.cycle) -> c.kind = Bus.Io_read) i.accesses with
-              | Some { data = Some d; _ } -> next_in := d
-              | _ -> ());
+              M.start mem i;
               let t0 = st.C.tstates in
               C.step st;
-              let after = C.regs st in
+              let after = regs st in
               let mfetched = List.rev !fetched and maccess = List.rev !accesses in
               let mregs =
                 Regs.of_ints ~a:after.Rivet_i8080_sem.ra ~b:after.rb ~c:after.rc ~d:after.rd
@@ -312,29 +354,39 @@ module Make (V : Rivet_compute.VALUE with type t = int) = struct
     }
 end
 
-module Real = Make (Rivet_compute.Concrete)
-
-module Ult = Make (struct
+module Ult_values = struct
   include Rivet_compute.Concrete
 
   let ult a b = if a <= b then 1 else 0
-end)
+end
 
-module Aux = Make (struct
+module Aux_values = struct
   include Rivet_compute.Concrete
 
   let extract a ~hi ~lo = if hi = 4 && lo = 4 then 0 else Rivet_compute.Concrete.extract a ~hi ~lo
-end)
+end
 
-module Carry = Make (struct
+module Carry_values = struct
   include Rivet_compute.Concrete
 
   let add ~w a b = if w = 9 && a + b = 0x100 then 0 else Rivet_compute.Concrete.add ~w a b
-end)
+end
 
-let run ?(plant = No_plant) ?(all = false) setup ~time_of instrs =
-  match plant with
-  | No_plant -> Real.run ~all setup ~time_of instrs
-  | Ult -> Ult.run ~all setup ~time_of instrs
-  | Aux -> Aux.run ~all setup ~time_of instrs
-  | Carry -> Carry.run ~all setup ~time_of instrs
+module Make (M : MEMORY) = struct
+  module Real = Model (Rivet_compute.Concrete) (M)
+  module Ult = Model (Ult_values) (M)
+  module Aux = Model (Aux_values) (M)
+  module Carry = Model (Carry_values) (M)
+
+  let run ?(plant = No_plant) ?(all = false) mem setup ~time_of instrs =
+    match plant with
+    | No_plant -> Real.run ~all mem setup ~time_of instrs
+    | Ult -> Ult.run ~all mem setup ~time_of instrs
+    | Aux -> Aux.run ~all mem setup ~time_of instrs
+    | Carry -> Carry.run ~all mem setup ~time_of instrs
+end
+
+module On_flat = Make (Flat)
+
+let run ?plant ?all setup ~time_of instrs =
+  On_flat.run ?plant ?all (Flat.create ()) setup ~time_of instrs

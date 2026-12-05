@@ -27,9 +27,8 @@ module I = struct
   [@@deriving hardcaml]
 end
 
-module O = struct
+module Pins = struct
   type 'a t = {
-    (* pins *)
     a : 'a; [@bits 16]
     dout : 'a; [@bits 8]
     dout_en : 'a;  (** [dout] is driven: the status word in T1, the data of a write from T2 *)
@@ -39,7 +38,13 @@ module O = struct
     wait_ : 'a;
     hlda : 'a;
     inte : 'a;
-    (* observation ports *)
+  }
+  [@@deriving hardcaml]
+end
+
+(* what a waveform shows besides the pins: the strobe that ends a T-state, the registers, the sequencer *)
+module Debug = struct
+  type 'a t = {
     sample : 'a;  (** the sample strobe: high in the cycle that ends a T-state *)
     acc : 'a; [@bits 8]
     bc : 'a; [@bits 16]
@@ -59,6 +64,11 @@ module O = struct
     opcode : 'a; [@bits 8]  (** the last opcode accepted *)
   }
   [@@deriving hardcaml]
+end
+
+(* the port names are the fields' own: [pins] and [debug] add no prefix *)
+module O = struct
+  type 'a t = { pins : 'a Pins.t; debug : 'a Debug.t } [@@deriving hardcaml]
 end
 
 (* T-state register; [t4] stands for every T-state after T3 of a cycle *)
@@ -318,31 +328,38 @@ let create (i : _ I.t) =
       ]);
   let sync = in_t t1 in
   let writing = wr_like &&: (in_t t2 ||: in_t tw ||: in_t t3) in
-  {
-    O.a = mux2 sync a_now (v addr);
-    dout = mux2 sync status wdata;
-    dout_en = sync ||: writing;
-    sync;
-    dbin = rd_like &&: (in_t t2 ||: in_t tw);
-    wr_n = ~:(wr_like &&: (in_t tw ||: in_t t3));
-    wait_ = in_t tw ||: in_t twh;
-    hlda = v hlda;
-    inte = v inte;
-    sample = i.tick;
-    acc = v ra;
-    bc;
-    de;
-    hl;
-    sp = v sp;
-    pc = v pc;
-    wz = v wz;
-    z = f.z;
-    s = f.s;
-    p = f.p;
-    c = f.c;
-    ac = f.ac;
-    tstate = v t;
-    cycle = v cyc;
-    accept = in_t t3 ||: (in_t twh &&: (v first_twh ==:. 1));
-    opcode = v ir;
-  }
+  let pins =
+    {
+      Pins.a = mux2 sync a_now (v addr);
+      dout = mux2 sync status wdata;
+      dout_en = sync ||: writing;
+      sync;
+      dbin = rd_like &&: (in_t t2 ||: in_t tw);
+      wr_n = ~:(wr_like &&: (in_t tw ||: in_t t3));
+      wait_ = in_t tw ||: in_t twh;
+      hlda = v hlda;
+      inte = v inte;
+    }
+  in
+  let debug =
+    {
+      Debug.sample = i.tick;
+      acc = v ra;
+      bc;
+      de;
+      hl;
+      sp = v sp;
+      pc = v pc;
+      wz = v wz;
+      z = f.z;
+      s = f.s;
+      p = f.p;
+      c = f.c;
+      ac = f.ac;
+      tstate = v t;
+      cycle = v cyc;
+      accept = in_t t3 ||: (in_t twh &&: (v first_twh ==:. 1));
+      opcode = v ir;
+    }
+  in
+  { O.pins; debug }

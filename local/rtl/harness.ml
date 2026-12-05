@@ -53,7 +53,7 @@ type result = {
 let bit r = Bits.to_int !r = 1
 let int r = Bits.to_int !r
 
-let pins_of (o : Bits.t ref Core.O.t) =
+let pins_of (o : Bits.t ref Core.Pins.t) =
   (int o.a, int o.dout, bit o.dout_en, bit o.sync, bit o.dbin, bit o.wr_n, bit o.wait_)
 
 (* The pins of the cycle that has not started: reset state, nothing driven, WR inactive. *)
@@ -103,7 +103,7 @@ let run ?(tick_every = 1) ?(halt_samples = 2) ?(halt_stop = true) ?(max_tstates 
   let sim = match vcd with Some oc -> Vcd.wrap oc sim | None -> sim in
   let i = Cyclesim.inputs sim and out = Cyclesim.outputs ~clock_edge:Before sim in
   let after = Cyclesim.outputs ~clock_edge:After sim in
-  let o = out.core in
+  let o = out.core.pins and d = out.core.debug in
   Cyclesim.reset sim;
   let set r b = r := if b then Bits.vdd else Bits.gnd in
   let saved_boot =
@@ -257,11 +257,11 @@ let run ?(tick_every = 1) ?(halt_samples = 2) ?(halt_stop = true) ?(max_tstates 
               hold;
               int_;
               reset;
-              tstate = int o.tstate;
-              cycle = int o.cycle;
-              accept = bit o.accept;
-              acc = int o.acc;
-              pc = int o.pc;
+              tstate = int d.tstate;
+              cycle = int d.cycle;
+              accept = bit d.accept;
+              acc = int d.acc;
+              pc = int d.pc;
             }
       end
     done;
@@ -271,7 +271,7 @@ let run ?(tick_every = 1) ?(halt_samples = 2) ?(halt_stop = true) ?(max_tstates 
     if halt_stop && s.tstate = Core.twh && !halted_at = None then halted_at := Some k;
     if !stop_port <> None && !stop_at = None && wr_n then stop_at := Some k;
     prev_dbin := dbin;
-    pins := pins_of after.core;
+    pins := pins_of after.core.pins;
     strobe_pins := strobes_of after.sys;
     incr n;
     (* like the vm80a harness: two samples after the halt cycle's first, one after the stop sample *)

@@ -57,8 +57,8 @@ let%expect_test "each kind of cycle raises its strobe" =
   let probe _ (o : Hardcaml.Bits.t ref System.O.t) =
     let bit r = Hardcaml.Bits.to_int !r = 1 in
     let s = o.sys in
-    if bit o.core.sync then
-      cycles := (Hardcaml.Bits.to_int !(o.core.dout), ref [], ref "") :: !cycles
+    if bit o.core.pins.sync then
+      cycles := (Hardcaml.Bits.to_int !(o.core.pins.dout), ref [], ref "") :: !cycles
     else
       match !cycles with
       | (_, seen, latched) :: _ ->

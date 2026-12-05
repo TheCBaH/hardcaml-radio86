@@ -9,7 +9,8 @@ end
 let create (i : _ I.t) =
   let core = Core.create i in
   let sys =
-    Sysctl.create ~clock:i.clock ~tick:i.tick ~rst_in:i.rst_in ~sync:core.sync ~dbin:core.dbin
-      ~wr_n:core.wr_n ~hlda:core.hlda ~d:core.dout
+    let p = core.pins in
+    Sysctl.create ~clock:i.clock ~tick:i.tick ~rst_in:i.rst_in ~sync:p.sync ~dbin:p.dbin
+      ~wr_n:p.wr_n ~hlda:p.hlda ~d:p.dout
   in
   { O.core; sys }

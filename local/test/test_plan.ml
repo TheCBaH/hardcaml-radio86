@@ -30,3 +30,19 @@ let%expect_test "every plan starts with a fetch; only HLT has a halt cycle; at m
   done;
   Printf.printf "%d malformed\n" !bad;
   [%expect {| 0 malformed |}]
+
+let%expect_test "write cycles say what they drive, reads drive nothing; every micro-op is used" =
+  let bad = ref 0 and used = Hashtbl.create 64 in
+  for op = 0 to 255 do
+    List.iter
+      (fun (c : Plan.cycle) ->
+        Hashtbl.replace used c.uop ();
+        let writes = c.status land 0x02 = 0 in
+        if writes = (c.wsrc = Plan.W_none) then incr bad)
+      (Plan.cycles op)
+  done;
+  let unused = List.filter (fun u -> not (Hashtbl.mem used u)) Plan.uops in
+  Printf.printf "%d mismatched, %d unused, codes fit: %b %b\n" !bad (List.length unused)
+    (List.length Plan.uops <= 1 lsl Plan.uop_bits)
+    (List.length Plan.wsrcs <= 1 lsl Plan.wsrc_bits);
+  [%expect {| 0 mismatched, 0 unused, codes fit: true true |}]

@@ -58,19 +58,23 @@ let reset ?each (t : Sim.t) n =
   clocks ?each t n;
   set t.i.rst_in 0
 
-(* [f] on a bench, whose RAM the caller can read, then again on a bench that writes its waveform,
-   read back through the profile; [f] only drives, so both run alike *)
-let observed ?(rom = program) ?(ram = pattern) f =
-  let t = Sim.create ~rom ~ram () in
-  f t;
+(* [f] on a bench that writes its waveform, read back through the profile *)
+let captured ?(rom = program) ?(ram = pattern) f =
   let file = Filename.temp_file "rk86" ".vcd" in
   Fun.protect
     ~finally:(fun () -> Sys.remove file)
     (fun () ->
       Out_channel.with_open_bin file (fun vcd -> f (Sim.create ~rom ~vcd ~ram ()));
       match Observe.run Rk86_observe.Bindings.top_min (Hwfrp_native.open_file file) with
-      | Ok capture -> (t, capture)
+      | Ok capture -> capture
       | Error l -> failwith (String.concat "\n" l))
+
+(* [f] on a bench, whose RAM the caller can read, then again on one that writes its waveform; [f]
+   only drives, so both run alike *)
+let observed ?(rom = program) ?(ram = pattern) f =
+  let t = Sim.create ~rom ~ram () in
+  f t;
+  (t, captured ~rom ~ram f)
 
 let bus_outs (c : Observe.capture) =
   List.filter_map
@@ -100,3 +104,16 @@ let print_events (c : Observe.capture) addrs =
   List.iter
     (fun e -> if keep e then Option.iter print_endline (Rk86_observe.Events.to_text e))
     c.events
+
+(* the writes of boot-writes.expected: those of the boot and those of one turn of the key loop *)
+let expected_writes () =
+  let lines =
+    In_channel.with_open_text "boot-writes.expected" In_channel.input_lines
+    |> List.filter (fun l -> l <> "" && l.[0] <> '#')
+  in
+  let rec split boot = function
+    | "pass" :: pass -> (List.rev boot, pass)
+    | l :: rest -> split (l :: boot) rest
+    | [] -> failwith "boot-writes.expected: no pass"
+  in
+  split [] lines

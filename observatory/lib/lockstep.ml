@@ -27,6 +27,8 @@ type report = {
   halted : bool;
   divergence : divergence option;
   model_tstates : int;
+  waits : int;
+  held : int;
   all : divergence list;
   classified : (divergence * string) list;
 }
@@ -74,6 +76,7 @@ module type MEMORY = sig
   val input : t -> int -> int
   val output : t -> int -> int -> unit
   val start : t -> Instr.t -> unit
+  val verdict : t -> (unit, string * string) result
 end
 
 (* 64 KiB of RAM; ports are not memory, and IN reads what the bus delivered *)
@@ -98,6 +101,8 @@ module Flat = struct
     match List.find_opt (fun (c : Bus.cycle) -> c.kind = Bus.Io_read) i.accesses with
     | Some { data = Some d; _ } -> m.next_in <- d
     | _ -> ()
+
+  let verdict _ = Ok ()
 end
 
 module Model (V : Rivet_compute.VALUE with type t = int) (M : MEMORY) = struct
@@ -117,7 +122,7 @@ module Model (V : Rivet_compute.VALUE with type t = int) (M : MEMORY) = struct
       rpc = st.pc;
     }
 
-  let run ~all mem setup ~time_of (instrs : Instr.t list) =
+  let run ~all ~held mem setup ~time_of (instrs : Instr.t list) =
     List.iter (fun (a, s) -> M.poke mem a s) setup.memory;
     let st = C.create ~env:{ C.input = M.input mem; output = M.output mem } mem in
     st.C.pc <- setup.pc;
@@ -151,6 +156,7 @@ module Model (V : Rivet_compute.VALUE with type t = int) (M : MEMORY) = struct
         | C.In (a, v) -> accesses := In (a, v) :: !accesses
         | C.Out (a, v) -> accesses := Out (a, v) :: !accesses);
     let skipped = ref 0 and compared = ref 0 and partial = ref 0 and tail = ref 0 in
+    let all_waits = ref 0 and all_held = ref 0 in
     let total = List.length instrs in
     let div = ref None and finished = ref false and found = ref [] and classified = ref [] in
     let diverge (i : Instr.t) what detail =
@@ -256,6 +262,7 @@ module Model (V : Rivet_compute.VALUE with type t = int) (M : MEMORY) = struct
               M.start mem i;
               let t0 = st.C.tstates in
               C.step st;
+              let seen = M.verdict mem in
               let after = regs st in
               let mfetched = List.rev !fetched and maccess = List.rev !accesses in
               let mregs =
@@ -267,6 +274,8 @@ module Model (V : Rivet_compute.VALUE with type t = int) (M : MEMORY) = struct
                    (Printf.sprintf "observed %s, model %04x"
                       (match i.pc with Some p -> Printf.sprintf "%04x" p | None -> "unknown")
                       before.rpc)
+               else if Result.is_error seen then
+                 Result.iter_error (fun (what, detail) -> diverge i what detail) seen
                else if i.bytes <> mfetched then
                  diverge i "bytes"
                    (Printf.sprintf "observed %s, model %s"
@@ -316,11 +325,18 @@ module Model (V : Rivet_compute.VALUE with type t = int) (M : MEMORY) = struct
                                List.fold_left (fun a (c : Bus.cycle) -> a + c.waits) 0 i.accesses
                              in
                              let model_t = st.C.tstates - t0 in
-                             if i.tstates - waits <> model_t then
+                             let held = held i ~model:model_t in
+                             if i.tstates - waits - held <> model_t then
                                diverge i "tstates"
-                                 (Printf.sprintf "observed %d (%d waits), model %d" i.tstates waits
+                                 (Printf.sprintf "observed %d (%d waits%s), model %d" i.tstates
+                                    waits
+                                    (if held = 0 then "" else Printf.sprintf ", %d held" held)
                                     model_t)
-                             else incr compared)
+                             else begin
+                               all_waits := !all_waits + waits;
+                               all_held := !all_held + held;
+                               incr compared
+                             end)
                  end);
               if st.C.halted then finished := true
             end
@@ -349,6 +365,8 @@ module Model (V : Rivet_compute.VALUE with type t = int) (M : MEMORY) = struct
       halted = st.C.halted;
       divergence = !div;
       model_tstates = st.C.tstates;
+      waits = !all_waits;
+      held = !all_held;
       all = List.rev !found;
       classified = List.rev !classified;
     }
@@ -378,12 +396,13 @@ module Make (M : MEMORY) = struct
   module Aux = Model (Aux_values) (M)
   module Carry = Model (Carry_values) (M)
 
-  let run ?(plant = No_plant) ?(all = false) mem setup ~time_of instrs =
+  let run ?(plant = No_plant) ?(all = false) ?(held = fun _ ~model:_ -> 0) mem setup ~time_of instrs
+      =
     match plant with
-    | No_plant -> Real.run ~all mem setup ~time_of instrs
-    | Ult -> Ult.run ~all mem setup ~time_of instrs
-    | Aux -> Aux.run ~all mem setup ~time_of instrs
-    | Carry -> Carry.run ~all mem setup ~time_of instrs
+    | No_plant -> Real.run ~all ~held mem setup ~time_of instrs
+    | Ult -> Ult.run ~all ~held mem setup ~time_of instrs
+    | Aux -> Aux.run ~all ~held mem setup ~time_of instrs
+    | Carry -> Carry.run ~all ~held mem setup ~time_of instrs
 end
 
 module On_flat = Make (Flat)

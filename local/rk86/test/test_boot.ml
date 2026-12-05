@@ -131,19 +131,6 @@ let%expect_test "status_read_ready_grant" =
     [2001] 5a, replayed 5a
     |}]
 
-(* the writes of boot-writes.expected: those of the boot and those of one turn of the key loop *)
-let expected_writes () =
-  let lines =
-    In_channel.with_open_text "boot-writes.expected" In_channel.input_lines
-    |> List.filter (fun l -> l <> "" && l.[0] <> '#')
-  in
-  let rec split boot = function
-    | "pass" :: pass -> (List.rev boot, pass)
-    | l :: rest -> split (l :: boot) rest
-    | [] -> failwith "boot-writes.expected: no pass"
-  in
-  split [] lines
-
 let compare_writes what expected got =
   let rec go k = function
     | [], [] -> Printf.printf "%s: %d writes as listed\n" what k

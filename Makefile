@@ -8,7 +8,7 @@ OPENXC7_FETCH = scripts/openxc7-fetch.sh
 SEEDS ?= 24
 UNITS ?= 150
 
-.PHONY: deps versions build test test-observatory test-vm80a test-local test-workloads workloads-vm80a fmt fmt-check fetch observe-test rtl-test verilog-test exerciser-test synth-stat lockstep-test rtl-lockstep-test pin-check signals-check stage-uploads rom-scan ci clean
+.PHONY: deps versions build test test-observatory test-vm80a test-local test-workloads workloads-vm80a fmt fmt-check fetch observe-test rtl-test verilog-test exerciser-test synth-stat lockstep-test rtl-lockstep-test pin-check signals-check stage-uploads rom-scan rk86-test ci clean
 
 deps:
 	opam install . --deps-only --with-test -y
@@ -37,6 +37,10 @@ test-local:
 # The math workloads (OCaml oracles, ports, fixtures) in Rivet's model; on the Hardcaml core they are in test-local.
 test-workloads:
 	$(DUNE) build @workloads/runtest
+
+# The Radio-86RK around the core: its unit tests.
+rk86-test:
+	$(DUNE) build @local/rk86/runtest
 
 # The same images on the released vm80a_sim: final RAM and T-states equal the model's.
 workloads-vm80a: build
@@ -101,7 +105,7 @@ rom-scan:
 pin-check:
 	scripts/pin-check.sh
 
-ci: fmt-check build test pin-check signals-check workloads-vm80a rtl-test verilog-test observe-test lockstep-test rtl-lockstep-test stage-uploads rom-scan
+ci: fmt-check build test rk86-test pin-check signals-check workloads-vm80a rtl-test verilog-test observe-test lockstep-test rtl-lockstep-test stage-uploads rom-scan
 
 clean:
 	$(DUNE) clean

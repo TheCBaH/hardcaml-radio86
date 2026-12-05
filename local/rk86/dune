@@ -1,6 +1,9 @@
 (library
  (name rk86)
- (public_name hardcaml-radio86.rk86))
+ (public_name hardcaml-radio86.rk86)
+ (libraries hardcaml i8080_rtl)
+ (preprocess
+  (pps ppx_hardcaml)))
 
 (rule
  (with-stdout-to

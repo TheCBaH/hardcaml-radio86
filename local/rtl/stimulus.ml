@@ -1,8 +1,10 @@
 (* K4 stimulus schedule (i8080-stimulus v1): ready, hold, int and reset from a sample on, either an
    absolute sample [n] or anchored on a machine cycle [m<c>+<k>], the bytes successive INs read from a
-   port ([io]) and the bytes interrupt-acknowledge cycles supply ([inta]). *)
+   port ([io]) and the bytes interrupt-acknowledge cycles supply ([inta]). For a machine with a
+   keyboard, [key <name> down|up @<when>]: how long a key is held is the distance of the two. The
+   machine gives the names their meaning. *)
 
-type signal = Ready | Hold | Int | Reset
+type signal = Ready | Hold | Int | Reset | Key of string
 type at = Sample of int | Cycle of { cycle : int; offset : int }
 type statement = { signal : signal; value : bool; at : at }
 
@@ -13,8 +15,15 @@ type t = {
 }
 
 let empty = { events = []; io = []; inta = [] }
-let signal_name = function Ready -> "ready" | Hold -> "hold" | Int -> "int" | Reset -> "reset"
-let default = function Ready -> true | Hold -> false | Int -> false | Reset -> true
+
+let signal_name = function
+  | Ready -> "ready"
+  | Hold -> "hold"
+  | Int -> "int"
+  | Reset -> "reset"
+  | Key name -> "key " ^ name
+
+let default = function Ready -> true | Hold | Int | Key _ -> false | Reset -> true
 
 let parse_at s =
   let n = String.length s in
@@ -56,6 +65,15 @@ let parse text =
             if List.for_all Option.is_some bs then
               go { acc with inta = acc.inta @ List.filter_map Fun.id bs } rest
             else fail "bad inta byte"
+        | "key" :: rest_of_key -> (
+            match rest_of_key with
+            | [ name; (("down" | "up") as d); at ] -> (
+                match parse_at at with
+                | Error e -> fail "%s" e
+                | Ok at ->
+                    let s = { signal = Key name; value = d = "down"; at } in
+                    go { acc with events = s :: acc.events } rest)
+            | _ -> fail "a key statement is: key <name> down|up @<when>")
         | [ name; value; at ] -> (
             let signal =
               match name with
@@ -96,8 +114,16 @@ type levels = {
 type run = {
   anchors : (int, int * int * statement) Hashtbl.t;  (** cycle: position, offset, statement *)
   mutable queue : statement Pending.t;
-  levels : signal -> levels;
+  levels : (signal, levels) Hashtbl.t;  (** of the signals the schedule names *)
 }
+
+let levels r signal =
+  match Hashtbl.find_opt r.levels signal with
+  | Some l -> l
+  | None ->
+      let l = { absolute = None; anchored = None } in
+      Hashtbl.add r.levels signal l;
+      l
 
 let start (t : t) =
   let anchors = Hashtbl.create 16 and queue = ref Pending.empty in
@@ -107,10 +133,7 @@ let start (t : t) =
       | Sample k -> queue := Pending.add (k, i) s !queue
       | Cycle { cycle; offset } -> Hashtbl.add anchors cycle (i, offset, s))
     t.events;
-  let fresh () = { absolute = None; anchored = None } in
-  let ready = fresh () and hold = fresh () and int_ = fresh () and reset = fresh () in
-  let levels = function Ready -> ready | Hold -> hold | Int -> int_ | Reset -> reset in
-  { anchors; queue = !queue; levels }
+  { anchors; queue = !queue; levels = Hashtbl.create 8 }
 
 (* The SYNC of machine cycle [cycle] is in sample [n]. *)
 let open_cycle r ~cycle ~n =
@@ -123,20 +146,21 @@ let open_cycle r ~cycle ~n =
 let new_epoch r =
   r.queue <-
     Pending.filter (fun _ s -> match s.at with Sample _ -> true | Cycle _ -> false) r.queue;
-  List.iter (fun s -> (r.levels s).anchored <- None) [ Ready; Hold; Int; Reset ]
+  Hashtbl.iter (fun _ l -> l.anchored <- None) r.levels
 
 (* The value in sample [n]; [n] does not decrease from call to call. *)
 let rec value r ~n signal =
   match Pending.min_binding_opt r.queue with
   | Some (((k, _) as key), s) when k <= n ->
       r.queue <- Pending.remove key r.queue;
-      let l = r.levels s.signal in
+      let l = levels r s.signal in
       (match s.at with
       | Sample _ -> l.absolute <- Some (key, s.value)
       | Cycle _ -> l.anchored <- Some (key, s.value));
       value r ~n signal
   | _ -> (
-      match ((r.levels signal).absolute, (r.levels signal).anchored) with
+      let l = levels r signal in
+      match (l.absolute, l.anchored) with
       | None, None -> default signal
       | Some (_, v), None | None, Some (_, v) -> v
       | Some (a, v), Some (b, w) -> if a > b then v else w)

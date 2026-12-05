@@ -23,8 +23,8 @@ core's manifest.
 ## Radio-86RK
 
 The whole machine is being built around the core, in `local/rk86` (so far `Roms`, the monitor and the font,
-`Glyph`, a character cell as the 8275 shows it, and `Top_min`, a test top that boots the monitor to its
-prompt) with its analysis in `observatory/rk86` (so far the
+`Glyph`, a character cell as the 8275 shows it, the 8255 and the keyboard, and `Top_min`, a test top that
+boots the monitor to its prompt and takes typing) with its analysis in `observatory/rk86` (so far the
 monitor's symbols and the [trace profile](observatory/README.md#the-rk-trace-profile-rk861) with its bus
 commit stream). The build reads them from two submodules, `git submodule update --init`;
 [PROVENANCE.md](PROVENANCE.md) records where the bytes come from and which outputs hold them.
@@ -74,7 +74,7 @@ the state only, and the observation ports (`sample`, `acc`, `bc`.. `pc`, `wz`, t
 | `Plan` | Per opcode: the machine cycles the pins show (status word, T-states, address source). DAD's idle cycles and the fifth state of PUSH, CALL, RST, Rcc and XTHL's last write are extra T-states of the cycle before, as on vm80a. Pure data, tested against Rivet's table. |
 | `Alu` | The arithmetic as functions over any `Comb.S`: the ALU, INR/DCR, the rotates, DAA and the flag byte. The core instantiates them on signals; the tests evaluate them on `Bits` for every input against Rivet's model. |
 | `Core` | The datapath and sequencer (`local/rtl/core.ml`): register file, ALU, flags, DAA, stack, calls, hold and interrupt acknowledge. A cycle's effects happen in its last T-state. |
-| `Stimulus` | The K4 stimulus schedule: `ready`, `hold`, `int`, `reset` from a sample or a machine cycle (`m5+1`), `io` bytes per port and `inta` bytes. |
+| `Stimulus` | The K4 stimulus schedule: `ready`, `hold`, `int`, `reset` from a sample or a machine cycle (`m5+1`), `io` bytes per port, `inta` bytes and, for a machine with a keyboard (the core's harness refuses them), `key <name> down\|up`. |
 | `Harness` | Cyclesim around the core with 64 KiB of RAM and I/O ports: runs a program (optionally the K5 shim behind the release's boot preamble), stops at the halt cycle or after an OUT to a stop port, counts T-states (K2), records writes and OUTs and the K4 pin trace, and writes the `Vcd.wrap` waveform. |
 
 The waveform is read by the same `i8080_observe` as the vm80a traces, with `local/manifest.json`:

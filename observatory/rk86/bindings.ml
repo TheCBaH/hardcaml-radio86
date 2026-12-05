@@ -149,6 +149,7 @@ let top_min_verilator =
 
 let master = "the second master's side of the bus; its transfers are in the commit record"
 let loader = "the RAM loader of the simulation build, idle in a capture"
+let keyboard = "the keys held down; the program sees them on PPI 1's pins ppi_pb and ppi_pc"
 
 let top_min_unobserved =
   [
@@ -160,6 +161,8 @@ let top_min_unobserved =
     ("inputs.dma_read", master);
     ("inputs.dma_write", master);
     ("inputs.dma_xfer", master);
+    ("inputs.keys", keyboard);
+    ("inputs.modifiers", keyboard);
     ("inputs.load_en", loader);
     ("inputs.load_addr", loader);
     ("inputs.load_data", loader);
@@ -177,6 +180,8 @@ let top_min_verilator_unobserved =
     ("TOP.dma_read", master);
     ("TOP.dma_write", master);
     ("TOP.dma_xfer", master);
+    ("TOP.keys", keyboard);
+    ("TOP.modifiers", keyboard);
     ("TOP.load_en", loader);
     ("TOP.load_addr", loader);
     ("TOP.load_data", loader);

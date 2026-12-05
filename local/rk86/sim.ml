@@ -14,8 +14,10 @@ type t = {
   o : Bits.t ref Top_min.O.t;  (** as the cycle just run showed them, before its edge *)
   ram : Cyclesim.Memory.t option;
   stimulus : (string -> unit) option;
-  applied : (string, int) Hashtbl.t;
+  applied : (string, Bits.t) Hashtbl.t;
   mutable cycles : int;  (** master clocks recorded *)
+  mutable tstates : int;  (** CPU clocks run out of RESET *)
+  mutable keys : Keyboard.Script.run option;
 }
 
 let get r = Bits.to_int !r
@@ -26,23 +28,48 @@ let image s =
   if String.length s > Memory.words then invalid_arg "Sim.image: larger than the RAM";
   s ^ String.make (Memory.words - String.length s) '\000'
 
+(* of any width: Bits.to_int keeps the bits of an int *)
+let rec hex b =
+  let w = Bits.width b in
+  if w <= 32 then Printf.sprintf "%x" (Bits.to_int b)
+  else hex Bits.(b.:[w - 1, 32]) ^ Printf.sprintf "%08x" (Bits.to_int Bits.(b.:[31, 0]))
+
 (* a line "<cycle> <port> <hex>" for each input that changed *)
 let record t emit =
   List.iter2
     (fun (port, _) r ->
-      let v = get r in
-      if port <> "clock" && Hashtbl.find_opt t.applied port <> Some v then begin
+      let v = !r in
+      let same = Option.fold (Hashtbl.find_opt t.applied port) ~none:false ~some:(Bits.equal v) in
+      if port <> "clock" && not same then begin
         Hashtbl.replace t.applied port v;
-        emit (Printf.sprintf "%d %s %x" t.cycles port v)
+        emit (Printf.sprintf "%d %s %s" t.cycles port (hex v))
       end)
     Top_min.I.(to_list port_names_and_widths)
     (Top_min.I.to_list t.i)
+
+(* the keyboard's inputs as the script holds them in the coming CPU clock *)
+let press t =
+  Option.iter
+    (fun keys ->
+      let held = Keyboard.Script.held keys ~n:t.tstates in
+      t.i.keyboard.keys := held.keys;
+      t.i.keyboard.modifiers := held.modifiers)
+    t.keys
+
+(** The keyboard follows [script] from now on. *)
+let play t script =
+  t.keys <- Some (Keyboard.Script.start script);
+  press t
 
 (** One master clock under the inputs as set. *)
 let cycle t =
   Option.iter (record t) t.stimulus;
   Cyclesim.cycle t.sim;
-  t.cycles <- t.cycles + 1
+  t.cycles <- t.cycles + 1;
+  if get t.o.obs_tick = 1 && get t.i.rst_in = 0 then begin
+    t.tstates <- t.tstates + 1;
+    press t
+  end
 
 (** The bench after the load, RESET released, READY high. [stimulus] gets the lines of the inputs as
     they are applied; {!finish} writes the last. {!ram_byte} reads the RAM of a bench without [vcd]:
@@ -76,6 +103,8 @@ let create ?rom ?frame_interrupt ?vcd ?stimulus ?(ram = "") () =
       stimulus;
       applied = Hashtbl.create 16;
       cycles = 0;
+      tstates = 0;
+      keys = None;
     }
   in
   for _ = 1 to reset_clocks do

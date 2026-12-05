@@ -25,7 +25,7 @@ void die(const std::string& what) {
 struct Change {
     unsigned long cycle;
     std::string port;
-    unsigned value;
+    unsigned long long value;
 };
 
 void apply(Vrk86_top_min& top, const Change& c) {
@@ -39,6 +39,8 @@ void apply(Vrk86_top_min& top, const Change& c) {
     else if (p == "dma_read") top.dma_read = c.value;
     else if (p == "dma_write") top.dma_write = c.value;
     else if (p == "dma_xfer") top.dma_xfer = c.value;
+    else if (p == "keys") top.keys = c.value;
+    else if (p == "modifiers") top.modifiers = c.value;
     else die("stimulus names an unknown port " + p);
 }
 

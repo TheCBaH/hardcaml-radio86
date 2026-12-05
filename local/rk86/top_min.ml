@@ -1,8 +1,8 @@
-(* The test top of the first Radio-86RK steps: the core, the bus, RAM, ROM, PPI 1 with nothing on its
-   pins and a minimal CRTC, with the CPU's T-state enable and the character clock divided from one 16 MHz clock. READY,
-   HOLD and the bus's second master are its inputs, so a bench can stretch transfers and take the
-   bus. The [obs_] outputs and the commit record are what the trace profile binds
-   (observatory/rk86/bindings.ml). *)
+(* The test top of the first Radio-86RK steps: the core, the bus, RAM, ROM, PPI 1 with the keyboard
+   (the tape input is high) and a minimal CRTC, with the CPU's T-state enable and the character clock
+   divided from one 16 MHz clock. READY, HOLD, the bus's second master and the keys held down are its
+   inputs, so a bench can stretch transfers, take the bus and type. The [obs_] outputs and the commit
+   record are what the trace profile binds (observatory/rk86/bindings.ml). *)
 (* [Hardcaml.Ram] shadows it below *)
 module Memory = Ram
 open Hardcaml
@@ -16,7 +16,14 @@ let cpu_divide = 9
 let crtc_divide = 12
 
 module I = struct
-  type 'a t = { clock : 'a; rst_in : 'a; ready : 'a; hold : 'a; master : 'a Bus.Master.t }
+  type 'a t = {
+    clock : 'a;
+    rst_in : 'a;
+    ready : 'a;
+    hold : 'a;
+    master : 'a Bus.Master.t;
+    keyboard : 'a Keyboard.Keys.t;
+  }
   [@@deriving hardcaml]
 end
 
@@ -113,6 +120,7 @@ let create ?(rom = Roms.monitor) ?loader ?frame_interrupt (i : t I.t) =
         flagged <== crtc.unsupported;
         ppi_read <== r.ppi_read;
         ppi_write <== r.ppi_write;
+        let keyboard = Keyboard.create { Keyboard.I.lines = ppi.pa; keyboard = i.keyboard } in
         Ppi.O.Of_signal.assign ppi
           (Ppi.create
              {
@@ -123,8 +131,8 @@ let create ?(rom = Roms.monitor) ?loader ?frame_interrupt (i : t I.t) =
                a = r.addr.:[1, 0];
                wdata = r.wdata;
                pa_in = ones 8;
-               pb_in = ones 8;
-               pc_in = ones 8;
+               pb_in = keyboard.rows;
+               pc_in = keyboard.sense @: ones 5;
              });
         { Bus.Data.ram = ram.rdata; rom; ppi = ppi.rdata; crtc = crtc.rdata })
   in

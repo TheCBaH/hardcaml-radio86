@@ -102,6 +102,33 @@ let%expect_test "each kind of cycle raises its strobe" =
     2b: INTA; M1 HLTA
     |}]
 
+let%expect_test "history_off_callbacks" =
+  let go history =
+    let memory = Harness.new_memory () in
+    Harness.load_program memory ~origin:0 kinds;
+    let writes = ref [] and outs = ref [] in
+    let r =
+      Harness.run ~history ~record:false ~halt_stop:false ~max_tstates:160
+        ~on_write:(fun w -> writes := w :: !writes)
+        ~on_out:(fun o -> outs := o :: !outs)
+        ~stim:(parse ("reset 0 @4\n" ^ kinds_stim))
+        ~memory ()
+    in
+    (r, List.rev !writes, List.rev !outs)
+  in
+  let on, writes, outs = go true and off, writes', outs' = go false in
+  Printf.printf "%d writes, %d OUTs; callbacks equal the history: %b; the same without it: %b\n"
+    (List.length writes) (List.length outs)
+    (writes = on.writes && outs = on.io_out)
+    (writes' = writes && outs' = outs);
+  Printf.printf "listed without history: %d writes, %d OUTs\n" (List.length off.writes)
+    (List.length off.io_out);
+  [%expect
+    {|
+    5 writes, 1 OUTs; callbacks equal the history: true; the same without it: true
+    listed without history: 0 writes, 0 OUTs
+    |}]
+
 (* MVI A,5a; STA 3000; HLT (or OUT 20), cut or reset around the T3 sample of the write. Stimulus
    samples are absolute: RESET clears the cycle anchors. *)
 let sta = "\x3e\x5a\x32\x00\x30\x76"

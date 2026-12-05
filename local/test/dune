@@ -16,3 +16,9 @@
   rivet.i8080_ops
   rivet.i8080_sem
   rivet.compute))
+
+; The command lines, run as built: their output is part of the contract.
+
+(cram
+ (applies_to cli_run_no_pin_trace)
+ (deps %{bin:i8080_rtl_run}))

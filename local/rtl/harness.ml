@@ -42,9 +42,9 @@ type boot = {
 
 type result = {
   samples : sample list;
-  io_out : (int * int) list;  (** (port, byte) of each OUT, in order *)
+  io_out : (int * int) list;  (** (port, byte) of each OUT, in order; empty without [history] *)
   stop : stop;
-  writes : write list;  (** one entry per completed memory write *)
+  writes : write list;  (** one entry per completed memory write; empty without [history] *)
   pending_write : write option;  (** still in Tw when the run ended: not applied *)
   pending_out : (int * int) option;  (** the same for an OUT *)
   counted : int option;  (** K2: first SYNC through the first TWH, [None] if the run never halted *)
@@ -94,12 +94,15 @@ let com_boot =
    cycle where [tick] is high, the inputs are held in the others. [halt_samples] is how many halted (or
    stopped) samples to record after the first; with [halt_stop] false the halt cycle does not end the
    run (an interrupt may). [on_sample] sees every T-state as it ends; with [record] false the samples
-   are not kept (the result's list is empty), so a run of any length needs constant memory. [probe] sees every clock cycle: the inputs
+   are not kept (the result's list is empty). [on_write] and [on_out] see each memory write and OUT as
+   it completes; with [history] false the result does not list them, and with [record] false too a run
+   of any length needs constant memory. [probe] sees every clock cycle: the inputs
    applied and the outputs before the edge. With [strobes] the memory and the ports answer the strobes
    of {!Sysctl} instead of the status word, and a strobe that disagrees with DBIN or WR is an error. *)
 let run ?(tick_every = 1) ?(halt_samples = 2) ?(halt_stop = true) ?(max_tstates = 100_000)
-    ?(record = true) ?on_sample ?vcd ?probe ?(stim = Stimulus.empty) ?(in_default = 0xff)
-    ?(stop_ports = []) ?boot ?(strobes = false) ~memory () =
+    ?(record = true) ?(history = true) ?on_write ?on_out ?on_sample ?vcd ?probe
+    ?(stim = Stimulus.empty) ?(in_default = 0xff) ?(stop_ports = []) ?boot ?(strobes = false)
+    ~memory () =
   if tick_every < 1 then invalid_arg "Harness.run: tick_every";
   let sim = Sim.create System.create in
   let sim = match vcd with Some oc -> Vcd.wrap oc sim | None -> sim in
@@ -145,12 +148,16 @@ let run ?(tick_every = 1) ?(halt_samples = 2) ?(halt_stop = true) ?(max_tstates 
   let commit (at, addr, data, kind) =
     match kind with
     | `Out ->
-        io_out := (addr land 0xff, data) :: !io_out;
+        let o = (addr land 0xff, data) in
+        if history then io_out := o :: !io_out;
+        Option.iter (fun f -> f o) on_out;
         if List.mem (addr land 0xff) stop_ports && !stop_port = None then
           stop_port := Some (addr land 0xff)
     | _ ->
         Bytes.set memory addr (Char.chr data);
-        writes := { at; addr; data } :: !writes
+        let w = { at; addr; data } in
+        if history then writes := w :: !writes;
+        Option.iter (fun f -> f w) on_write
   in
   while (not !stop) && !n < max_tstates do
     let k = !n in

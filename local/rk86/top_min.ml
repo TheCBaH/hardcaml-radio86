@@ -1,7 +1,8 @@
-(* The test top of the first Radio-86RK steps: the core, the bus, RAM and ROM, with the CPU's T-state
-   enable divided from one 16 MHz clock. READY, HOLD and the bus's second master are its inputs, so a
-   bench can stretch transfers and take the bus. The [obs_] outputs and the commit record are what the
-   trace profile binds (observatory/rk86/bindings.ml). *)
+(* The test top of the first Radio-86RK steps: the core, the bus, RAM and ROM and a minimal CRTC,
+   with the CPU's T-state enable and the character clock divided from one 16 MHz clock. READY, HOLD
+   and the bus's second master are its inputs, so a bench can stretch transfers and take the bus.
+   The [obs_] outputs and the commit record are what the trace profile binds
+   (observatory/rk86/bindings.ml). *)
 (* [Hardcaml.Ram] shadows it below *)
 module Memory = Ram
 open Hardcaml
@@ -10,8 +11,9 @@ module Core = I8080_rtl.Core
 
 let name = "rk86_top_min"
 
-(* 16 MHz / 9 *)
+(* 16 MHz / 9 and / 12: the CPU's T-states and the CRTC's character clock *)
 let cpu_divide = 9
+let crtc_divide = 12
 
 module I = struct
   type 'a t = { clock : 'a; rst_in : 'a; ready : 'a; hold : 'a; master : 'a Bus.Master.t }
@@ -66,11 +68,13 @@ let enable ~clock ~rst_in n =
   in
   count ==:. n - 1
 
-(** [rom] stands for the 2 KiB monitor. [loader] is the simulation build's port into the RAM. *)
-let create ?(rom = Roms.monitor) ?loader (i : t I.t) =
+(** [rom] stands for the 2 KiB monitor. [loader] is the simulation build's port into the RAM; without
+    [frame_interrupt] the CRTC never reports a frame. *)
+let create ?(rom = Roms.monitor) ?loader ?frame_interrupt (i : t I.t) =
   let clock = i.clock and rst_in = i.rst_in in
   let tick = enable ~clock ~rst_in cpu_divide in
-  let di = wire 8 in
+  let character = enable ~clock ~rst_in crtc_divide in
+  let di = wire 8 and flagged = wire 1 in
   let core =
     Core.create { Core.I.clock; tick; rst_in; ready = i.ready; hold = i.hold; int_req = gnd; di }
   in
@@ -88,7 +92,20 @@ let create ?(rom = Roms.monitor) ?loader (i : t I.t) =
             }
         in
         let rom = Rom.create ~clock ~contents:rom ~rd:r.mem_read ~addr:r.addr.:[10, 0] in
-        { Bus.Data.ram = ram.rdata; rom; ppi = ones 8; crtc = ones 8 })
+        let crtc =
+          Crtc_min.create ?frame_interrupt
+            {
+              Crtc_min.I.clock;
+              rst_in;
+              tick = character;
+              read = r.crtc_read;
+              write = r.crtc_write;
+              a0 = r.addr.:(0);
+              wdata = r.wdata;
+            }
+        in
+        flagged <== crtc.unsupported;
+        { Bus.Data.ram = ram.rdata; rom; ppi = ones 8; crtc = crtc.rdata })
   in
   di <== bus.cpu_di;
   let d = core.debug in
@@ -116,10 +133,11 @@ let create ?(rom = Roms.monitor) ?loader (i : t I.t) =
     obs_int = gnd;
     obs_shadow = bus.shadow;
     commit = bus.commit;
-    unsupported = bus.unsupported;
+    unsupported = bus.unsupported |: flagged;
   }
 
-let create_loadable ?rom (i : t With_loader.t) = create ?rom ~loader:i.load i.sys
+let create_loadable ?rom ?frame_interrupt (i : t With_loader.t) =
+  create ?rom ?frame_interrupt ~loader:i.load i.sys
 
 (** The circuit as Verilog is written from it: with [loader] for a simulation build, without for
     synthesis. *)

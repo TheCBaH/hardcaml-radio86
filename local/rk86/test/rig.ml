@@ -45,28 +45,9 @@ let ticked (t : Sim.t) = get t.o.obs_tick = 1
 
 (* T1 of a machine cycle at [addr] *)
 let starts (t : Sim.t) addr = get t.o.pins.sync = 1 && get t.o.pins.a = addr
-
-(* runs until [stop] holds after a cycle; [each] sees every cycle *)
-let until ?(budget = 100_000) ?(each = ignore) (t : Sim.t) stop =
-  let rec go n =
-    if n = 0 then failwith "Rig.until: budget";
-    Sim.cycle t;
-    each t;
-    if not (stop t) then go (n - 1)
-  in
-  go budget
-
-let clocks ?each t n =
-  let left = ref n in
-  until ?each t (fun _ ->
-      decr left;
-      !left = 0)
-
-let ticks ?each t n =
-  let left = ref n in
-  until ?each t (fun t ->
-      if ticked t then decr left;
-      !left = 0)
+let until = Rk86.Scenario.until
+let clocks = Rk86.Scenario.clocks
+let ticks = Rk86.Scenario.ticks
 
 let committed ~write addr t =
   match commit t with Some c -> c.write = write && c.addr = addr | None -> false

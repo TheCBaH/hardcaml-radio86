@@ -41,3 +41,94 @@ let%expect_test "shadow_boot" =
     0000: JMP F836
     shadow after that read: 0
     |}]
+
+(* the address of the instruction fetch that starts in the cycle just run *)
+let fetch (t : Sim.t) =
+  if ticked t && get t.o.pins.sync = 1 && get t.o.pins.dout = 0xa2 then Some (get t.o.pins.a)
+  else None
+
+let%expect_test "frame_withheld" =
+  let t = Sim.create ~frame_interrupt:false () in
+  let seen = Hashtbl.create 64 and polls = ref 0 and dma = ref 0 in
+  clocks t 1_000_000 ~each:(fun t ->
+      (match fetch t with Some 0xfae1 -> incr polls | _ -> ());
+      (match fetch t with Some a when !polls > 0 -> Hashtbl.replace seen a () | _ -> ());
+      match commit t with Some c when c.write && c.addr >= 0xe000 -> incr dma | _ -> ());
+  Printf.printf "polls over a thousand: %b\n" (!polls > 1000);
+  Printf.printf "fetched since the first: %s\n"
+    (String.concat " "
+       (List.map (Printf.sprintf "%04x")
+          (List.sort compare (List.of_seq (Hashtbl.to_seq_keys seen)))));
+  Printf.printf "writes to the DMA: %d\n" !dma;
+  [%expect
+    {|
+    polls over a thousand: true
+    fetched since the first: fae1 fae2 fae4
+    writes to the DMA: 0
+    |}]
+
+let%expect_test "status_read_ready_grant" =
+  let ram = String.init 0x2001 (fun a -> if a = 0x2000 then '\xa7' else '\000') in
+  let t, capture = observed ~rom:monitor ~ram Rk86.Scenario.status_read_ready_grant in
+  let events = capture.events in
+  let status = Rk86.Scenario.status in
+  (* the commits of status reads, and those of the second master *)
+  let reads =
+    List.filter_map
+      (function
+        | Rk86_observe.Events.Bus (Commits.Commit c)
+          when c.addr = Some status && c.write = Some false ->
+            Some c
+        | _ -> None)
+      events
+  in
+  List.iter
+    (fun (c : Commits.commit) -> Printf.printf "status read commit: %02x\n" (Option.get c.data))
+    reads;
+  (* the same reads as the core's bus model decodes them from the pins *)
+  List.iter
+    (function
+      | Rk86_observe.Events.Cpu { ev = I8080_trace.Events.Bus (Done x); _ }
+        when x.addr = Some status && x.kind = I8080_trace.Bus.Mem_read ->
+          Printf.printf "decoded read: %02x, over a thousand waits %b\n" (Option.get x.data)
+            (x.waits > 1000)
+      | _ -> ())
+    events;
+  (* the core's accumulator at the first fetch after the stalled read *)
+  let stalled = List.hd reads in
+  let after =
+    List.find
+      (fun (cycle, (f : I8080_trace.Frame.t)) ->
+        cycle > stalled.cycle && f.sync = Some true && f.dout = Some 0xa2)
+      capture.frames
+  in
+  Printf.printf "A after it: %02x\n" (Option.get (Option.get (snd after).regs).acc);
+  let held =
+    List.filter
+      (fun (cycle, _) -> cycle > stalled.cycle && cycle <= stalled.cycle + 36)
+      capture.frames
+  in
+  Printf.printf "HLDA in the four T-states after the commit: %b\n"
+    (List.for_all (fun (_, (f : I8080_trace.Frame.t)) -> f.hlda = Some true) held);
+  List.iter
+    (function
+      | Rk86_observe.Events.Bus (Commits.Commit c) when c.owner = Some Commits.Dma ->
+          Printf.printf "second master, %d clocks after: %s %04x %02x\n" (c.cycle - stalled.cycle)
+            (if c.write = Some true then "w" else "r")
+            (Option.get c.addr) (Option.get c.data)
+      | _ -> ())
+    events;
+  Printf.printf "[2001] %02x, replayed %02x\n" (Sim.ram_byte t 0x2001)
+    (replayed ~ram capture 0x2001);
+  [%expect
+    {|
+    status read commit: 64
+    status read commit: 44
+    decoded read: 64, over a thousand waits true
+    decoded read: 44, over a thousand waits false
+    A after it: 64
+    HLDA in the four T-states after the commit: true
+    second master, 3 clocks after: r 2000 a7
+    second master, 5 clocks after: w 2001 5a
+    [2001] 5a, replayed 5a
+    |}]

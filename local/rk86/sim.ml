@@ -47,10 +47,10 @@ let cycle t =
 (** The bench after the load, RESET released, READY high. [stimulus] gets the lines of the inputs as
     they are applied; {!finish} writes the last. {!ram_byte} reads the RAM of a bench without [vcd]:
     Hardcaml's waveform writer cannot take a traced memory. *)
-let create ?rom ?vcd ?stimulus ?(ram = "") () =
+let create ?rom ?frame_interrupt ?vcd ?stimulus ?(ram = "") () =
   let traced s = vcd = None && List.mem Memory.name (Signal.names s) in
   let config = { Cyclesim.Config.default with is_internal_port = Some traced } in
-  let sim = S.create ~config (Top_min.create_loadable ?rom) in
+  let sim = S.create ~config (Top_min.create_loadable ?rom ?frame_interrupt) in
   let words = Cyclesim.lookup_mem_by_name sim Memory.name in
   Cyclesim.reset sim;
   let l = Cyclesim.inputs sim in

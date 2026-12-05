@@ -12,10 +12,10 @@ out=$root/out/exerciser
 run="opam exec -- dune exec --no-print-directory -- i8080_rtl_run"
 mkdir -p "$out"
 
-$run verilog --output "$out/i8080_core.v" --bench "$out/i8080_bench.v"
+$run verilog --top system --output "$out/i8080_system.v" --bench "$out/i8080_bench.v"
 verilator --cc --exe --build -j 0 -O3 --x-assign fast --x-initial fast --noassert -Wno-fatal \
     +define+EXTERNAL_CLOCK --top-module i8080_bench -CFLAGS -O3 --Mdir "$out/obj" -o i8080_bench \
-    "$out/i8080_bench.v" "$out/i8080_core.v" "$root/local/verilog/bench_main.cpp" > "$out/verilator.log" 2>&1 ||
+    "$out/i8080_bench.v" "$out/i8080_system.v" "$root/local/verilog/bench_main.cpp" > "$out/verilator.log" 2>&1 ||
     { cat "$out/verilator.log" >&2; exit 1; }
 
 # the programs end their lines with LF CR

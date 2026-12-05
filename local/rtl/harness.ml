@@ -8,7 +8,7 @@
    previous clock edge (the core is Moore, so they do not depend on the inputs): the memory answers
    the address it sees, and READY follows the schedule. *)
 open Hardcaml
-module Sim = Cyclesim.With_interface (Core.I) (Core.O)
+module Sim = Cyclesim.With_interface (System.I) (System.O)
 
 type sample = {
   n : int;  (** T-state number, counted from the first cycle of the run *)
@@ -53,11 +53,17 @@ type result = {
 let bit r = Bits.to_int !r = 1
 let int r = Bits.to_int !r
 
-let pins_of (o : Bits.t ref Core.O.t) =
+let pins_of (o : Bits.t ref Core.Pins.t) =
   (int o.a, int o.dout, bit o.dout_en, bit o.sync, bit o.dbin, bit o.wr_n, bit o.wait_)
 
 (* The pins of the cycle that has not started: reset state, nothing driven, WR inactive. *)
 let idle_pins = (0, 0, false, false, false, true, false)
+
+(* The strobes of {!Sysctl}, active high: MEMR, MEMW, IOR, IOW, INTA. *)
+let strobes_of (s : Bits.t ref Sysctl.O.t) =
+  (not (bit s.memr_n), not (bit s.memw_n), not (bit s.ior_n), not (bit s.iow_n), not (bit s.inta_n))
+
+let no_strobes = (false, false, false, false, false)
 
 let load_program memory ~origin bytes =
   if origin < 0 || origin + String.length bytes > Bytes.length memory then
@@ -87,15 +93,17 @@ let com_boot =
    stopped) samples to record after the first; with [halt_stop] false the halt cycle does not end the
    run (an interrupt may). [on_sample] sees every T-state as it ends; with [record] false the samples
    are not kept (the result's list is empty), so a run of any length needs constant memory. [probe] sees every clock cycle: the inputs
-   applied and the outputs before the edge. *)
+   applied and the outputs before the edge. With [strobes] the memory and the ports answer the strobes
+   of {!Sysctl} instead of the status word, and a strobe that disagrees with DBIN or WR is an error. *)
 let run ?(tick_every = 1) ?(halt_samples = 2) ?(halt_stop = true) ?(max_tstates = 100_000)
     ?(record = true) ?on_sample ?vcd ?probe ?(stim = Stimulus.empty) ?(in_default = 0xff)
-    ?(stop_ports = []) ?boot ~memory () =
+    ?(stop_ports = []) ?boot ?(strobes = false) ~memory () =
   if tick_every < 1 then invalid_arg "Harness.run: tick_every";
-  let sim = Sim.create Core.create in
+  let sim = Sim.create System.create in
   let sim = match vcd with Some oc -> Vcd.wrap oc sim | None -> sim in
-  let i = Cyclesim.inputs sim and o = Cyclesim.outputs ~clock_edge:Before sim in
+  let i = Cyclesim.inputs sim and out = Cyclesim.outputs ~clock_edge:Before sim in
   let after = Cyclesim.outputs ~clock_edge:After sim in
+  let o = out.core.pins and d = out.core.debug in
   Cyclesim.reset sim;
   let set r b = r := if b then Bits.vdd else Bits.gnd in
   let saved_boot =
@@ -115,7 +123,7 @@ let run ?(tick_every = 1) ?(halt_samples = 2) ?(halt_stop = true) ?(max_tstates 
   (* an OUT to a stop port: the port, then the first sample after its WR pulse *)
   let stop_port = ref None and stop_at = ref None in
   let stop = ref false in
-  let pins = ref idle_pins in
+  let pins = ref idle_pins and strobe_pins = ref no_strobes in
   let din = ref 0 and prev_dbin = ref false in
   let kind = ref `Mem_read in
   let in_bytes = Hashtbl.create 4 in
@@ -152,12 +160,13 @@ let run ?(tick_every = 1) ?(halt_samples = 2) ?(halt_stop = true) ?(max_tstates 
     if sync then begin
       incr cycles;
       Hashtbl.replace t1s !cycles k;
-      (kind :=
-         match dout with
-         | 0x42 -> `In
-         | 0x10 -> `Out
-         | s when s land 1 = 1 -> `Inta
-         | s -> if s land 2 = 0 then `Mem_write else `Mem_read);
+      (if not strobes then
+         kind :=
+           match dout with
+           | 0x42 -> `In
+           | 0x10 -> `Out
+           | s when s land 1 = 1 -> `Inta
+           | s -> if s land 2 = 0 then `Mem_write else `Mem_read);
       (match !booting with
       | true when dout = 0xa2 && match saved_boot with Some (b, _) -> a = b.pc | None -> false ->
           let _, saved = Option.get saved_boot in
@@ -169,6 +178,26 @@ let run ?(tick_every = 1) ?(halt_samples = 2) ?(halt_stop = true) ?(max_tstates 
           first_sync := Some k
       | _ -> ());
       if !first_sync = None && not !booting then first_sync := Some k
+    end;
+    if strobes then begin
+      let memr, memw, ior, iow, inta_ = !strobe_pins in
+      let one l =
+        match List.filter_map (fun (b, x) -> if b then Some x else None) l with
+        | [] -> None
+        | [ x ] -> Some x
+        | _ -> failwith (Printf.sprintf "Harness: two strobes in T-state %d" k)
+      in
+      let disagree what =
+        failwith (Printf.sprintf "Harness: %s and the strobes disagree in T-state %d" what k)
+      in
+      (match (one [ (memr, `Mem_read); (ior, `In); (inta_, `Inta) ], dbin) with
+      | Some r, true -> kind := r
+      | None, false -> ()
+      | _ -> disagree "DBIN");
+      match (one [ (memw, `Mem_write); (iow, `Out) ], wr_n) with
+      | Some w, false -> kind := w
+      | None, true -> ()
+      | _ -> disagree "WR"
     end;
     let t1 c = Hashtbl.find_opt t1s c in
     let sig_ s = Stimulus.value stim ~t1 ~n:k s in
@@ -207,7 +236,7 @@ let run ?(tick_every = 1) ?(halt_samples = 2) ?(halt_stop = true) ?(max_tstates 
     for j = 1 to tick_every do
       set i.tick (j = tick_every);
       Cyclesim.cycle sim;
-      Option.iter (fun f -> f i o) probe;
+      Option.iter (fun f -> f i out) probe;
       if j = 1 then begin
         if pins_of o <> !pins && k > 0 then
           failwith (Printf.sprintf "Harness: the pins of T-state %d depend on the inputs" k);
@@ -228,11 +257,11 @@ let run ?(tick_every = 1) ?(halt_samples = 2) ?(halt_stop = true) ?(max_tstates 
               hold;
               int_;
               reset;
-              tstate = int o.tstate;
-              cycle = int o.cycle;
-              accept = bit o.accept;
-              acc = int o.acc;
-              pc = int o.pc;
+              tstate = int d.tstate;
+              cycle = int d.cycle;
+              accept = bit d.accept;
+              acc = int d.acc;
+              pc = int d.pc;
             }
       end
     done;
@@ -242,7 +271,8 @@ let run ?(tick_every = 1) ?(halt_samples = 2) ?(halt_stop = true) ?(max_tstates 
     if halt_stop && s.tstate = Core.twh && !halted_at = None then halted_at := Some k;
     if !stop_port <> None && !stop_at = None && wr_n then stop_at := Some k;
     prev_dbin := dbin;
-    pins := pins_of after;
+    pins := pins_of after.core.pins;
+    strobe_pins := strobes_of after.sys;
     incr n;
     (* like the vm80a harness: two samples after the halt cycle's first, one after the stop sample *)
     let ends =

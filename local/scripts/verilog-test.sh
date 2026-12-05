@@ -1,6 +1,6 @@
 #!/bin/sh
 # The emitted Verilog under Icarus Verilog against Cyclesim: every clock cycle of a run (the inputs the
-# harness applied, the outputs Cyclesim showed) is replayed into i8080_core by the generated testbench.
+# harness applied, the outputs Cyclesim showed) is replayed into i8080_system (the core and its 8228-style controller) by the generated testbench.
 # The runs are the fixtures (one on a faster implementation clock, one with a reset in the middle, one
 # with HOLD), an interrupt out of a halt, io-console and 8080PRE.
 # usage: verilog-test.sh <release dir printed by retrocpu-fetch.sh>
@@ -12,15 +12,15 @@ out=$root/out/verilog
 run="opam exec -- dune exec --no-print-directory -- i8080_rtl_run"
 mkdir -p "$out"
 
-$run verilog --output "$out/i8080_core.v" --testbench "$out/i8080_core_tb.v"
-iverilog -g2012 -Wall -o "$out/tb.vvp" "$out/i8080_core_tb.v" "$out/i8080_core.v" 2> "$out/iverilog.log"
+$run verilog --top system --output "$out/i8080_system.v" --testbench "$out/i8080_system_tb.v"
+iverilog -g2012 -Wall -o "$out/tb.vvp" "$out/i8080_system_tb.v" "$out/i8080_system.v" 2> "$out/iverilog.log"
 if [ -s "$out/iverilog.log" ]; then
     cat "$out/iverilog.log" >&2
     echo "verilog-test: iverilog -Wall is not clean" >&2
     exit 1
 fi
 # Verilator's lint; COMBDLY is how Hardcaml writes a multiplexer (non-blocking in always @*)
-verilator --lint-only -Wall -Wno-COMBDLY --top-module i8080_core "$out/i8080_core.v"
+verilator --lint-only -Wall -Wno-COMBDLY --top-module i8080_system "$out/i8080_system.v"
 
 check() { # id
     vvp -n "$out/tb.vvp" "+vectors=$out/$1.vec" > "$out/$1.tb.txt"

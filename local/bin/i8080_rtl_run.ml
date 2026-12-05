@@ -175,9 +175,16 @@ let com_cmd =
       $ Arg.(value & opt int 10_000_000 & info [ "max-tstates" ] ~docv:"N")
       $ io_out_arg $ vectors_arg)
 
-let verilog output testbench bench =
-  let module Circ = Hardcaml.Circuit.With_interface (Core.I) (Core.O) in
-  let c = Circ.create_exn ~name:"i8080_core" Core.create in
+let verilog top output testbench bench =
+  let c =
+    match top with
+    | `Core ->
+        let module Circ = Hardcaml.Circuit.With_interface (Core.I) (Core.O) in
+        Circ.create_exn ~name:"i8080_core" Core.create
+    | `System ->
+        let module Circ = Hardcaml.Circuit.With_interface (System.I) (System.O) in
+        Circ.create_exn ~name:"i8080_system" System.create
+  in
   (match output with
   | None -> Hardcaml.Rtl.print Verilog c
   | Some f ->
@@ -195,12 +202,19 @@ let verilog_cmd =
     (Cmd.info "verilog" ~doc:"Write the core as Verilog.")
     Term.(
       const verilog
+      $ Arg.(
+          value
+          & opt (enum [ ("core", `Core); ("system", `System) ]) `Core
+          & info [ "top" ] ~docv:"TOP"
+              ~doc:
+                "$(b,core) (i8080_core) or $(b,system) (i8080_system: the core with its system \
+                 controller, which --testbench and --bench drive).")
       $ Arg.(value & opt (some string) None & info [ "output" ] ~docv:"FILE")
       $ Arg.(
           value
           & opt (some string) None
           & info [ "testbench" ] ~docv:"FILE"
-              ~doc:"A testbench that replays the lines of --vectors into the core.")
+              ~doc:"A testbench that replays the lines of --vectors into i8080_system.")
       $ Arg.(
           value
           & opt (some string) None

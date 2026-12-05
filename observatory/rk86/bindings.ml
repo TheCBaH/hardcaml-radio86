@@ -43,6 +43,70 @@ let fixture =
       };
   }
 
+(* The test top in Cyclesim (rk86_run run, Rk86.Sim), written by Vcd.wrap. *)
+let top_min =
+  {
+    Profile.name = "top-min";
+    description = "The test top (Rk86.Top_min) in Cyclesim, written by Vcd.wrap.";
+    rule = I8080_trace.Manifest.After_rising;
+    paths =
+      {
+        Roles.clock = "inputs.clock";
+        tick = "outputs.obs_tick";
+        rst_in = "inputs.rst_in";
+        a = "outputs.a";
+        dout = "outputs.dout";
+        dout_en = "outputs.dout_en";
+        di = "outputs.obs_cpu_di";
+        sync = "outputs.sync";
+        dbin = "outputs.dbin";
+        wr_n = "outputs.wr_n";
+        wait = "outputs.wait_";
+        hlda = "outputs.hlda";
+        inte = "outputs.inte";
+        ready = "outputs.obs_ready";
+        hold = "outputs.obs_hold";
+        int_req = "outputs.obs_int";
+        acc = "outputs.acc";
+        bc = "outputs.bc";
+        de = "outputs.de";
+        hl = "outputs.hl";
+        sp = "outputs.sp";
+        pc = "outputs.pc";
+        wz = "outputs.wz";
+        z = "outputs.z";
+        s = "outputs.s";
+        p = "outputs.p";
+        c = "outputs.c";
+        ac = "outputs.ac";
+        bus_commit = "outputs.bus_commit";
+        bus_write = "outputs.bus_write";
+        bus_addr = "outputs.bus_addr";
+        bus_data = "outputs.bus_data";
+        bus_owner = "outputs.bus_owner";
+      };
+  }
+
+let master = "the second master's side of the bus; its transfers are in the commit record"
+let loader = "the RAM loader of the simulation build, idle in a capture"
+
+let top_min_unobserved =
+  [
+    ("inputs.ready", "READY as driven; observed as outputs.obs_ready");
+    ("inputs.hold", "HOLD as driven; observed as outputs.obs_hold");
+    ("inputs.owner_dma", master);
+    ("inputs.dma_a", master);
+    ("inputs.dma_dout", master);
+    ("inputs.dma_read", master);
+    ("inputs.dma_write", master);
+    ("inputs.dma_xfer", master);
+    ("inputs.load_en", loader);
+    ("inputs.load_addr", loader);
+    ("inputs.load_data", loader);
+    ("outputs.obs_shadow", "the reset shadow, a probe of the tests");
+    ("outputs.unsupported", "a peripheral debug strobe that no model reads yet");
+  ]
+
 (* what Vcd.wrap declares besides the circuit's ports *)
 let vcd_wrap = ("inputs.reset", "Vcd.wrap's reset marker, not a port of the circuit")
 
@@ -52,6 +116,11 @@ let registry =
       {
         I8080_trace.Registry_check.scopes = [ [ "inputs" ]; [ "outputs" ] ];
         unobserved = [ vcd_wrap; ("outputs.obs_row", "the fixture's own schedule counter") ];
+      } );
+    ( top_min,
+      {
+        I8080_trace.Registry_check.scopes = [ [ "inputs" ]; [ "outputs" ] ];
+        unobserved = vcd_wrap :: top_min_unobserved;
       } );
   ]
 

@@ -8,6 +8,9 @@
    RESET has priority on that edge, as in the core: nothing commits under it. Writes and the side
    effects of device reads happen on the same strobe.
 
+   Out of RESET the ROM also answers reads of 0000-0fff, so that the core starts in it; a flip-flop
+   RESET clears ends this on the first accepted read of f000-ffff. Writes there reach the RAM.
+
    Memory timing: the read is synchronous. {!Request.mem_read} is high while DBIN (or the second
    master's read) is, with the address stable, and the data is registered at the end of that master
    clock. The core latches at the earliest on the tick that ends T2, so ticks at least two master
@@ -60,6 +63,7 @@ module O = struct
         (** the CPU's data input: the addressed byte while DBIN, then the one it accepted *)
     rdata : 'a; [@bits 8]  (** the addressed byte, as the second master reads it *)
     commit : 'a Commit.t;
+    shadow : 'a;  (** the ROM answers reads of 0000-0fff *)
     unsupported : 'a;  (** a strobe: an access that no model here stands for *)
   }
   [@@deriving hardcaml]
@@ -101,6 +105,9 @@ let create ~(devices : t Request.t -> t Data.t) (i : t I.t) =
   let ram = ~:(addr.:(15)) in
   let ppi = block ==:. 4 and ppi2 = block ==:. 5 and crtc = block ==:. 6 in
   let rom = addr.:[15, 12] ==:. 0xf in
+  let spec = Reg_spec.create ~clock:i.clock ~clear:i.rst_in () in
+  let released = reg_fb spec ~width:1 ~f:(fun r -> r |: (commit &: ~:write &: rom)) in
+  let shadowed = ~:released &: (addr.:[15, 12] ==:. 0) in
   let d =
     devices
       {
@@ -113,8 +120,10 @@ let create ~(devices : t Request.t -> t Data.t) (i : t I.t) =
         crtc_write = cpu_write &: crtc;
       }
   in
-  let rdata = mux2 ram d.ram @@ mux2 rom d.rom @@ mux2 ppi d.ppi @@ mux2 crtc d.crtc @@ ones 8 in
-  let held = reg (Reg_spec.create ~clock:i.clock ~clear:i.rst_in ()) ~enable:cpu_read rdata in
+  let rdata =
+    mux2 (rom |: shadowed) d.rom @@ mux2 ram d.ram @@ mux2 ppi d.ppi @@ mux2 crtc d.crtc @@ ones 8
+  in
+  let held = reg spec ~enable:cpu_read rdata in
   {
     O.cpu_di = mux2 p.dbin rdata held;
     rdata;
@@ -126,5 +135,6 @@ let create ~(devices : t Request.t -> t Data.t) (i : t I.t) =
         bus_data = mux2 write wdata rdata;
         bus_owner = owner;
       };
+    shadow = ~:released;
     unsupported = cpu_read &: ppi2 &: (addr.:[1, 0] ==:. 0);
   }

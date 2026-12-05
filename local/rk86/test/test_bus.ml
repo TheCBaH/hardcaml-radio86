@@ -94,8 +94,8 @@ let%expect_test "bus_decode" =
     [ 0x0000; 0x7fff; 0x8001; 0x9fff; 0xa000; 0xa002; 0xbffc; 0xc001; 0xe004; 0xf000; 0xffff ];
   [%expect
     {|
-    read 0000                    di=11 r 0000 11 cpu
-    write 0000                   di=11 w 0000 5a cpu ram_write
+    read 0000                    di=22 r 0000 22 cpu
+    write 0000                   di=22 w 0000 5a cpu ram_write
     read 7fff                    di=11 r 7fff 11 cpu
     write 7fff                   di=11 w 7fff 5a cpu ram_write
     read 8001                    di=33 r 8001 33 cpu
@@ -182,4 +182,43 @@ let%expect_test "bus_commit_strobe" =
     master write                 di=00 w 76d0 a7 dma ram_write
     master read of a device      di=00 r c001 00 dma
     master under reset           di=00 -
+    |}]
+
+let%expect_test "bus_shadow" =
+  let ((_, i, _) as s) = start () in
+  let read a =
+    set i.bus.pins.a a;
+    set i.bus.tick 1;
+    set i.bus.pins.wr_n 1;
+    set i.bus.pins.dbin 1;
+    clock s ~label:(Printf.sprintf "read %04x" a);
+    set i.bus.pins.dbin 0
+  in
+  let write a =
+    set i.bus.pins.a a;
+    set i.bus.pins.wr_n 0;
+    clock s ~label:(Printf.sprintf "write %04x" a)
+  in
+  read 0x0000;
+  read 0x0fff;
+  read 0x1000;
+  write 0x0000;
+  write 0xf000;
+  read 0xf000;
+  read 0x0000;
+  set i.bus.rst_in 1;
+  clock s ~label:"reset";
+  set i.bus.rst_in 0;
+  read 0x0000;
+  [%expect
+    {|
+    read 0000                    di=22 r 0000 22 cpu
+    read 0fff                    di=22 r 0fff 22 cpu
+    read 1000                    di=11 r 1000 11 cpu
+    write 0000                   di=11 w 0000 00 cpu ram_write
+    write f000                   di=11 w f000 00 cpu
+    read f000                    di=22 r f000 22 cpu
+    read 0000                    di=11 r 0000 11 cpu
+    reset                        di=11 -
+    read 0000                    di=22 r 0000 22 cpu
     |}]

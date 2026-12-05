@@ -1,0 +1,92 @@
+(* The Cyclesim bench of {!Top_min}. The RAM image goes in through the loader under RESET, unrecorded;
+   the recorded run then starts under RESET, which falls after {!reset_clocks} master clocks. A run can
+   write the waveform and the inputs it applied, which the Verilator bench replays. *)
+(* [Hardcaml.Ram] shadows it below *)
+module Memory = Ram
+open Hardcaml
+module S = Cyclesim.With_interface (Top_min.With_loader) (Top_min.O)
+
+let reset_clocks = 4
+
+type t = {
+  sim : (Bits.t ref Top_min.With_loader.t, Bits.t ref Top_min.O.t) Cyclesim.t;
+  i : Bits.t ref Top_min.I.t;
+  o : Bits.t ref Top_min.O.t;  (** as the cycle just run showed them, before its edge *)
+  ram : Cyclesim.Memory.t option;
+  stimulus : (string -> unit) option;
+  applied : (string, int) Hashtbl.t;
+  mutable cycles : int;  (** master clocks recorded *)
+}
+
+let get r = Bits.to_int !r
+let set r v = r := Bits.of_int ~width:(Bits.width !r) v
+
+(** An image of the whole RAM: [s] from 0000, zeros after it. *)
+let image s =
+  if String.length s > Memory.words then invalid_arg "Sim.image: larger than the RAM";
+  s ^ String.make (Memory.words - String.length s) '\000'
+
+(* a line "<cycle> <port> <hex>" for each input that changed *)
+let record t emit =
+  List.iter2
+    (fun (port, _) r ->
+      let v = get r in
+      if port <> "clock" && Hashtbl.find_opt t.applied port <> Some v then begin
+        Hashtbl.replace t.applied port v;
+        emit (Printf.sprintf "%d %s %x" t.cycles port v)
+      end)
+    Top_min.I.(to_list port_names_and_widths)
+    (Top_min.I.to_list t.i)
+
+(** One master clock under the inputs as set. *)
+let cycle t =
+  Option.iter (record t) t.stimulus;
+  Cyclesim.cycle t.sim;
+  t.cycles <- t.cycles + 1
+
+(** The bench after the load, RESET released, READY high. [stimulus] gets the lines of the inputs as
+    they are applied; {!finish} writes the last. {!ram_byte} reads the RAM of a bench without [vcd]:
+    Hardcaml's waveform writer cannot take a traced memory. *)
+let create ?rom ?vcd ?stimulus ?(ram = "") () =
+  let traced s = vcd = None && List.mem Memory.name (Signal.names s) in
+  let config = { Cyclesim.Config.default with is_internal_port = Some traced } in
+  let sim = S.create ~config (Top_min.create_loadable ?rom) in
+  let words = Cyclesim.lookup_mem_by_name sim Memory.name in
+  Cyclesim.reset sim;
+  let l = Cyclesim.inputs sim in
+  set l.sys.rst_in 1;
+  set l.sys.ready 1;
+  set l.load.load_en 1;
+  String.iteri
+    (fun a c ->
+      set l.load.load_addr a;
+      set l.load.load_data (Char.code c);
+      Cyclesim.cycle sim)
+    (image ram);
+  set l.load.load_en 0;
+  set l.load.load_addr 0;
+  set l.load.load_data 0;
+  let sim = match vcd with Some oc -> Vcd.wrap oc sim | None -> sim in
+  let t =
+    {
+      sim;
+      i = l.sys;
+      o = Cyclesim.outputs ~clock_edge:Before sim;
+      ram = words;
+      stimulus;
+      applied = Hashtbl.create 16;
+      cycles = 0;
+    }
+  in
+  for _ = 1 to reset_clocks do
+    cycle t
+  done;
+  set t.i.rst_in 0;
+  t
+
+let finish t = Option.iter (fun emit -> emit (Printf.sprintf "%d end 0" t.cycles)) t.stimulus
+
+let ram_byte t a =
+  match t.ram with
+  | Some words -> Cyclesim.Memory.to_int words ~address:a
+  | None -> invalid_arg "Sim.ram_byte: this bench writes a waveform"

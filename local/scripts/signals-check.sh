@@ -18,12 +18,17 @@ args=$(sed -e "s|@A@|$fx|g; s|@O@|$out|g" "$fx/mvi-sta-hlt.args")
 # shellcheck disable=SC2086
 "$rel/bin/vm80a_sim" $args +fst="$out/vm80a.fst" > /dev/null 2>&1
 $run ./observatory/test/rk86_fixture_vcd.exe "$out/fixture.vcd"
+# the RK86 tops run the monitor: their waveforms hold ROM bytes
+rk86=$root/out/rk86/private/signals
+mkdir -p "$rk86"
+$run ./local/bin/rk86_run.exe run --cycles 2000 --vcd "$rk86/top-min.vcd" > /dev/null
 
 check() {
     $run ./local/bin/signals_check.exe --cpu-manifest local/manifest.json \
         --vm80a-manifest thirdparty/vm80a/manifest.json "$@"
 }
-check cpu="$out/cpu.vcd" vm80a="$out/vm80a.fst" fixture="$out/fixture.vcd"
+check cpu="$out/cpu.vcd" vm80a="$out/vm80a.fst" fixture="$out/fixture.vcd" \
+    top-min="$rk86/top-min.vcd"
 
 # the command does fail: the waveform of another producer, and a registry without a waveform
 if check cpu="$out/vm80a.fst" vm80a="$out/vm80a.fst" > "$out/planted.txt" 2>&1; then

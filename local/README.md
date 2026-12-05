@@ -31,29 +31,31 @@ manifest binds either waveform.
 
 ## Synthesis (`make synth-stat`)
 
-yosys 0.52 on the emitted Verilog (`local/scripts/synth-stat.sh`; the `synth` workflow installs yosys and
-runs it): generic `synth` cells, flip-flops and longest path in cells, then `synth_ice40`, then
-`synth_xilinx -family xc7` measured against the XC7A35T of the Arty A7-35T.
+yosys 0.69 on the emitted Verilog (`local/scripts/synth-stat.sh`), the one in the openXC7 release that
+`scripts/openxc7.pin` names; `make synth-stat`, which the `synth` workflow runs, fetches it. Generic `synth`
+cells, flip-flops and longest path in cells, then `synth_ice40`, then `synth_xilinx -family xc7` measured
+against the XC7A35T of the Arty A7-35T (LUT is LUT1 to LUT6).
 
 | Top | Generic cells | Flip-flops | Depth | iCE40 LUT4 | DFF | CARRY | RAM40 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| `i8080_core` before R6 (`5130c43`) | 3861 | 198 | 38 | 1682 | 194 | 135 | 1 |
-| `i8080_core` | 4324 | 222 | 34 | 1635 | 198 | 135 | 5 |
-| `i8080_system` | 4339 | 229 | 34 | 1660 | 205 | 135 | 5 |
+| `i8080_core` before R6 (`5130c43`) | 3716 | 198 | 42 | 1645 | 194 | 135 | 1 |
+| `i8080_core` | 4013 | 221 | 42 | 1633 | 198 | 135 | 5 |
+| `i8080_system` | 4026 | 228 | 41 | 1627 | 205 | 135 | 5 |
 
 | Top | XC7A35T LUT | % of 20800 | FF | CARRY4 | MUXF7/8 | BRAM | DSP48 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| `i8080_core` before R6 (`5130c43`) | 1128 | 5.4 | 199 | 34 | 184 | 0 | 0 |
-| `i8080_core` | 1358 | 6.5 | 225 | 34 | 311 | 0 | 0 |
-| `i8080_system` | 1292 | 6.2 | 232 | 34 | 254 | 0 | 0 |
+| `i8080_core` before R6 (`5130c43`) | 1070 | 5.1 | 199 | 34 | 17 | 0 | 0 |
+| `i8080_core` | 1224 | 5.9 | 225 | 34 | 20 | 0 | 0 |
+| `i8080_system` | 1210 | 5.8 | 232 | 34 | 16 | 0 | 0 |
 
 These are yosys/ABC counts, not Vivado's; ABC's mapping shifts by a few percent with the netlist around it,
-so `i8080_system` can come out below `i8080_core`. On Artix-7 the sequencing ROM stays in LUTs and wide multiplexers (MUXF7/8), not block
+so `i8080_system` can come out below `i8080_core`. On Artix-7 the sequencing ROMs stay in logic, not block
 RAM.
 
-Since R6 yosys finds five ROMs in the sequencing table and merges their address registers into them
-("merged address FF to cell"): on iCE40 they become block RAM, and the generic count gains plain
-flip-flops (`$_DFF_P_` 14 before, 35 after).
+In `i8080_core` yosys finds ROMs in the sequencing table and merges their address registers into them ("merged
+address FF to cell"): 15 before R6 and 26 since in the generic and iCE40 runs. On iCE40 one of them became
+block RAM before R6 and five do since, and the generic count gains plain flip-flops (`$_DFF_P_` 14 before, 35
+after).
 
 ## HOLD and INT
 

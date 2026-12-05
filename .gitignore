@@ -4,3 +4,4 @@ node_modules/
 *.install
 .retrocpu/
 out/
+.openxc7/

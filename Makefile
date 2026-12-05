@@ -3,6 +3,8 @@ DUNE = $(OPAM_EXEC) dune
 RETROCPU ?= .retrocpu
 FETCH = scripts/retrocpu-fetch.sh
 RIVET_TOOL = scripts/rivet-tool.sh
+OPENXC7 ?= .openxc7
+OPENXC7_FETCH = scripts/openxc7-fetch.sh
 SEEDS ?= 24
 UNITS ?= 150
 
@@ -70,9 +72,10 @@ signals-check: build
 exerciser-test: build
 	local/scripts/exerciser-test.sh "$$($(FETCH) $(RETROCPU))"
 
-# yosys figures of the emitted Verilog; yosys is not in the image (the synth workflow installs it).
+# yosys figures of the emitted Verilog, under the yosys of the pinned openXC7 release.
 synth-stat: build
-	local/scripts/synth-stat.sh
+	dir=$$($(OPENXC7_FETCH) $(OPENXC7)) && scripts/openxc7-fetch-test.sh "$$dir" && \
+	local/scripts/synth-stat.sh "$$dir/bin/yosys"
 
 # Rivet's seeded programs (i8080_tool built from the pinned Rivet commit) under vm80a_sim,
 # in lockstep with the model; a planted model bug must be caught.

@@ -157,3 +157,53 @@ let%expect_test "write_reset_on_completion" =
 let%expect_test "write_reset_after_completion" =
   cut ~length:6 (fun t3 -> at "reset 1" (t3 + 1));
   [%expect {| [3000]=5a, 1 writes, 0 OUTs |}]
+
+(* EI; HLT with INT, held to the end, and HOLD placed around [h], the first TWH sample. Shown: the
+   T-states with HLDA, the T1 of each acknowledge cycle, and how many of their T-states had HLDA. *)
+let halt_exit ?int_off ~int_at ~hold_at ~release () =
+  let program = "\xfb\x76" in
+  let trace stim = (run ~strobes:false ~halt_stop:false ~max_tstates:40 ~stim program).samples in
+  let h = (List.find (fun (s : Harness.sample) -> s.tstate = Core.twh) (trace "")).n in
+  let samples =
+    trace
+      (at "int 1" (h + int_at)
+      ^ at "hold 1" (h + hold_at)
+      ^ at "hold 0" (h + release)
+      ^ Option.fold ~none:"" ~some:(fun k -> at "int 0" (h + k)) int_off)
+  in
+  let hlda = ref 0 and acks = ref [] and in_ack = ref false and granted = ref 0 in
+  List.iter
+    (fun (s : Harness.sample) ->
+      if s.sync then begin
+        in_ack := Option.get s.dout land 1 = 1;
+        if !in_ack then acks := Printf.sprintf "h%+d" (s.n - h) :: !acks
+      end;
+      if s.hlda then incr hlda;
+      if s.hlda && !in_ack then incr granted)
+    samples;
+  Printf.printf "INT h%+d, HOLD h%+d to h%+d: HLDA %d, INTA at [%s], %d with HLDA\n" int_at hold_at
+    release !hlda
+    (String.concat " " (List.rev !acks))
+    !granted
+
+let%expect_test "halt_hold_with_int" =
+  (* the same enabled edge, in TWH and in the T2 of the halt cycle *)
+  halt_exit ~int_at:1 ~hold_at:1 ~release:7 ();
+  halt_exit ~int_at:(-1) ~hold_at:(-1) ~release:7 ();
+  [%expect
+    {|
+    INT h+1, HOLD h+1 to h+7: HLDA 6, INTA at [h+10], 0 with HLDA
+    INT h-1, HOLD h-1 to h+7: HLDA 8, INTA at [h+10], 0 with HLDA
+    |}]
+
+let%expect_test "halt_hold_in_countdown" =
+  halt_exit ~int_at:1 ~hold_at:2 ~release:8 ();
+  halt_exit ~int_at:1 ~hold_at:3 ~release:8 ();
+  (* INT is sampled again: one that falls while HOLD is granted is not taken *)
+  halt_exit ~int_at:1 ~hold_at:2 ~release:8 ~int_off:5 ();
+  [%expect
+    {|
+    INT h+1, HOLD h+2 to h+8: HLDA 6, INTA at [h+11], 0 with HLDA
+    INT h+1, HOLD h+3 to h+8: HLDA 5, INTA at [h+11], 0 with HLDA
+    INT h+1, HOLD h+2 to h+8: HLDA 6, INTA at [], 0 with HLDA
+    |}]

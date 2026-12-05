@@ -211,19 +211,26 @@ let create (i : _ I.t) =
       ]
   in
   (* halted: HLDA follows HOLD; an INT with INTE set ends the halt two T-states later with an
-     acknowledge cycle *)
+     acknowledge cycle. A HOLD being granted holds that exit back, and INT is sampled again when it
+     falls. *)
   let halted =
     Always.
       [
         hlda <-- i.hold;
-        if_
-          (v hexit ==:. 0)
-          [ when_ (i.int_req &&: v inte &&: ~:(v hlda)) [ hexit <--. 1 ] ]
+        if_ i.hold
+          [ hexit <--. 0 ]
           [
             if_
-              (v hexit ==:. 1)
-              [ hexit <--. 2 ]
-              [ hexit <--. 0; t <--. t1; cyc <--. 0; iack <--. 1; from_halt <--. 1; inte <--. 0 ];
+              (v hexit ==:. 0)
+              [ when_ (i.int_req &&: v inte) [ hexit <--. 1 ] ]
+              [
+                if_
+                  (v hexit ==:. 1)
+                  [ hexit <--. 2 ]
+                  [
+                    hexit <--. 0; t <--. t1; cyc <--. 0; iack <--. 1; from_halt <--. 1; inte <--. 0;
+                  ];
+              ];
           ];
       ]
   in

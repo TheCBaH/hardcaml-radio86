@@ -1,7 +1,10 @@
 (library
  (name i8080_rtl_test)
  (inline_tests
-  (deps ../manifest.json))
+  (deps
+   ../manifest.json
+   (glob_files fixtures/legacy.export/*)
+   ../../observatory/bin/i8080_observe.exe))
  (preprocess
   (pps ppx_expect))
  (libraries

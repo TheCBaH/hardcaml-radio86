@@ -21,6 +21,7 @@ type t = {
   signals : signal list;
   snapshot : snapshot;
   trace : trace_ref option;
+  export_version : int option;
 }
 
 let format = "i8080-observation-manifest/1"
@@ -152,8 +153,9 @@ let trace_c =
 let format_c = Jsont.enum ~kind:"format" [ (format, ()) ]
 
 let jsont =
-  obj "observation manifest" (fun () id profile description clock snapshot signals trace ->
-      { id; profile; description; clock; snapshot; signals; trace })
+  obj "observation manifest"
+    (fun () id profile description clock snapshot signals trace export_version ->
+      { id; profile; description; clock; snapshot; signals; trace; export_version })
   |> Jsont.Object.mem "format" format_c ~enc:(fun _ -> ())
   |> Jsont.Object.mem "id" Jsont.string ~enc:(fun t -> t.id)
   |> Jsont.Object.mem "profile" Jsont.string ~enc:(fun t -> t.profile)
@@ -162,6 +164,7 @@ let jsont =
   |> Jsont.Object.mem "snapshot" snapshot_c ~enc:(fun t -> t.snapshot)
   |> Jsont.Object.mem "signals" Jsont.(list signal_c) ~enc:(fun t -> t.signals)
   |> Jsont.Object.opt_mem "trace" trace_c ~enc:(fun t -> t.trace)
+  |> Jsont.Object.opt_mem "export_version" Jsont.int ~enc:(fun t -> t.export_version)
   |> finish
 
 let of_string ?file s = Jsont_bytesrw.decode_string ?file jsont s

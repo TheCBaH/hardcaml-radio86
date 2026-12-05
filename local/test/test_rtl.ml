@@ -386,8 +386,8 @@ let%expect_test "export and replay of the waveform are byte exact" =
   Sys.remove dir;
   (match Export.write ~dir m ~trace:file r.events with Ok () -> () | Error e -> failwith e);
   (match Export.replay ~dir with
-  | Ok [] -> print_endline "replay: identical"
-  | Ok l -> Printf.printf "replay differs: %s\n" (String.concat "," l)
+  | Ok { differs = []; _ } -> print_endline "replay: identical"
+  | Ok { differs; _ } -> Printf.printf "replay differs: %s\n" (String.concat "," differs)
   | Error e -> print_endline e);
   [%expect {| replay: identical |}]
 

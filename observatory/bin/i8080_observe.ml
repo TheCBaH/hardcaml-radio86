@@ -35,7 +35,26 @@ let trace_arg =
 
 let out_opt names doc = Arg.(value & opt (some string) None & info names ~docv:"FILE" ~doc)
 
-let observe manifest trace jsonl text perfetto export show =
+(* [--report-rss]: the peak resident set of this process, printed as it exits *)
+let report_rss_arg =
+  let report () =
+    let peak =
+      try
+        In_channel.with_open_text "/proc/self/status" In_channel.input_all
+        |> String.split_on_char '\n'
+        |> List.find_map (fun l ->
+            match String.split_on_char ':' l with
+            | [ "VmHWM"; v ] -> Some (String.trim v)
+            | _ -> None)
+      with Sys_error _ -> None
+    in
+    Printf.eprintf "peak rss %s\n%!" (Option.value peak ~default:"unknown")
+  in
+  Term.(
+    const (fun wanted -> if wanted then at_exit report)
+    $ Arg.(value & flag & info [ "report-rss" ] ~doc:"Print the peak resident set on exit."))
+
+let observe manifest trace jsonl text perfetto export show () =
   let m = load_manifest manifest in
   let save =
     Export.save ?jsonl ?text ?perfetto
@@ -57,7 +76,8 @@ let observe_cmd =
       $ out_opt [ "text" ] "Write the events as text."
       $ out_opt [ "perfetto" ] "Write a Chrome/Perfetto trace."
       $ out_opt [ "export" ] "Write the replayable export directory."
-      $ Arg.(value & flag & info [ "print" ] ~doc:"Print the text events."))
+      $ Arg.(value & flag & info [ "print" ] ~doc:"Print the text events.")
+      $ report_rss_arg)
 
 let check manifest trace =
   let m = load_manifest manifest in
@@ -406,20 +426,24 @@ let compare_pins_cmd =
       $ Arg.(required & opt (some file) None & info [ "expected" ] ~docv:"FILE")
       $ Arg.(required & opt (some file) None & info [ "actual" ] ~docv:"FILE"))
 
-let replay dir =
+let replay dir () =
   match Export.replay ~dir with
   | Error e -> die "%s" e
-  | Ok [] ->
-      Printf.printf
-        "%s: replay reproduces events.jsonl, events.txt and perfetto.json byte for byte\n" dir
-  | Ok l ->
-      Printf.eprintf "%s: replay differs in %s\n" dir (String.concat ", " l);
-      exit 1
+  | Ok r ->
+      if r.legacy then Printf.eprintf "%s: legacy export: trace.fst holds a VCD\n" dir;
+      if r.differs = [] then
+        Printf.printf
+          "%s: replay reproduces events.jsonl, events.txt and perfetto.json byte for byte\n" dir
+      else begin
+        Printf.eprintf "%s: replay differs in %s\n" dir (String.concat ", " r.differs);
+        exit 1
+      end
 
 let replay_cmd =
   Cmd.v
     (Cmd.info "replay" ~doc:"Observe an exported trace again and compare the bytes.")
-    Term.(const replay $ Arg.(required & pos 0 (some dir) None & info [] ~docv:"DIR"))
+    Term.(
+      const replay $ Arg.(required & pos 0 (some dir) None & info [] ~docv:"DIR") $ report_rss_arg)
 
 let signals_cmd =
   let run trace like =

@@ -37,3 +37,15 @@ rk86_observe replay  out/rk86/private/run
 An export holds `manifest.json` (`rk86-manifest/1`: the profile's roles and widths, the binding as it was
 run, the trace's SHA-256), the trace, `events.jsonl` and `events.txt`; `replay` reads the binding from it.
 `--manifest FILE` binds a producer that is not compiled in, with a file of the same format.
+
+## The signal registry check (`make signals-check`)
+
+A signal registry is what binds a producer's signals: `local/manifest.json`, `thirdparty/vm80a/manifest.json`
+and the entries of `Bindings.registry`. A change that adds, renames or removes a signal changes the
+registry in the same commit. `make signals-check` (part of `make ci`) compares each with a waveform its
+producer writes then, and fails on a registered path that is missing or has another width, with the
+candidates it finds (for a binding, as OCaml lines to paste). For a top of this repository it also fails on
+a port that is neither bound nor listed as unobserved with a reason: in `Bindings.registry` for the RK
+producers, in `local/trace/cpu_registry.ml` for the core. vm80a is not ours, so only its paths are
+checked. It only suggests; it rewrites nothing. A new binding needs its waveform in
+`local/scripts/signals-check.sh`.

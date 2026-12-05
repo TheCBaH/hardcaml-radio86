@@ -20,6 +20,9 @@ type found =
 val find : Ovcd_signals.t list -> probe -> found
 val check : Manifest.t -> Ovcd_signals.t list -> (probe * found) list
 
+val nearest : Ovcd_signals.t list -> probe -> Ovcd_signals.t list
+(** The declarations whose leaf name begins the probe's or begins with it, of any width. *)
+
 val hint : Ovcd_signals.t list -> probe -> string option
 (** For a probe that is not [Present]: the suggestion line, or [None] when there is none. *)
 

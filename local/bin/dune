@@ -2,4 +2,12 @@
  (name i8080_rtl_run)
  (public_name i8080_rtl_run)
  (package hardcaml-radio86)
+ (modules i8080_rtl_run)
  (libraries i8080_rtl cmdliner hardcaml))
+
+; make signals-check
+
+(executable
+ (name signals_check)
+ (modules signals_check)
+ (libraries i8080_trace i8080_rtl_trace rk86_observe hwfrp.native cmdliner))

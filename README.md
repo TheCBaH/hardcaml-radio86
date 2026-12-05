@@ -101,7 +101,8 @@ make rtl-lockstep-test   # Rivet's seeded programs on the core, in lockstep with
 
 ## Tests
 
-`make ci`: format check, build, unit tests (ppx_expect, no simulator needed; they include every input of
+`make ci`: format check, build, `signals-check` (every
+[signal registry](observatory/README.md#the-signal-registry-check-make-signals-check) against a waveform of its producer), unit tests (ppx_expect, no simulator needed; they include every input of
 the core's ALU against Rivet's model and all 256 opcodes of the core, from three starting states, replayed in Rivet's model), `observe-test` (the
 MVI/STA/HLT fixtures against the K4 hand traces and the committed events, a manifest that names a missing
 path, `8080PRE` in lockstep with planted model bugs, byte-exact replay) and `lockstep-test` (24 seeded

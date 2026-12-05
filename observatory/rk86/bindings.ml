@@ -43,7 +43,19 @@ let fixture =
       };
   }
 
-let all = [ fixture ]
+(* what Vcd.wrap declares besides the circuit's ports *)
+let vcd_wrap = ("inputs.reset", "Vcd.wrap's reset marker, not a port of the circuit")
+
+let registry =
+  [
+    ( fixture,
+      {
+        I8080_trace.Registry_check.scopes = [ [ "inputs" ]; [ "outputs" ] ];
+        unobserved = [ vcd_wrap; ("outputs.obs_row", "the fixture's own schedule counter") ];
+      } );
+  ]
+
+let all = List.map fst registry
 
 let find name =
   match List.find_opt (fun (b : Profile.binding) -> b.name = name) all with

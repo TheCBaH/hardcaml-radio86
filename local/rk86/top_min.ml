@@ -1,5 +1,5 @@
-(* The test top of the first Radio-86RK steps: the core, the bus, RAM, ROM, a minimal CRTC and a PPI
-   stub, with the CPU's T-state enable and the character clock divided from one 16 MHz clock. READY,
+(* The test top of the first Radio-86RK steps: the core, the bus, RAM, ROM, PPI 1 with nothing on its
+   pins and a minimal CRTC, with the CPU's T-state enable and the character clock divided from one 16 MHz clock. READY,
    HOLD and the bus's second master are its inputs, so a bench can stretch transfers and take the
    bus. The [obs_] outputs and the commit record are what the trace profile binds
    (observatory/rk86/bindings.ml). *)
@@ -53,6 +53,11 @@ module O = struct
     obs_hold : 'a;
     obs_int : 'a;
     obs_shadow : 'a;
+    obs_ppi_read : 'a;
+    obs_ppi_write : 'a;
+    obs_ppi_pa : 'a; [@bits 8]  (** the pins of PPI 1 *)
+    obs_ppi_pb : 'a; [@bits 8]
+    obs_ppi_pc : 'a; [@bits 8]
     commit : 'a Bus.Commit.t;
     unsupported : 'a;
   }
@@ -74,7 +79,8 @@ let create ?(rom = Roms.monitor) ?loader ?frame_interrupt (i : t I.t) =
   let clock = i.clock and rst_in = i.rst_in in
   let tick = enable ~clock ~rst_in cpu_divide in
   let character = enable ~clock ~rst_in crtc_divide in
-  let di = wire 8 and flagged = wire 1 in
+  let di = wire 8 and flagged = wire 1 and ppi_read = wire 1 and ppi_write = wire 1 in
+  let ppi = Ppi.O.Of_signal.wires () in
   let core =
     Core.create { Core.I.clock; tick; rst_in; ready = i.ready; hold = i.hold; int_req = gnd; di }
   in
@@ -105,10 +111,21 @@ let create ?(rom = Roms.monitor) ?loader ?frame_interrupt (i : t I.t) =
             }
         in
         flagged <== crtc.unsupported;
-        let ppi =
-          Ppi.create
-            { Ppi.I.clock; rst_in; write = r.ppi_write; a = r.addr.:[1, 0]; wdata = r.wdata }
-        in
+        ppi_read <== r.ppi_read;
+        ppi_write <== r.ppi_write;
+        Ppi.O.Of_signal.assign ppi
+          (Ppi.create
+             {
+               Ppi.I.clock;
+               rst_in;
+               read = r.ppi_read;
+               write = r.ppi_write;
+               a = r.addr.:[1, 0];
+               wdata = r.wdata;
+               pa_in = ones 8;
+               pb_in = ones 8;
+               pc_in = ones 8;
+             });
         { Bus.Data.ram = ram.rdata; rom; ppi = ppi.rdata; crtc = crtc.rdata })
   in
   di <== bus.cpu_di;
@@ -136,8 +153,13 @@ let create ?(rom = Roms.monitor) ?loader ?frame_interrupt (i : t I.t) =
     obs_hold = i.hold;
     obs_int = gnd;
     obs_shadow = bus.shadow;
+    obs_ppi_read = ppi_read;
+    obs_ppi_write = ppi_write;
+    obs_ppi_pa = ppi.pa;
+    obs_ppi_pb = ppi.pb;
+    obs_ppi_pc = ppi.pc;
     commit = bus.commit;
-    unsupported = bus.unsupported |: flagged;
+    unsupported = bus.unsupported |: flagged |: ppi.unsupported;
   }
 
 let create_loadable ?rom ?frame_interrupt (i : t With_loader.t) =

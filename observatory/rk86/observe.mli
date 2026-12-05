@@ -1,5 +1,6 @@
 (** A binding applied to a waveform with hwfrp: one master-clock domain, whose samples with [tick]
-    high are the T-states fed to the i8080 models and all of whose samples feed {!Commits}. A RESET
+    high are the T-states fed to the i8080 models and all of whose samples feed {!Commits} and give
+    the PPI strobes. A RESET
     seen on any master sample since the last T-state is RESET in the next T-state's frame, so the
     CPU models see a pulse that falls between two ticks. *)
 

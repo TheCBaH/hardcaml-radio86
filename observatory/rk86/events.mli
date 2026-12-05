@@ -1,5 +1,17 @@
 (** The events of an RK observation, each at a master cycle: those of the i8080 models over the CPU
-    frames, and the commit stream. JSON lines and text are deterministic functions of the events. *)
+    frames, the commit stream and the strobes of PPI 1. JSON lines and text are deterministic
+    functions of the events. *)
+
+type ppi = {
+  cycle : int;
+  write : bool;
+  port : int option;  (** A1:A0 of the transfer: ports A, B and C, or the control register. *)
+  data : int option;  (** The byte written, or accepted by the read. *)
+  pa : int option;  (** The pins in the strobe's master clock: before a write takes effect. *)
+  pb : int option;
+  pc : int option;
+}
+(** A committed CPU access to PPI 1. *)
 
 type t =
   | Cpu of { first : int option; cycle : int; ev : I8080_trace.Events.t }
@@ -7,6 +19,7 @@ type t =
           [first] that of the first T-state of a span. The T-state numbers inside [ev] count CPU
           samples. *)
   | Bus of Commits.out
+  | Ppi of ppi
 
 val header : Profile.binding -> string
 (** The first line of a JSONL stream: format, binding and profile. *)

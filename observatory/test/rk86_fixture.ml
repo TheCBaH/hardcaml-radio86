@@ -2,6 +2,7 @@ open Hardcaml
 open Signal
 
 type commit = { write : bool; addr : int; data : int; dma : bool }
+type ppi = { read : bool; write : bool; pa : int; pb : int; pc : int }
 
 type row = {
   tick : bool;
@@ -17,6 +18,7 @@ type row = {
   hlda : bool;
   pc : int;
   commit : commit option;
+  ppi : ppi;
 }
 
 let period = 4
@@ -36,6 +38,7 @@ let idle =
     hlda = false;
     pc = 0;
     commit = None;
+    ppi = { read = false; write = false; pa = 0xff; pb = 0xff; pc = 0xff };
   }
 
 let tstate row = List.init period (fun k -> { row with tick = k = period - 1 })
@@ -100,6 +103,11 @@ module O = struct
     bus_addr : 'a; [@bits 16]
     bus_data : 'a; [@bits 8]
     bus_owner : 'a;
+    obs_ppi_read : 'a;
+    obs_ppi_write : 'a;
+    obs_ppi_pa : 'a; [@bits 8]
+    obs_ppi_pb : 'a; [@bits 8]
+    obs_ppi_pc : 'a; [@bits 8]
   }
   [@@deriving hardcaml]
 end
@@ -154,6 +162,11 @@ let create rows (i : _ I.t) =
     bus_addr = record 16 (fun c -> c.addr);
     bus_data = record 8 (fun c -> c.data);
     bus_owner = commit (fun c -> c.dma);
+    obs_ppi_read = bit (fun r -> r.ppi.read);
+    obs_ppi_write = bit (fun r -> r.ppi.write);
+    obs_ppi_pa = column 8 (fun r -> r.ppi.pa);
+    obs_ppi_pb = column 8 (fun r -> r.ppi.pb);
+    obs_ppi_pc = column 8 (fun r -> r.ppi.pc);
   }
 
 module Sim = Cyclesim.With_interface (I) (O)

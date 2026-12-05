@@ -1,8 +1,20 @@
+type ppi = {
+  cycle : int;
+  write : bool;
+  port : int option;
+  data : int option;
+  pa : int option;
+  pb : int option;
+  pc : int option;
+}
+
 type t =
   | Cpu of { first : int option; cycle : int; ev : I8080_trace.Events.t }
   | Bus of Commits.out
+  | Ppi of ppi
 
-let cycle = function Cpu c -> c.cycle | Bus o -> Commits.cycle o
+let cycle = function Cpu c -> c.cycle | Bus o -> Commits.cycle o | Ppi p -> p.cycle
+let port_name = function 0 -> "a" | 1 -> "b" | 2 -> "c" | _ -> "control"
 
 (* JSON, as the i8080 events: hwfrp's writer *)
 
@@ -42,8 +54,22 @@ let bus_value o =
         ]
   | Note n -> ev "bus_note" [ ("msg", J.Str n.msg) ]
 
+let ppi_value p =
+  J.Obj
+    [
+      ("ev", J.Str "ppi");
+      ("cycle", J.Int p.cycle);
+      ("write", J.Bool p.write);
+      ("port", Option.fold p.port ~none:J.Null ~some:(fun a -> J.Str (port_name a)));
+      ("data", hex 2 p.data);
+      ("pa", hex 2 p.pa);
+      ("pb", hex 2 p.pb);
+      ("pc", hex 2 p.pc);
+    ]
+
 let to_json = function
   | Bus o -> Some (J.to_string (bus_value o))
+  | Ppi p -> Some (J.to_string (ppi_value p))
   | Cpu { first; cycle; ev } ->
       let at =
         ("cycle", J.Int cycle)
@@ -71,8 +97,14 @@ let bus_text = function
         (hexs 4 d.addr) d.since d.epoch d.why
   | Note n -> "bus-note " ^ n.msg
 
+let ppi_text p =
+  Printf.sprintf "ppi %s %s d=%s pa=%s pb=%s pc=%s" (direction (Some p.write))
+    (Option.fold p.port ~none:"~" ~some:port_name)
+    (hexs 2 p.data) (hexs 2 p.pa) (hexs 2 p.pb) (hexs 2 p.pc)
+
 let to_text = function
   | Bus o -> Some (Printf.sprintf "@%d %s" (Commits.cycle o) (bus_text o))
+  | Ppi p -> Some (Printf.sprintf "@%d %s" p.cycle (ppi_text p))
   | Cpu { first; cycle; ev } ->
       Option.map
         (fun s ->

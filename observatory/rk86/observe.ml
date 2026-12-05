@@ -79,7 +79,30 @@ type master = {
   addr : int option;
   data : int option;
   owner : int option;
+  ppi_read : bool option;
+  ppi_write : bool option;
+  ppi_pa : int option;
+  ppi_pb : int option;
+  ppi_pc : int option;
 }
+
+(* the event of a PPI strobe in this master clock *)
+let ppi_events ~cycle (m : master) =
+  let strobe write =
+    Events.Ppi
+      {
+        cycle;
+        write;
+        port = Option.map (fun a -> a land 3) m.addr;
+        data = m.data;
+        pa = m.ppi_pa;
+        pb = m.ppi_pb;
+        pc = m.ppi_pc;
+      }
+  in
+  match (m.ppi_read, m.ppi_write) with
+  | Some r, Some w -> (if r then [ strobe false ] else []) @ if w then [ strobe true ] else []
+  | _ -> [ Events.Bus (Commits.Note { cycle; msg = "a PPI strobe is unknown (X or Z)" }) ]
 
 let step ~(tick : Trace.tick) st ((f : Frame.t), (m : master)) =
   let cycle = tick.index in
@@ -98,7 +121,9 @@ let step ~(tick : Trace.tick) st ((f : Frame.t), (m : master)) =
         owner = Option.map (fun o -> if o = 0 then Commits.Cpu else Commits.Dma) m.owner;
       }
   in
-  let bouts = List.map (fun o -> Event (Events.Bus o)) bouts in
+  let bouts =
+    List.map (fun e -> Event e) (List.map (fun o -> Events.Bus o) bouts @ ppi_events ~cycle m)
+  in
   let reset_seen = st.reset_seen || f.reset = Some true in
   let st = { st with commits; reset_seen; last = cycle } in
   if not tick.enabled then (st, bouts)
@@ -130,6 +155,11 @@ let master_signals (b : Profile.binding) tr net clk =
       ("bus_addr", p.bus_addr, w.bus_addr);
       ("bus_data", p.bus_data, w.bus_data);
       ("bus_owner", p.bus_owner, w.bus_owner);
+      ("ppi_read", p.ppi_read, w.ppi_read);
+      ("ppi_write", p.ppi_write, w.ppi_write);
+      ("ppi_pa", p.ppi_pa, w.ppi_pa);
+      ("ppi_pb", p.ppi_pb, w.ppi_pb);
+      ("ppi_pc", p.ppi_pc, w.ppi_pc);
     ]
   in
   let scope =
@@ -141,9 +171,20 @@ let master_signals (b : Profile.binding) tr net clk =
   Sig.map
     (fun l ->
       match List.map (fun v -> Option.map Bits.to_int_exn (Logic.to_known v)) l with
-      | [ commit; write; addr; data; owner ] ->
+      | [ commit; write; addr; data; owner; ppi_read; ppi_write; ppi_pa; ppi_pb; ppi_pc ] ->
           let bool = Option.map (fun v -> v <> 0) in
-          { commit = bool commit; write = bool write; addr; data; owner }
+          {
+            commit = bool commit;
+            write = bool write;
+            addr;
+            data;
+            owner;
+            ppi_read = bool ppi_read;
+            ppi_write = bool ppi_write;
+            ppi_pa;
+            ppi_pb;
+            ppi_pc;
+          }
       | _ -> assert false)
     sigs
 

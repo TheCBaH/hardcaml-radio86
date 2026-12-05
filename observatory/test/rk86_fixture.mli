@@ -4,6 +4,9 @@
 
 type commit = { write : bool; addr : int; data : int; dma : bool }
 
+type ppi = { read : bool; write : bool; pa : int; pb : int; pc : int }
+(** The strobes and pins of PPI 1. *)
+
 type row = {
   tick : bool;
   reset : bool;
@@ -18,6 +21,7 @@ type row = {
   hlda : bool;
   pc : int;
   commit : commit option;
+  ppi : ppi;
 }
 
 val period : int

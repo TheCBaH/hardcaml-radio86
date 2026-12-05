@@ -49,6 +49,11 @@ let[@warning "+9"] cpu_manifest b =
     bus_addr = _;
     bus_data = _;
     bus_owner = _;
+    ppi_read = _;
+    ppi_write = _;
+    ppi_pa = _;
+    ppi_pb = _;
+    ppi_pc = _;
   } =
     b.paths
   in

@@ -40,6 +40,11 @@ let fixture =
         bus_addr = "outputs.bus_addr";
         bus_data = "outputs.bus_data";
         bus_owner = "outputs.bus_owner";
+        ppi_read = "outputs.obs_ppi_read";
+        ppi_write = "outputs.obs_ppi_write";
+        ppi_pa = "outputs.obs_ppi_pa";
+        ppi_pb = "outputs.obs_ppi_pb";
+        ppi_pc = "outputs.obs_ppi_pc";
       };
   }
 
@@ -84,6 +89,11 @@ let top_min =
         bus_addr = "outputs.bus_addr";
         bus_data = "outputs.bus_data";
         bus_owner = "outputs.bus_owner";
+        ppi_read = "outputs.obs_ppi_read";
+        ppi_write = "outputs.obs_ppi_write";
+        ppi_pa = "outputs.obs_ppi_pa";
+        ppi_pb = "outputs.obs_ppi_pb";
+        ppi_pc = "outputs.obs_ppi_pc";
       };
   }
 
@@ -129,6 +139,11 @@ let top_min_verilator =
         bus_addr = "TOP.bus_addr";
         bus_data = "TOP.bus_data";
         bus_owner = "TOP.bus_owner";
+        ppi_read = "TOP.obs_ppi_read";
+        ppi_write = "TOP.obs_ppi_write";
+        ppi_pa = "TOP.obs_ppi_pa";
+        ppi_pb = "TOP.obs_ppi_pb";
+        ppi_pc = "TOP.obs_ppi_pc";
       };
   }
 

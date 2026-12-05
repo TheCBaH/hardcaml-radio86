@@ -1,6 +1,6 @@
 (* The roles of the trace profile ["rk86/1"], with their widths: the logical CPU profile of
-   [local/manifest.json], then the commit record. A producer's binding is a [string t] of paths, so a
-   new role does not compile until every binding names it. *)
+   [local/manifest.json], the commit record, then PPI 1. A producer's binding is a [string t] of
+   paths, so a new role does not compile until every binding names it. *)
 
 type 'a t = {
   clock : 'a;  (** the master clock *)
@@ -36,5 +36,10 @@ type 'a t = {
   bus_addr : 'a; [@bits 16]
   bus_data : 'a; [@bits 8]  (** the byte accepted by a read, written by a write *)
   bus_owner : 'a;  (** 0: the CPU, 1: the DMA *)
+  ppi_read : 'a;  (** one master clock: a CPU read of PPI 1 commits *)
+  ppi_write : 'a;  (** one master clock: a CPU write to PPI 1 commits *)
+  ppi_pa : 'a; [@bits 8]  (** the pins of PPI 1: the keyboard's scan lines *)
+  ppi_pb : 'a; [@bits 8]  (** the keyboard's rows *)
+  ppi_pc : 'a; [@bits 8]  (** the keyboard's modifiers and the tape *)
 }
 [@@deriving hardcaml]

@@ -76,6 +76,7 @@ module Request = struct
     wdata : 'a;
     mem_read : 'a;  (** the synchronous read enable of the memories *)
     ram_write : 'a;
+    ppi_read : 'a;  (** a CPU read of PPI 1 commits *)
     ppi_write : 'a;  (** a CPU write to PPI 1 commits *)
     crtc_read : 'a;  (** a CPU read of the CRTC commits *)
     crtc_write : 'a;
@@ -115,6 +116,7 @@ let create ~(devices : t Request.t -> t Data.t) (i : t I.t) =
         wdata;
         mem_read = mux2 owner m.dma_read p.dbin;
         ram_write = commit &: write &: ram;
+        ppi_read = cpu_read &: ppi;
         ppi_write = cpu_write &: ppi;
         crtc_read = cpu_read &: crtc;
         crtc_write = cpu_write &: crtc;

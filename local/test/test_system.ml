@@ -101,3 +101,59 @@ let%expect_test "each kind of cycle raises its strobe" =
     8a: ; HLTA
     2b: INTA; M1 HLTA
     |}]
+
+(* MVI A,5a; STA 3000; HLT (or OUT 20), cut or reset around the T3 sample of the write. Stimulus
+   samples are absolute: RESET clears the cycle anchors. *)
+let sta = "\x3e\x5a\x32\x00\x30\x76"
+let out20 = "\x3e\x5a\xd3\x20\x76"
+let at signal n = Printf.sprintf "%s @%d\n" signal n
+
+(* [length]: samples recorded from T3 on, T3 itself the first *)
+let cut ?(program = sta) ~length stim =
+  let t3 =
+    let r = run ~strobes:false ~stim:"" program in
+    (List.find (fun (s : Harness.sample) -> not (s.wr_n || s.wait)) r.samples).n
+  in
+  let r = run ~strobes:false ~max_tstates:(t3 + length) ~stim:(stim t3) program in
+  Printf.printf "[3000]=%02x, %d writes, %d OUTs"
+    (Char.code (Bytes.get r.memory 0x3000))
+    (List.length r.writes) (List.length r.io_out);
+  Option.iter
+    (fun (w : Harness.write) -> Printf.printf ", pending write %02x@%04x" w.data w.addr)
+    r.pending_write;
+  Option.iter (fun (p, b) -> Printf.printf ", pending OUT %02x to %02x" b p) r.pending_out;
+  print_newline ()
+
+let none _ = ""
+
+(* READY low in T2 keeps the write in Tw *)
+let wait_from_t2 t3 = at "ready 0" (t3 - 1)
+
+let%expect_test "write_cut_before_t3" =
+  cut ~length:0 none;
+  [%expect {| [3000]=00, 0 writes, 0 OUTs |}]
+
+let%expect_test "write_cut_after_t3" =
+  cut ~length:1 none;
+  [%expect {| [3000]=5a, 1 writes, 0 OUTs |}]
+
+let%expect_test "write_cut_in_tw" =
+  cut ~length:2 wait_from_t2;
+  cut ~program:out20 ~length:2 wait_from_t2;
+  [%expect
+    {|
+    [3000]=00, 0 writes, 0 OUTs, pending write 5a@3000
+    [3000]=00, 0 writes, 0 OUTs, pending OUT 5a to 20
+    |}]
+
+let%expect_test "write_reset_in_tw" =
+  cut ~length:6 (fun t3 -> wait_from_t2 t3 ^ at "reset 1" (t3 + 1));
+  [%expect {| [3000]=00, 0 writes, 0 OUTs |}]
+
+let%expect_test "write_reset_on_completion" =
+  cut ~length:6 (at "reset 1");
+  [%expect {| [3000]=00, 0 writes, 0 OUTs |}]
+
+let%expect_test "write_reset_after_completion" =
+  cut ~length:6 (fun t3 -> at "reset 1" (t3 + 1));
+  [%expect {| [3000]=5a, 1 writes, 0 OUTs |}]

@@ -44,7 +44,9 @@ type result = {
   samples : sample list;
   io_out : (int * int) list;  (** (port, byte) of each OUT, in order *)
   stop : stop;
-  writes : write list;  (** one entry per WR pulse *)
+  writes : write list;  (** one entry per completed memory write *)
+  pending_write : write option;  (** still in Tw when the run ended: not applied *)
+  pending_out : (int * int) option;  (** the same for an OUT *)
   counted : int option;  (** K2: first SYNC through the first TWH, [None] if the run never halted *)
   pre_sync : int;  (** samples before the first SYNC *)
   memory : Bytes.t;
@@ -140,19 +142,15 @@ let run ?(tick_every = 1) ?(halt_samples = 2) ?(halt_stop = true) ?(max_tstates 
         Some x
   in
   let n = ref 0 in
-  let commit_write () =
-    match !pending with
-    | Some (at, addr, data, kind) ->
-        (match kind with
-        | `Out ->
-            io_out := (addr land 0xff, data) :: !io_out;
-            if List.mem (addr land 0xff) stop_ports && !stop_port = None then
-              stop_port := Some (addr land 0xff)
-        | _ ->
-            Bytes.set memory addr (Char.chr data);
-            writes := { at; addr; data } :: !writes);
-        pending := None
-    | None -> ()
+  let commit (at, addr, data, kind) =
+    match kind with
+    | `Out ->
+        io_out := (addr land 0xff, data) :: !io_out;
+        if List.mem (addr land 0xff) stop_ports && !stop_port = None then
+          stop_port := Some (addr land 0xff)
+    | _ ->
+        Bytes.set memory addr (Char.chr data);
+        writes := { at; addr; data } :: !writes
   in
   while (not !stop) && !n < max_tstates do
     let k = !n in
@@ -220,10 +218,7 @@ let run ?(tick_every = 1) ?(halt_samples = 2) ?(halt_stop = true) ?(max_tstates 
       | `Inta -> if not !prev_dbin then din := Option.value (next inta) ~default:in_default
       | _ -> din := Char.code (Bytes.get memory a)
       end;
-    (match (wr_n, dout_en) with
-    | false, true -> pending := Some (k, a, dout, !kind)
-    | true, _ -> commit_write ()
-    | false, false -> failwith "Harness: WR low while the data bus is not driven");
+    if not (wr_n || dout_en) then failwith "Harness: WR low while the data bus is not driven";
     set i.ready ready;
     set i.hold hold;
     set i.int_req int_;
@@ -265,6 +260,13 @@ let run ?(tick_every = 1) ?(halt_samples = 2) ?(halt_stop = true) ?(max_tstates 
             }
       end
     done;
+    (* A write completes on the edge that ends its T3 (WR low, WAIT low). RESET has priority on that
+       edge, as in the core, whose synchronous clear abandons the cycle: nothing is written. *)
+    pending := None;
+    if not (wr_n || reset) then begin
+      let w = (k, a, dout, !kind) in
+      if wait then pending := Some w else commit w
+    end;
     let s = Option.get !first in
     if record then samples := s :: !samples;
     Option.iter (fun f -> f s) on_sample;
@@ -283,7 +285,12 @@ let run ?(tick_every = 1) ?(halt_samples = 2) ?(halt_stop = true) ?(max_tstates 
     in
     match ends with Some e when k >= e -> stop := true | _ -> ()
   done;
-  commit_write ();
+  let pending_write, pending_out =
+    match !pending with
+    | Some (_, addr, data, `Out) -> (None, Some (addr land 0xff, data))
+    | Some (at, addr, data, _) -> (Some { at; addr; data }, None)
+    | None -> (None, None)
+  in
   let samples = List.rev !samples in
   let pre_sync = Option.value !first_sync ~default:!n in
   let stop_reason =
@@ -303,6 +310,8 @@ let run ?(tick_every = 1) ?(halt_samples = 2) ?(halt_stop = true) ?(max_tstates 
     io_out = List.rev !io_out;
     stop = stop_reason;
     writes = List.rev !writes;
+    pending_write;
+    pending_out;
     counted;
     pre_sync;
     memory;

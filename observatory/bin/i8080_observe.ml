@@ -37,16 +37,16 @@ let out_opt names doc = Arg.(value & opt (some string) None & info names ~docv:"
 
 let observe manifest trace jsonl text perfetto export show =
   let m = load_manifest manifest in
-  let r = observe_trace m trace in
-  Option.iter (fun f -> write_file f (Export.jsonl m r.events)) jsonl;
-  Option.iter (fun f -> write_file f (Export.text r.events)) text;
-  Option.iter (fun f -> write_file f (Perfetto.render m r.events)) perfetto;
-  Option.iter
-    (fun d ->
-      match Export.write ~dir:d m ~trace r.events with Ok () -> () | Error e -> die "%s" e)
-    export;
-  if show then print_string (Export.text r.events);
-  Printf.eprintf "%d T-states, %d events\n" r.tstates (List.length r.events)
+  let save =
+    Export.save ?jsonl ?text ?perfetto
+      ?export:(Option.map (fun dir -> (dir, trace)) export)
+      ?print:(if show then Some stdout else None)
+      m
+  in
+  match Observe.with_events m (open_trace trace) save with
+  | Error l -> die "%s" (String.concat "\n" l)
+  | Ok (Error e, _) -> die "%s" e
+  | Ok (Ok events, stats) -> Printf.eprintf "%d T-states, %d events\n" stats.tstates events
 
 let observe_cmd =
   Cmd.v

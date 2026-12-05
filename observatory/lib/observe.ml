@@ -1,6 +1,8 @@
 open Hwfrp
 module Reference = Ovcd_types.Reference
 
+type stats = { tstates : int; enabled : int; diagnostics : Diag.t list }
+
 type result = {
   events : Events.t list;
   frames : Frame.t list;
@@ -49,7 +51,7 @@ let bind_check (m : Manifest.t) tr =
 let to_int_opt l = Option.map Bits.to_int_exn (Logic.to_known l)
 let to_bool_opt l = Option.map (fun v -> v <> 0) (to_int_opt l)
 
-let run ?(frames = false) (m : Manifest.t) tr =
+let with_events ?(on_frame = ignore) (m : Manifest.t) tr f =
   match bind_check m tr with
   | Error e -> Error e
   | Ok () ->
@@ -169,21 +171,45 @@ let run ?(frames = false) (m : Manifest.t) tr =
         }
       in
       let events_ev, _ = Machine.run spec (Ev.current frames_ev) in
-      let events = ref [] and fr = ref [] and count = ref 0 in
-      Ev.subscribe events_ev (fun evs -> List.iter (fun e -> events := e :: !events) evs);
+      let port = Port.create events_ev in
+      let count = ref 0 in
       Ev.subscribe frames_ev (fun f ->
           incr count;
-          if frames then fr := f :: !fr);
+          on_frame f);
       let sched =
         match Sched.compile net with Ok s -> s | Error _ -> failwith "i8080_observe: net"
       in
       let sampler = Sampler.create tr (Net.domains net) in
-      let stats = Sched.run sched sampler in
+      let running = Run.start sched sampler in
+      let next () =
+        match Port.poll running port with
+        | Port.Item evs -> Some evs
+        | Port.Ended -> None
+        | Port.Paused | Port.Starved -> failwith "i8080_observe: the trace stalled"
+      in
+      let x = f (Seq.concat_map List.to_seq (Seq.of_dispenser next)) in
+      let rec drain () = if Option.is_some (next ()) then drain () in
+      drain ();
+      let stats = Run.finish running in
       Ok
-        {
-          events = List.rev !events;
-          frames = List.rev !fr;
-          tstates = !count;
-          enabled = stats.Sched.enabled.(0);
-          diagnostics = List.of_seq (Diag.stream net) @ Diag.summarize sampler;
-        }
+        ( x,
+          {
+            tstates = !count;
+            enabled = stats.Sched.enabled.(0);
+            diagnostics = List.of_seq (Diag.stream net) @ Diag.summarize sampler;
+          } )
+
+let fold ?on_frame ~init ~f m tr = with_events ?on_frame m tr (Seq.fold_left f init)
+
+let run ?(frames = false) m tr =
+  let fr = ref [] in
+  let on_frame f = if frames then fr := f :: !fr in
+  fold ~on_frame ~init:[] ~f:(fun acc e -> e :: acc) m tr
+  |> Stdlib.Result.map (fun (events, (s : stats)) ->
+      {
+        events = List.rev events;
+        frames = List.rev !fr;
+        tstates = s.tstates;
+        enabled = s.enabled;
+        diagnostics = s.diagnostics;
+      })

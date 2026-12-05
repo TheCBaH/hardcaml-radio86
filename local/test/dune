@@ -20,5 +20,5 @@
 ; The command lines, run as built: their output is part of the contract.
 
 (cram
- (applies_to cli_run_no_pin_trace)
- (deps %{bin:i8080_rtl_run}))
+ (applies_to cli_run_no_pin_trace print_stdout_unchanged)
+ (deps %{bin:i8080_rtl_run} %{bin:i8080_observe} ../manifest.json))

@@ -18,6 +18,44 @@ let%test "hwfrp over a synthetic waveform gives the events of the frames, both f
       && List.map Events.to_json r.events = List.map Events.to_json direct)
     [ Traces.nowait; Traces.wait2 ]
 
+let%expect_test "fold_equals_list" =
+  let m = pins_only (manifest ()) in
+  let read f = In_channel.with_open_bin f In_channel.input_all in
+  List.iter
+    (fun (name, text) ->
+      let frames = frames_of text in
+      let r = events_of m frames in
+      let folded, stats =
+        match Observe.fold ~init:[] ~f:(fun l e -> e :: l) m (Synth.trace m frames) with
+        | Ok (l, s) -> (List.rev l, s)
+        | Error l -> failwith (String.concat "\n" l)
+      in
+      (* the renderings written while pulling are those of the list *)
+      let jsonl = Filename.temp_file "events" ".jsonl"
+      and txt = Filename.temp_file "events" ".txt" in
+      let perfetto = Filename.temp_file "events" ".json" in
+      let streamed =
+        match
+          Observe.with_events m (Synth.trace m frames) (Export.save ~jsonl ~text:txt ~perfetto m)
+        with
+        | Ok (Ok n, _) -> n
+        | _ -> failwith "save"
+      in
+      Printf.printf
+        "%s: %d events, same list %b, same T-states %b, same jsonl %b, text %b, perfetto %b\n" name
+        streamed (folded = r.events)
+        (stats.tstates = r.tstates && stats.enabled = r.enabled)
+        (read jsonl = Export.jsonl m r.events)
+        (read txt = Export.text r.events)
+        (read perfetto = Perfetto.render m r.events);
+      List.iter Sys.remove [ jsonl; txt; perfetto ])
+    [ ("nowait", Traces.nowait); ("wait2", Traces.wait2) ];
+  [%expect
+    {|
+    nowait: 21 events, same list true, same T-states true, same jsonl true, text true, perfetto true
+    wait2: 21 events, same list true, same T-states true, same jsonl true, text true, perfetto true
+    |}]
+
 let%expect_test "a missing probe is a hard error naming it" =
   let m = pins_only (manifest ()) in
   let m =

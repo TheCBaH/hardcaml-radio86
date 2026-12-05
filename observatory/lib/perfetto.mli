@@ -3,3 +3,6 @@
     T-state number, written as microseconds. *)
 
 val render : Manifest.t -> Events.t list -> string
+
+val output : out_channel -> Manifest.t -> Events.t Seq.t -> unit
+(** The bytes of {!render}, written as the events are pulled. *)

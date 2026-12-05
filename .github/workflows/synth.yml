@@ -4,7 +4,15 @@ on:
   push:
     paths:
       - 'local/rtl/**'
+      - 'local/rk86/**'
+      - 'local/bin/**'
       - 'local/scripts/synth-stat.sh'
+      - 'Makefile'
+      - 'dune-project'
+      - '*.opam'
+      - '.devcontainer/**'
+      - '.gitmodules'
+      - 'thirdparty/**'
       - '.github/workflows/synth.yml'
   workflow_dispatch:
 permissions:
@@ -25,7 +33,7 @@ jobs:
           df -h / | tail -1
       - uses: actions/checkout@v7
         with:
-          submodules: false
+          submodules: true
           persist-credentials: false
       - name: Authenticate image cache
         run: echo '${{ secrets.GITHUB_TOKEN }}' | docker login ghcr.io -u '${{ github.actor }}' --password-stdin

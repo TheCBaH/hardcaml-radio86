@@ -5,7 +5,15 @@ on:
     paths:
       - 'local/rtl/**'
       - 'local/verilog/**'
+      - 'local/bin/**'
       - 'local/scripts/exerciser-test.sh'
+      - 'Makefile'
+      - 'scripts/**'
+      - 'dune-project'
+      - '*.opam'
+      - '.devcontainer/**'
+      - '.gitmodules'
+      - 'thirdparty/**'
       - '.github/workflows/exerciser.yml'
   workflow_dispatch:
 permissions:
@@ -26,7 +34,7 @@ jobs:
           df -h / | tail -1
       - uses: actions/checkout@v7
         with:
-          submodules: false
+          submodules: true
           persist-credentials: false
       - name: Authenticate image cache
         run: echo '${{ secrets.GITHUB_TOKEN }}' | docker login ghcr.io -u '${{ github.actor }}' --password-stdin

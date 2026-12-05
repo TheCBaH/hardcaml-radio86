@@ -5,9 +5,9 @@ with the common observatory like any other core.
 
 | Path | What it is |
 | --- | --- |
-| `rtl/` | `i8080_rtl`: `Plan` (the machine cycles of each opcode), `Alu` (the arithmetic, over any `Comb.S`), `Vectors` and `Bench` (the Verilog testbenches), `Core` (datapath and sequencer, all 256 opcodes), `Stimulus` (the K4 schedule, `io` and `inta` included), `Harness` (Cyclesim around the core with 64 KiB of RAM, ports and the K5 shim). |
+| `rtl/` | `i8080_rtl`: `Plan` (the machine cycles of each opcode), `Alu` (the arithmetic, over any `Comb.S`), `Vectors` and `Bench` (the Verilog testbenches), `Core` (datapath and sequencer, all 256 opcodes), `Sysctl` (the 8228-style status latch and bus strobes), `System` (`Core` and `Sysctl`), `Stimulus` (the K4 schedule, `io` and `inta` included), `Harness` (Cyclesim around `System` with 64 KiB of RAM, ports and the K5 shim; memory and ports answer the status word or, with `~strobes`, the strobes). |
 | `trace/` | `i8080_rtl_trace`: the harness's samples as the observatory's frames (the pin trace of the run). |
-| `bin/` | `i8080_rtl_run`: `run` a program, `com` a CP/M `.COM` under the K5 shim, `verilog`; writes the `Vcd.wrap` waveform and the K4 pin trace. |
+| `bin/` | `i8080_rtl_run`: `run` a program, `com` a CP/M `.COM` under the K5 shim, `verilog` (`--top core` or `--top system`, which the testbench and the Verilator bench drive); writes the `Vcd.wrap` waveform and the K4 pin trace. |
 | `manifest.json` | The observation manifest of the `Vcd.wrap` waveform (`hardcaml-vcd`). |
 | `scripts/` | `rtl-test.sh` (the release's fixtures, `io-console` and `8080PRE` on the core and on vm80a_sim), `verilog-test.sh` (the emitted Verilog under Icarus Verilog, every clock cycle against Cyclesim) and `lockstep-programs.sh` (seeded programs against Rivet's model). |
 | `test/` | Unit tests: the cycle plan against Rivet's table, the ALU on `Bits` for every input against Rivet's model, all 256 opcodes in lockstep with Rivet's model, the fixtures, the waveform and its observation. |
@@ -19,6 +19,14 @@ make verilog-test # the emitted Verilog replays Cyclesim's runs: same outputs in
 make rtl-lockstep-test
 make exerciser-test # 8080EX1 on the emitted Verilog under Verilator (about half an hour)
 ```
+
+## The system controller (`Sysctl`)
+
+The status word on the data bus at SYNC is latched (bits 0, 2-7) as an 8228 does, and the strobes are
+active low: `memr_n` and `ior_n` and `inta_n` are DBIN gated by MEMR, INP and INTA; `memw_n` and `iow_n`
+are WR gated by OUT (8228 timing, not the 8238's advanced write). `m1`, `stack_cyc` and `halt_ack` are the
+latched status bits and `bus_en` is low under HLDA. The ports of `Core` keep their names in `System`, so the
+manifest binds either waveform.
 
 ## HOLD and INT
 

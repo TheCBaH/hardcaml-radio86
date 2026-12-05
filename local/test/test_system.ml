@@ -1,0 +1,103 @@
+(* R7: the core behind its 8228-style system controller. Memory and ports driven by the strobes give
+   the runs that the status word gives, and each kind of cycle raises its own strobe. *)
+open I8080_rtl
+
+let parse text = match Stimulus.parse text with Ok s -> s | Error e -> failwith e
+
+let run ~strobes ?(halt_stop = true) ?(max_tstates = 200) ?probe ~stim program =
+  let memory = Harness.new_memory () in
+  Harness.load_program memory ~origin:0 program;
+  Harness.run ~strobes ~halt_stop ~max_tstates ?probe
+    ~stim:(parse ("reset 0 @4\n" ^ stim))
+    ~memory ()
+
+(* LXI SP,2000; IN 10; OUT 20; STA 3000; LDA 3000; PUSH B; POP B; EI; NOP; HLT. The halt cycle is
+   cycle 26; an interrupt ends it with RST 7. *)
+let kinds = "\x31\x00\x20\xdb\x10\xd3\x20\x32\x00\x30\x3a\x00\x30\xc5\xc1\xfb\x00\x76"
+let kinds_stim = "io 10 5a\ninta ff\nint 1 @m26+3\nint 0 @m27+1\n"
+
+let%expect_test "the strobes drive the same runs as the status word" =
+  let nops = "\xfb" ^ String.make 0x40 '\x00' in
+  let cases =
+    [
+      ("fixture", Fixture.program, "", true, 100);
+      ("waits", Fixture.program, "ready 0 @m1+1\nready 1 @m1+4\n", true, 100);
+      ("hold", Fixture.program, "hold 1 @6\nhold 0 @12\nhold 1 @23\nhold 0 @29\n", true, 100);
+      ("int", nops, "inta cd 20 00\nint 1 @m1+1\nint 0 @m2+1\n", true, 60);
+      ("halt-int", kinds, kinds_stim, false, 160);
+      ("in-out", "\xdb\x10\xd3\x20\xdb\x10\xd3\x21\x76", "io 10 41 42\n", true, 100);
+    ]
+  in
+  List.iter
+    (fun (name, program, stim, halt_stop, max_tstates) ->
+      let r strobes = run ~strobes ~halt_stop ~max_tstates ~stim program in
+      let a = r false and b = r true in
+      let same =
+        Harness.pin_trace a = Harness.pin_trace b
+        && a.writes = b.writes && a.io_out = b.io_out && a.counted = b.counted
+        && Bytes.equal a.memory b.memory
+      in
+      Printf.printf "%s: %s, %d writes, %d OUTs\n" name
+        (if same then "same" else "DIFFERENT")
+        (List.length b.writes) (List.length b.io_out))
+    cases;
+  [%expect
+    {|
+    fixture: same, 1 writes, 0 OUTs
+    waits: same, 1 writes, 0 OUTs
+    hold: same, 1 writes, 0 OUTs
+    int: same, 2 writes, 0 OUTs
+    halt-int: same, 5 writes, 1 OUTs
+    in-out: same, 0 writes, 2 OUTs
+    |}]
+
+let%expect_test "each kind of cycle raises its strobe" =
+  (* per machine cycle: the status word, the strobes seen during it, and M1, STACK, HLTA as latched *)
+  let cycles = ref [] in
+  let probe _ (o : Hardcaml.Bits.t ref System.O.t) =
+    let bit r = Hardcaml.Bits.to_int !r = 1 in
+    let s = o.sys in
+    if bit o.core.sync then
+      cycles := (Hardcaml.Bits.to_int !(o.core.dout), ref [], ref "") :: !cycles
+    else
+      match !cycles with
+      | (_, seen, latched) :: _ ->
+          List.iter
+            (fun (n, r) -> if not (bit r || List.mem n !seen) then seen := !seen @ [ n ])
+            [
+              ("MEMR", s.memr_n);
+              ("MEMW", s.memw_n);
+              ("IOR", s.ior_n);
+              ("IOW", s.iow_n);
+              ("INTA", s.inta_n);
+            ];
+          latched :=
+            String.concat ""
+              [
+                (if bit s.m1 then " M1" else "");
+                (if bit s.stack_cyc then " STACK" else "");
+                (if bit s.halt_ack then " HLTA" else "");
+              ]
+      | [] -> ()
+  in
+  let _ = run ~strobes:true ~halt_stop:false ~max_tstates:130 ~probe ~stim:kinds_stim kinds in
+  let shown = Hashtbl.create 16 in
+  List.iter
+    (fun (status, seen, latched) ->
+      if not (Hashtbl.mem shown status) then begin
+        Hashtbl.add shown status ();
+        Printf.printf "%02x: %s;%s\n" status (String.concat " " !seen) !latched
+      end)
+    (List.rev !cycles);
+  [%expect
+    {|
+    a2: MEMR; M1
+    82: MEMR;
+    42: IOR;
+    10: IOW;
+    00: MEMW;
+    04: MEMW; STACK
+    86: MEMR; STACK
+    8a: ; HLTA
+    2b: INTA; M1 HLTA
+    |}]

@@ -45,6 +45,9 @@ let fixture =
         ppi_pa = "outputs.obs_ppi_pa";
         ppi_pb = "outputs.obs_ppi_pb";
         ppi_pc = "outputs.obs_ppi_pc";
+        hrq = "outputs.obs_hrq";
+        dack = "outputs.obs_dack";
+        tc = "outputs.obs_tc";
       };
   }
 
@@ -94,6 +97,9 @@ let top_min =
         ppi_pa = "outputs.obs_ppi_pa";
         ppi_pb = "outputs.obs_ppi_pb";
         ppi_pc = "outputs.obs_ppi_pc";
+        hrq = "outputs.obs_hrq";
+        dack = "outputs.obs_dack";
+        tc = "outputs.obs_tc";
       };
   }
 
@@ -144,17 +150,22 @@ let top_min_verilator =
         ppi_pa = "TOP.obs_ppi_pa";
         ppi_pb = "TOP.obs_ppi_pb";
         ppi_pc = "TOP.obs_ppi_pc";
+        hrq = "TOP.obs_hrq";
+        dack = "TOP.obs_dack";
+        tc = "TOP.obs_tc";
       };
   }
 
-let master = "the second master's side of the bus; its transfers are in the commit record"
+let master = "the bench's second master; its transfers are in the commit record"
+let drq = "the DMA request a bench raises for the CRTC; the controller's answer is bound"
 let loader = "the RAM loader of the simulation build, idle in a capture"
 let keyboard = "the keys held down; the program sees them on PPI 1's pins ppi_pb and ppi_pc"
 
 let top_min_unobserved =
   [
     ("inputs.ready", "READY as driven; observed as outputs.obs_ready");
-    ("inputs.hold", "HOLD as driven; observed as outputs.obs_hold");
+    ("inputs.hold", "the bench's HOLD; outputs.obs_hold has the DMA controller's too");
+    ("inputs.drq", drq);
     ("inputs.owner_dma", master);
     ("inputs.dma_a", master);
     ("inputs.dma_dout", master);
@@ -173,7 +184,8 @@ let top_min_unobserved =
 let top_min_verilator_unobserved =
   [
     ("TOP.ready", "READY as driven; observed as TOP.obs_ready");
-    ("TOP.hold", "HOLD as driven; observed as TOP.obs_hold");
+    ("TOP.hold", "the bench's HOLD; TOP.obs_hold has the DMA controller's too");
+    ("TOP.drq", drq);
     ("TOP.owner_dma", master);
     ("TOP.dma_a", master);
     ("TOP.dma_dout", master);

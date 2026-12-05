@@ -71,6 +71,57 @@ let%expect_test "boot_lockstep" =
     device writes: 123, of which 123 to the first fe63; as listed: true
     |}]
 
+(* the boot again, with the DMA controller serving a synthetic request from the start; the monitor
+   sets it to refill its screen at 76d0-7ff3 *)
+let%expect_test "boot_lockstep_dma" =
+  let monitor = Rk86.Roms.monitor in
+  let capture =
+    captured ~rom:monitor ~ram:"" (fun t ->
+        let each = Rk86.Scenario.requests () in
+        Rk86.Scenario.boot ~passes:0 ~each t;
+        ticks ~each t 40)
+  in
+  let r = lockstep ~rom:monitor ~ram:"" capture in
+  let c = r.counts and l = r.lockstep in
+  Printf.printf "%d agree, %d cut short, HOLD over a thousand T-states %b\n" l.compared l.tail
+    (l.held > 1000);
+  Printf.printf "second master: over a thousand reads %b, %d writes\n" (c.master_reads > 1000)
+    c.master_writes;
+  Option.iter
+    (fun (d : Lockstep.divergence) ->
+      Printf.printf "DIVERGENCE at %04x: %s\n" (Option.value d.pc ~default:0) d.what)
+    l.divergence;
+  Printf.printf "RAM as the records leave it: %b\n" (r.ram_differs = None);
+  (* the transfers go through the screen in order, over again after TC, and from its start after the
+     monitor stops the controller to program it *)
+  let next = ref 0x76d0 and tc = ref false and dack = ref 0 in
+  let transfers = ref 0 and wraps = ref 0 and stops = ref 0 and wrong = ref 0 in
+  List.iter
+    (function
+      | Events.Dma d ->
+          tc := d.tc = Some true;
+          dack := Option.value d.dack ~default:(-1)
+      | Bus (Commits.Commit { owner = Some Dma; addr = Some a; write; _ }) ->
+          incr transfers;
+          let last = a = 0x7ff3 in
+          if a <> !next || write <> Some false || !dack <> 4 || !tc <> last then incr wrong;
+          if last then incr wraps;
+          next := if last then 0x76d0 else a + 1
+      | Bus (Commits.Commit { addr = Some 0xe008; data = Some 0x80; write = Some true; _ }) ->
+          incr stops;
+          next := 0x76d0
+      | _ -> ())
+    capture.events;
+  Printf.printf "stopped %d times; whole screens over two %b; transfers out of order: %d\n" !stops
+    (!wraps > 2) !wrong;
+  [%expect
+    {|
+    24962 agree, 1 cut short, HOLD over a thousand T-states true
+    second master: over a thousand reads true, 0 writes
+    RAM as the records leave it: true
+    stopped 2 times; whole screens over two true; transfers out of order: 0
+    |}]
+
 (* under the shadow: a write of a5 to 0040 and a read of it; out of it: 0040 and 0041 read again
      0000 mvi a,a5    0002 sta 0040    0005 lda 0040    0008 jmp f80b
      f80b lda 0040    f80e sta 2000    f811 lda 0041    f814 jmp f814 *)

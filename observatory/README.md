@@ -22,14 +22,16 @@ locally generated one ([`../local`](../local)) each bring a manifest and use thi
 In the whole machine several 8080 pins are internal and there is a master clock faster than the CPU.
 `Roles` lists the signals the profile needs: the master clock, the CPU tick enable, RESET, the CPU pins
 and registers of `local/manifest.json`, the commit record (`bus_commit` and `bus_write`, `bus_addr`,
-`bus_data`, `bus_owner`) and PPI 1 (the strobes `ppi_read` and `ppi_write`, the pins `ppi_pa`, `ppi_pb` and
-`ppi_pc`). Each waveform producer has a binding in `Bindings`, an OCaml value naming the
-path of every role and the sampling edge, so a new role does not compile until every binding names it.
+`bus_data`, `bus_owner`), PPI 1 (the strobes `ppi_read` and `ppi_write`, the pins `ppi_pa`, `ppi_pb` and
+`ppi_pc`) and the DMA controller (`hrq`, `dack` and `tc`; its HLDA is the CPU's). Each waveform producer has
+a binding in `Bindings`, an OCaml value naming the path of every role and the sampling edge, so a new role
+does not compile until every binding names it.
 
 Two samplers read the trace: CPU frames where the tick is high, fed to the i8080 models, and every master
 clock, fed to `Commits` (a RESET between two ticks also reaches the next CPU frame). A PPI strobe gives a
-`ppi` event: the register, the byte and the pins of that clock, those before a write. Every event carries
-its master cycle. `Commits.Mem_fold` folds the write commits over a baseline image.
+`ppi` event: the register, the byte and the pins of that clock, those before a write. A master clock where
+HRQ, HLDA, DACK or TC changes gives a `dma` event with the four. Every event carries its master cycle.
+`Commits.Mem_fold` folds the write commits over a baseline image.
 
 ```sh
 rk86_observe bindings

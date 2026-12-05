@@ -77,7 +77,9 @@ let observed ?(rom = program) ?(ram = pattern) f =
   (t, captured ~rom ~ram f)
 
 let bus_outs (c : Observe.capture) =
-  List.filter_map (function Rk86_observe.Events.Bus o -> Some o | Cpu _ | Ppi _ -> None) c.events
+  List.filter_map
+    (function Rk86_observe.Events.Bus o -> Some o | Cpu _ | Ppi _ | Dma _ -> None)
+    c.events
 
 (* RAM as the commits of the waveform leave it *)
 let replayed ?(ram = pattern) c addr =
@@ -97,7 +99,7 @@ let print_events (c : Observe.capture) addrs =
     | Bus (Reset _) -> true
     | Cpu { ev = I8080_trace.Events.Bus (Done x); _ } -> names addrs x.addr
     | Cpu { ev = I8080_trace.Events.Bus (Abandoned x); _ } -> names addrs x.cycle.addr
-    | Bus (Note _) | Cpu _ | Ppi _ -> false
+    | Bus (Note _) | Cpu _ | Ppi _ | Dma _ -> false
   in
   List.iter
     (fun e -> if keep e then Option.iter print_endline (Rk86_observe.Events.to_text e))

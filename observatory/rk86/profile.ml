@@ -54,6 +54,9 @@ let[@warning "+9"] cpu_manifest b =
     ppi_pa = _;
     ppi_pb = _;
     ppi_pc = _;
+    hrq = _;
+    dack = _;
+    tc = _;
   } =
     b.paths
   in

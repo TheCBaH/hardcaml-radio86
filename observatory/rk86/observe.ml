@@ -68,8 +68,12 @@ type state = {
   cpu : Pipeline.t;
   ticks : Ticks.t;
   reset_seen : bool;  (** since the last T-state *)
+  handshake : Events.dma;  (** as of its last change *)
   last : int;
 }
+
+let released =
+  { Events.cycle = 0; hrq = Some false; hlda = Some false; dack = Some 0; tc = Some false }
 
 type out = Sample of int * Frame.t | Event of Events.t
 
@@ -84,6 +88,9 @@ type master = {
   ppi_pa : int option;
   ppi_pb : int option;
   ppi_pc : int option;
+  hrq : bool option;
+  dack : int option;
+  tc : bool option;
 }
 
 (* the event of a PPI strobe in this master clock *)
@@ -124,8 +131,12 @@ let step ~(tick : Trace.tick) st ((f : Frame.t), (m : master)) =
   let bouts =
     List.map (fun e -> Event e) (List.map (fun o -> Events.Bus o) bouts @ ppi_events ~cycle m)
   in
+  let now = { Events.cycle; hrq = m.hrq; hlda = f.hlda; dack = m.dack; tc = m.tc } in
+  let changed = { now with cycle = st.handshake.cycle } <> st.handshake in
+  let handshake = if changed then now else st.handshake in
+  let bouts = if changed then bouts @ [ Event (Events.Dma now) ] else bouts in
   let reset_seen = st.reset_seen || f.reset = Some true in
-  let st = { st with commits; reset_seen; last = cycle } in
+  let st = { st with commits; reset_seen; handshake; last = cycle } in
   if not tick.enabled then (st, bouts)
   else
     let frame =
@@ -160,6 +171,9 @@ let master_signals (b : Profile.binding) tr net clk =
       ("ppi_pa", p.ppi_pa, w.ppi_pa);
       ("ppi_pb", p.ppi_pb, w.ppi_pb);
       ("ppi_pc", p.ppi_pc, w.ppi_pc);
+      ("hrq", p.hrq, w.hrq);
+      ("dack", p.dack, w.dack);
+      ("tc", p.tc, w.tc);
     ]
   in
   let scope =
@@ -171,7 +185,9 @@ let master_signals (b : Profile.binding) tr net clk =
   Sig.map
     (fun l ->
       match List.map (fun v -> Option.map Bits.to_int_exn (Logic.to_known v)) l with
-      | [ commit; write; addr; data; owner; ppi_read; ppi_write; ppi_pa; ppi_pb; ppi_pc ] ->
+      | [
+       commit; write; addr; data; owner; ppi_read; ppi_write; ppi_pa; ppi_pb; ppi_pc; hrq; dack; tc;
+      ] ->
           let bool = Option.map (fun v -> v <> 0) in
           {
             commit = bool commit;
@@ -184,6 +200,9 @@ let master_signals (b : Profile.binding) tr net clk =
             ppi_pa;
             ppi_pb;
             ppi_pc;
+            hrq = bool hrq;
+            dack;
+            tc = bool tc;
           }
       | _ -> assert false)
     sigs
@@ -217,6 +236,7 @@ let fold ?(on_frame = fun ~cycle:_ _ -> ()) ~init ~f (b : Profile.binding) tr =
               cpu = Pipeline.init m.snapshot;
               ticks = Ticks.empty;
               reset_seen = false;
+              handshake = released;
               last = 0;
             };
           step;

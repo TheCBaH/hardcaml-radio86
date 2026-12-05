@@ -1,10 +1,11 @@
 #!/bin/sh
 # The emitted Verilog of the RK86 test top under Verilator against Cyclesim: the boot to the monitor
-# prompt, and the status read that waits on READY while a second master takes the bus. Cyclesim records
-# the inputs it applied and the Verilator bench replays them over the same RAM image. Both waveforms
-# are observed through their bindings, exported and replayed, and their events, commit streams, status
-# reads and CPU registers must be identical. Everything written holds ROM bytes: it stays under
-# out/rk86/private, and only counts and verdicts are printed.
+# prompt, the status read that waits on READY while a second master takes the bus, and the boot under
+# DMA requests until the controller has run a while. Cyclesim records the inputs it applied and the
+# Verilator bench replays them over the same RAM image. Both waveforms are observed through their
+# bindings, exported and replayed, and their events, commit streams, status reads and CPU registers
+# must be identical. Everything written holds ROM bytes: it stays under out/rk86/private, and only
+# counts and verdicts are printed.
 # usage: rk86-verilog-test.sh
 set -eu
 root=$(cd "$(dirname "$0")/../.." && pwd)
@@ -18,7 +19,7 @@ parity() { # directory
         --other-binding top-min-verilator --other "$1/verilator.vcd"
 }
 
-for scenario in boot-to-prompt status-read-ready-grant; do
+for scenario in boot-to-prompt status-read-ready-grant dma-bursts; do
     d=$out/$scenario
     rm -rf "${d:?}"
     mkdir -p "$d"

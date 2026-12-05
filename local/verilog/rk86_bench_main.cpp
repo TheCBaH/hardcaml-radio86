@@ -33,6 +33,7 @@ void apply(Vrk86_top_min& top, const Change& c) {
     if (p == "rst_in") top.rst_in = c.value;
     else if (p == "ready") top.ready = c.value;
     else if (p == "hold") top.hold = c.value;
+    else if (p == "drq") top.drq = c.value;
     else if (p == "owner_dma") top.owner_dma = c.value;
     else if (p == "dma_a") top.dma_a = c.value;
     else if (p == "dma_dout") top.dma_dout = c.value;

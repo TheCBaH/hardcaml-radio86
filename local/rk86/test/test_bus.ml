@@ -11,6 +11,7 @@ module O = struct
     ppi_write : 'a;
     crtc_read : 'a;
     crtc_write : 'a;
+    dmac_write : 'a;
   }
   [@@deriving hardcaml]
 end
@@ -32,6 +33,7 @@ let create crtc (i : _ Bus.I.t) =
     ppi_write = r.ppi_write;
     crtc_read = r.crtc_read;
     crtc_write = r.crtc_write;
+    dmac_write = r.dmac_write;
   }
 
 module I = struct
@@ -61,6 +63,7 @@ let describe (o : Bits.t ref O.t) =
         ("ppi_write", o.ppi_write);
         ("crtc_read", o.crtc_read);
         ("crtc_write", o.crtc_write);
+        ("dmac_write", o.dmac_write);
         ("unsupported", o.bus.unsupported);
       ]
   in
@@ -111,11 +114,11 @@ let%expect_test "bus_decode" =
     read c001                    di=44 r c001 44 cpu crtc_read
     write c001                   di=44 w c001 5a cpu crtc_write
     read e004                    di=ff r e004 ff cpu
-    write e004                   di=ff w e004 5a cpu
+    write e004                   di=ff w e004 5a cpu dmac_write
     read f000                    di=22 r f000 22 cpu
-    write f000                   di=22 w f000 5a cpu
+    write f000                   di=22 w f000 5a cpu dmac_write
     read ffff                    di=22 r ffff 22 cpu
-    write ffff                   di=22 w ffff 5a cpu
+    write ffff                   di=22 w ffff 5a cpu dmac_write
     |}]
 
 let%expect_test "bus_commit_strobe" =
@@ -216,7 +219,7 @@ let%expect_test "bus_shadow" =
     read 0fff                    di=22 r 0fff 22 cpu
     read 1000                    di=11 r 1000 11 cpu
     write 0000                   di=11 w 0000 00 cpu ram_write
-    write f000                   di=11 w f000 00 cpu
+    write f000                   di=11 w f000 00 cpu dmac_write
     read f000                    di=22 r f000 22 cpu
     read 0000                    di=11 r 0000 11 cpu
     reset                        di=11 -

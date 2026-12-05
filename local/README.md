@@ -28,6 +28,21 @@ are WR gated by OUT (8228 timing, not the 8238's advanced write). `m1`, `stack_c
 latched status bits and `bus_en` is low under HLDA. The ports of `Core` keep their names in `System`, so the
 manifest binds either waveform.
 
+## Synthesis (`make synth-stat`)
+
+yosys 0.52 on the emitted Verilog (`local/scripts/synth-stat.sh`; the `synth` workflow installs yosys and
+runs it): generic `synth` cells, flip-flops and longest path in cells, then `synth_ice40`.
+
+| Top | Generic cells | Flip-flops | Depth | iCE40 LUT4 | DFF | CARRY | RAM40 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `i8080_core` before R6 (`5130c43`) | 3861 | 198 | 38 | 1682 | 194 | 135 | 1 |
+| `i8080_core` | 4324 | 222 | 34 | 1635 | 198 | 135 | 5 |
+| `i8080_system` | 4339 | 229 | 34 | 1660 | 205 | 135 | 5 |
+
+Since R6 yosys finds five ROMs in the sequencing table and merges their address registers into them
+("merged address FF to cell"): on iCE40 they become block RAM, and the generic count gains plain
+flip-flops (`$_DFF_P_` 14 before, 35 after).
+
 ## HOLD and INT
 
 Both follow what `vm80a_sim` does, found by running it on stimulus schedules (see `rtl-test.sh` and the unit

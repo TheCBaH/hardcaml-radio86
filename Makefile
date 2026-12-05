@@ -6,7 +6,7 @@ RIVET_TOOL = scripts/rivet-tool.sh
 SEEDS ?= 24
 UNITS ?= 150
 
-.PHONY: deps versions build test test-observatory test-vm80a test-local test-workloads workloads-vm80a fmt fmt-check fetch observe-test rtl-test verilog-test exerciser-test lockstep-test rtl-lockstep-test pin-check ci clean
+.PHONY: deps versions build test test-observatory test-vm80a test-local test-workloads workloads-vm80a fmt fmt-check fetch observe-test rtl-test verilog-test exerciser-test synth-stat lockstep-test rtl-lockstep-test pin-check ci clean
 
 deps:
 	opam install . --deps-only --with-test -y
@@ -65,6 +65,10 @@ verilog-test: build
 # 8080EX1 on the emitted Verilog under Verilator: about half an hour of one core, so not part of ci.
 exerciser-test: build
 	local/scripts/exerciser-test.sh "$$($(FETCH) $(RETROCPU))"
+
+# yosys figures of the emitted Verilog; yosys is not in the image (the synth workflow installs it).
+synth-stat: build
+	local/scripts/synth-stat.sh
 
 # Rivet's seeded programs (i8080_tool built from the pinned Rivet commit) under vm80a_sim,
 # in lockstep with the model; a planted model bug must be caught.

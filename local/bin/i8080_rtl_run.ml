@@ -43,12 +43,13 @@ let stop_name = function
   | Port p -> Printf.sprintf "port %02x" p
   | Budget -> "budget"
 
-let write_io_out file (r : Harness.result) =
-  Option.iter
-    (fun f ->
-      Out_channel.with_open_bin f (fun oc ->
-          List.iter (fun (p, b) -> Printf.fprintf oc "%02x %02x\n" p b) r.io_out))
-    file
+(* [--io-out]: a line for each OUT as it completes *)
+let with_io_out file f =
+  match file with
+  | None -> f ignore
+  | Some file ->
+      Out_channel.with_open_bin file (fun oc ->
+          f (fun (p, b) -> Printf.fprintf oc "%02x %02x\n" p b))
 
 let run image hex origin stim tick_every vcd pin_trace max_tstates vectors boot boot_pc stop_ports
     no_halt_stop in_default io_out =
@@ -63,14 +64,14 @@ let run image hex origin stim tick_every vcd pin_trace max_tstates vectors boot 
   let oc = Option.map open_out_bin vcd in
   let r =
     with_vectors vectors (fun probe ->
-        Harness.run ~tick_every ~max_tstates ~record:(pin_trace <> None) ?vcd:oc ?probe ~stim
-          ~in_default ~stop_ports ?boot ~halt_stop:(not no_halt_stop) ~memory ())
+        with_io_out io_out (fun on_out ->
+            Harness.run ~tick_every ~max_tstates ~record:(pin_trace <> None) ~on_out ?vcd:oc ?probe
+              ~stim ~in_default ~stop_ports ?boot ~halt_stop:(not no_halt_stop) ~memory ()))
   in
   Option.iter close_out oc;
   Option.iter
     (fun f -> Out_channel.with_open_bin f (fun oc -> output_string oc (Harness.pin_trace r)))
     pin_trace;
-  write_io_out io_out r;
   Printf.printf "tstates %s\n"
     (match r.counted with Some c -> string_of_int c | None -> "none (the run did not halt)");
   Printf.printf "stop %s\n" (stop_name r.stop);
@@ -138,22 +139,27 @@ let com file hex stim in_default tick_every vcd pin_trace max_tstates io_out vec
     | Error e -> die "stimulus: %s" e
   in
   let oc = Option.map open_out_bin vcd in
+  let writes = ref 0 and outs = ref 0 in
   let r =
     with_vectors vectors (fun probe ->
-        Harness.run ~tick_every ~max_tstates ~record:(pin_trace <> None) ?vcd:oc ?probe ~stim
-          ~in_default ~stop_ports:[ 0xff ] ~boot:Harness.com_boot ~memory ())
+        with_io_out io_out (fun io_line ->
+            let on_out (p, b) =
+              incr outs;
+              io_line (p, b);
+              if p = 1 then print_char (Char.chr b)
+            in
+            Harness.run ~tick_every ~max_tstates ~record:(pin_trace <> None)
+              ~on_write:(fun _ -> incr writes)
+              ~on_out ?vcd:oc ?probe ~stim ~in_default ~stop_ports:[ 0xff ] ~boot:Harness.com_boot
+              ~memory ()))
   in
   Option.iter close_out oc;
   Option.iter
     (fun f -> Out_channel.with_open_bin f (fun oc -> output_string oc (Harness.pin_trace r)))
     pin_trace;
-  write_io_out io_out r;
-  let console = Buffer.create 64 in
-  List.iter (fun (p, b) -> if p = 1 then Buffer.add_char console (Char.chr b)) r.io_out;
-  print_string (Buffer.contents console);
   Printf.printf "stop %s, tstates %s, %d writes, %d OUTs\n" (stop_name r.stop)
     (match r.counted with Some c -> string_of_int c | None -> "none")
-    (List.length r.writes) (List.length r.io_out);
+    !writes !outs;
   match r.stop with Budget -> exit 1 | _ -> ()
 
 let com_cmd =

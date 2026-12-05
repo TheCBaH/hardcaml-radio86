@@ -82,6 +82,32 @@ let%expect_test "unknown members and a wrong format are rejected" =
      snapshot
     File "-", line 1, characters 0-51: |}]
 
+let%test "SHA-256 in pieces is the SHA-256 of the whole" =
+  let s = String.init 1000 (fun i -> Char.chr (i * 7 land 0xff)) in
+  List.for_all
+    (fun piece ->
+      let t = Sha256.init () in
+      let rec go off =
+        if off < String.length s then begin
+          let n = min piece (String.length s - off) in
+          Sha256.feed t (Bytes.of_string s) off n;
+          go (off + n)
+        end
+      in
+      go 0;
+      Sha256.finish t = Sha256.hex s)
+    [ 1; 55; 63; 64; 65; 129; 1000 ]
+
+let%expect_test "SHA-256 padding boundaries" =
+  List.iter (fun n -> print_endline (Sha256.hex (String.make n 'a'))) [ 55; 56; 63; 64 ];
+  [%expect
+    {|
+    9f4390f8d30c2dd92ec9f095b65e2b9ae9b0a925a5258e241c9f1e910f734318
+    b35439a4ac6f0948b6d6f9e3c6af0f5f590ce20f1bde7090ef7970686ec6738a
+    7d3e74a05d7db15bce4ad9ec0658ea98e3f06eeecf16b4c6fff2da457ddc2f34
+    ffe054fe7ae0cb6dc65c3af9b61d5209f439851db43d0ba5997337df154668eb
+    |}]
+
 let%expect_test "SHA-256 vectors" =
   print_endline (Sha256.hex "");
   print_endline (Sha256.hex "abc");

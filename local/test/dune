@@ -1,7 +1,10 @@
 (library
  (name i8080_rtl_test)
  (inline_tests
-  (deps ../manifest.json))
+  (deps
+   ../manifest.json
+   (glob_files fixtures/legacy.export/*)
+   ../../observatory/bin/i8080_observe.exe))
  (preprocess
   (pps ppx_expect))
  (libraries
@@ -16,3 +19,9 @@
   rivet.i8080_ops
   rivet.i8080_sem
   rivet.compute))
+
+; The command lines, run as built: their output is part of the contract.
+
+(cram
+ (applies_to cli_run_no_pin_trace print_stdout_unchanged)
+ (deps %{bin:i8080_rtl_run} %{bin:i8080_observe} ../manifest.json))

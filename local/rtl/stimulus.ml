@@ -75,19 +75,68 @@ let parse text =
   in
   go empty (List.mapi (fun i l -> (i + 1, l)) (String.split_on_char '\n' text))
 
-(* [t1 c] is the sample of the SYNC that opens machine cycle [c], once seen. The value of a signal in
-   sample [n] is the latest statement that starts at or before [n]; a statement anchored on a cycle
-   whose T1 is not yet known has not started. *)
-let value (t : t) ~(t1 : int -> int option) ~n signal =
-  let start s =
-    match s.at with
-    | Sample k -> Some k
-    | Cycle { cycle; offset } -> Option.map (fun s -> s + offset) (t1 cycle)
-  in
-  List.fold_left
-    (fun (best, v) s ->
-      if s.signal <> signal then (best, v)
-      else match start s with Some k when k <= n && k >= best -> (k, s.value) | _ -> (best, v))
-    (-1, default signal)
-    t.events
-  |> snd
+(* The schedule as a run goes. A statement is resolved to a sample when that is known: an absolute one
+   at the start, an anchored one when the SYNC of its cycle is seen. The value of a signal is the
+   resolved statement with the latest sample at or before the current one; at equal samples the later
+   one in the file. *)
+
+(* keyed by sample, then position in the file *)
+module Pending = Map.Make (struct
+  type t = int * int
+
+  let compare = compare
+end)
+
+(* the statements in effect for one signal, kept apart so that a new epoch can drop the anchored one *)
+type levels = {
+  mutable absolute : ((int * int) * bool) option;
+  mutable anchored : ((int * int) * bool) option;
+}
+
+type run = {
+  anchors : (int, int * int * statement) Hashtbl.t;  (** cycle: position, offset, statement *)
+  mutable queue : statement Pending.t;
+  levels : signal -> levels;
+}
+
+let start (t : t) =
+  let anchors = Hashtbl.create 16 and queue = ref Pending.empty in
+  List.iteri
+    (fun i s ->
+      match s.at with
+      | Sample k -> queue := Pending.add (k, i) s !queue
+      | Cycle { cycle; offset } -> Hashtbl.add anchors cycle (i, offset, s))
+    t.events;
+  let fresh () = { absolute = None; anchored = None } in
+  let ready = fresh () and hold = fresh () and int_ = fresh () and reset = fresh () in
+  let levels = function Ready -> ready | Hold -> hold | Int -> int_ | Reset -> reset in
+  { anchors; queue = !queue; levels }
+
+(* The SYNC of machine cycle [cycle] is in sample [n]. *)
+let open_cycle r ~cycle ~n =
+  List.iter
+    (fun (i, offset, s) -> r.queue <- Pending.add (n + offset, i) s r.queue)
+    (Hashtbl.find_all r.anchors cycle)
+
+(* Cycles are numbered from 0 again (RESET, the preamble handover): what was resolved against the old
+   numbers is forgotten, in the queue and in effect. *)
+let new_epoch r =
+  r.queue <-
+    Pending.filter (fun _ s -> match s.at with Sample _ -> true | Cycle _ -> false) r.queue;
+  List.iter (fun s -> (r.levels s).anchored <- None) [ Ready; Hold; Int; Reset ]
+
+(* The value in sample [n]; [n] does not decrease from call to call. *)
+let rec value r ~n signal =
+  match Pending.min_binding_opt r.queue with
+  | Some (((k, _) as key), s) when k <= n ->
+      r.queue <- Pending.remove key r.queue;
+      let l = r.levels s.signal in
+      (match s.at with
+      | Sample _ -> l.absolute <- Some (key, s.value)
+      | Cycle _ -> l.anchored <- Some (key, s.value));
+      value r ~n signal
+  | _ -> (
+      match ((r.levels signal).absolute, (r.levels signal).anchored) with
+      | None, None -> default signal
+      | Some (_, v), None | None, Some (_, v) -> v
+      | Some (a, v), Some (b, w) -> if a > b then v else w)

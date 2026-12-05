@@ -43,6 +43,9 @@ type t = {
   signals : signal list;
   snapshot : snapshot;
   trace : trace_ref option;  (** Set in an exported manifest: the trace it was made from. *)
+  export_version : int option;
+      (** The version of the export directory; absent in a manifest that was not exported, and in an
+          export made before there were versions. *)
 }
 
 val format : string

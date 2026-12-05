@@ -8,9 +8,9 @@ named in the top-level `scripts/retrocpu.pin`, by tag and SHA-256 (`scripts/retr
 | Path | What it is |
 | --- | --- |
 | `manifest.json` | The observation manifest of the `vm80a_sim` FST (`vm80a-fst`). |
-| `golden/` | The committed events of the two fixtures; `observe-test` compares against them. |
+| `golden/` | The committed events of the two fixtures; `observe-test` compares against them. `mvi-sta-hlt.fst` is the `vm80a_sim` waveform of the first, for the export test. |
 | `scripts/` | `observe-test.sh` and `lockstep-programs.sh`. |
-| `test/` | Unit tests of the manifest (no simulator needed). |
+| `test/` | Unit tests of the manifest and of an FST export (no simulator needed). |
 
 ```sh
 make observe-test     # fixtures vs. the K4 hand traces and the golden events, 8080PRE in lockstep, replay

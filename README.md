@@ -20,6 +20,13 @@ tests of each part; `observe-test`, `lockstep-test` (third-party) and `rtl-test`
 simulators. The common tests use their own synthetic bench (`observatory/test/reference.json`), not either
 core's manifest.
 
+## Radio-86RK
+
+The whole machine is being built around the core, in `local/rk86` (so far `Roms`, the monitor and the font,
+and `Glyph`, a character cell as the 8275 shows it) with its analysis in `observatory/rk86` (so far the
+monitor's symbols). The build reads them from two submodules, `git submodule update --init`;
+[PROVENANCE.md](PROVENANCE.md) records where the bytes come from and which outputs hold them.
+
 ## The observatory
 
 `i8080_trace` (library) and `i8080_observe` (command):

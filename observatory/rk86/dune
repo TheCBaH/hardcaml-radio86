@@ -1,0 +1,8 @@
+(library
+ (name rk86_observe)
+ (public_name hardcaml-radio86.rk86_observe))
+
+(rule
+ (with-stdout-to
+  labels_data.ml
+  (run gen/gen_labels.exe %{dep:../../thirdparty/rk86-monitor/monitor.sym})))

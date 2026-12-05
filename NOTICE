@@ -10,4 +10,8 @@ builder calls: Rosetta Code's Ackermann function (GNU Free Documentation License
 rosetta-pi-spigot (GNU General Public License 2.0). Those files keep their own licences, named in their headers
 and in workloads/upstream/PROVENANCE.md.
 
+thirdparty/emu80v4 (vpyk/emu80v4, GPL-3.0 for the emulator) and thirdparty/rk86-monitor (begoon/rk86-monitor,
+no licence stated) are submodules, not part of this repository. A build embeds the Radio-86RK monitor and
+font from Emu80's files and the monitor's symbol names from rk86-monitor; PROVENANCE.md records each.
+
 Everything else in this repository is under the MIT License in LICENSE.md.

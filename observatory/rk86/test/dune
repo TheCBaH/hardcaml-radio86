@@ -1,0 +1,6 @@
+(library
+ (name rk86_observe_test)
+ (inline_tests)
+ (preprocess
+  (pps ppx_expect))
+ (libraries rk86_observe))

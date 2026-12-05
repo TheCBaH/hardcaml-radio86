@@ -1,0 +1,8 @@
+(library
+ (name rk86_sha1)
+ (modules rk86_sha1))
+
+(executable
+ (name gen_roms)
+ (modules gen_roms)
+ (libraries rk86_sha1))

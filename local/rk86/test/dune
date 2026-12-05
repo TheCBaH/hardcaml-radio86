@@ -1,3 +1,14 @@
+(library
+ (name rk86_test)
+ (inline_tests
+  (deps
+   ../gen/gen_roms.exe
+   %{project_root}/thirdparty/emu80v4/dist/rk86/rk86.rom
+   %{project_root}/thirdparty/emu80v4/dist/rk86/sgr.bin))
+ (preprocess
+  (pps ppx_expect))
+ (libraries rk86 rk86_sha1 i8080_trace))
+
 ; The publication boundary, as run: the scripts against planted files in a scratch output directory.
 
 (cram

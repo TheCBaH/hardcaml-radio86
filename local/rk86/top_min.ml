@@ -1,7 +1,7 @@
-(* The test top of the first Radio-86RK steps: the core, the bus, RAM and ROM and a minimal CRTC,
-   with the CPU's T-state enable and the character clock divided from one 16 MHz clock. READY, HOLD
-   and the bus's second master are its inputs, so a bench can stretch transfers and take the bus.
-   The [obs_] outputs and the commit record are what the trace profile binds
+(* The test top of the first Radio-86RK steps: the core, the bus, RAM, ROM, a minimal CRTC and a PPI
+   stub, with the CPU's T-state enable and the character clock divided from one 16 MHz clock. READY,
+   HOLD and the bus's second master are its inputs, so a bench can stretch transfers and take the
+   bus. The [obs_] outputs and the commit record are what the trace profile binds
    (observatory/rk86/bindings.ml). *)
 (* [Hardcaml.Ram] shadows it below *)
 module Memory = Ram
@@ -105,7 +105,11 @@ let create ?(rom = Roms.monitor) ?loader ?frame_interrupt (i : t I.t) =
             }
         in
         flagged <== crtc.unsupported;
-        { Bus.Data.ram = ram.rdata; rom; ppi = ones 8; crtc = crtc.rdata })
+        let ppi =
+          Ppi.create
+            { Ppi.I.clock; rst_in; write = r.ppi_write; a = r.addr.:[1, 0]; wdata = r.wdata }
+        in
+        { Bus.Data.ram = ram.rdata; rom; ppi = ppi.rdata; crtc = crtc.rdata })
   in
   di <== bus.cpu_di;
   let d = core.debug in

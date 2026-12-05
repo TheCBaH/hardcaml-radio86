@@ -42,10 +42,7 @@ let%expect_test "shadow_boot" =
     shadow after that read: 0
     |}]
 
-(* the address of the instruction fetch that starts in the cycle just run *)
-let fetch (t : Sim.t) =
-  if ticked t && get t.o.pins.sync = 1 && get t.o.pins.dout = 0xa2 then Some (get t.o.pins.a)
-  else None
+let fetch = Rk86.Scenario.fetch
 
 let%expect_test "frame_withheld" =
   let t = Sim.create ~frame_interrupt:false () in
@@ -68,8 +65,9 @@ let%expect_test "frame_withheld" =
     |}]
 
 let%expect_test "status_read_ready_grant" =
-  let ram = String.init 0x2001 (fun a -> if a = 0x2000 then '\xa7' else '\000') in
-  let t, capture = observed ~rom:monitor ~ram Rk86.Scenario.status_read_ready_grant in
+  let scenario = Rk86.Scenario.status_read_ready_grant in
+  let ram = scenario.ram in
+  let t, capture = observed ~rom:monitor ~ram (fun t -> scenario.drive t) in
   let events = capture.events in
   let status = Rk86.Scenario.status in
   (* the commits of status reads, and those of the second master *)
@@ -131,4 +129,86 @@ let%expect_test "status_read_ready_grant" =
     second master, 3 clocks after: r 2000 a7
     second master, 5 clocks after: w 2001 5a
     [2001] 5a, replayed 5a
+    |}]
+
+(* the writes of boot-writes.expected: those of the boot and those of one turn of the key loop *)
+let expected_writes () =
+  let lines =
+    In_channel.with_open_text "boot-writes.expected" In_channel.input_lines
+    |> List.filter (fun l -> l <> "" && l.[0] <> '#')
+  in
+  let rec split boot = function
+    | "pass" :: pass -> (List.rev boot, pass)
+    | l :: rest -> split (l :: boot) rest
+    | [] -> failwith "boot-writes.expected: no pass"
+  in
+  split [] lines
+
+let compare_writes what expected got =
+  let rec go k = function
+    | [], [] -> Printf.printf "%s: %d writes as listed\n" what k
+    | e :: es, g :: gs when e = g -> go (k + 1) (es, gs)
+    | es, gs ->
+        let first = function [] -> "none" | x :: _ -> x in
+        Printf.printf "%s: write %d is %s, listed %s\n" what k (first gs) (first es)
+  in
+  go 0 (expected, got)
+
+let address name = Option.get (Rk86_observe.Labels.address name)
+
+let%expect_test "boot_to_prompt" =
+  let fetches = Hashtbl.create 1024 and order = ref [] in
+  let count a = Option.value (Hashtbl.find_opt fetches a) ~default:0 in
+  let getc = address "ENTRY_GETC" and prompt = address "PROMPT_LOOP" in
+  let writes = ref [] and turns = ref [] and flagged = ref 0 in
+  let t = Sim.create () in
+  Rk86.Scenario.boot t ~each:(fun t ->
+      Option.iter
+        (fun a ->
+          Hashtbl.replace fetches a (count a + 1);
+          if a = prompt then order := Printf.sprintf "prompt at @%d" (t.cycles - 1) :: !order;
+          if a = getc then begin
+            if count a = 1 then
+              order := Printf.sprintf "first entry_getc at @%d" (t.cycles - 1) :: !order;
+            turns := List.rev !writes :: !turns;
+            writes := []
+          end)
+        (fetch t);
+      if get t.o.unsupported = 1 then incr flagged;
+      match commit t with
+      | Some c when c.write && c.addr >= 0x8000 ->
+          writes := Printf.sprintf "%04x %02x" c.addr c.data :: !writes
+      | _ -> ());
+  List.iter print_endline (List.rev !order);
+  (* the poll of the frame flag is mov, ani and jz: six bytes *)
+  let poll = address "WAIT_FRAME_START" in
+  Printf.printf "polls of the frame flag left: %d\n" (count (poll + 6));
+  List.iter
+    (fun name ->
+      let a = address name in
+      Printf.printf "%s (%04x) fetched %d times\n" (String.lowercase_ascii name) a (count a))
+    [ "PROMPT_LOOP"; "ENTRY_GETC"; "ENTRY_SCAN_KBD"; "FAST_KBD_CONTRL"; "PROCESS_RUSLAT" ];
+  let boot, pass = expected_writes () in
+  (match List.rev !turns with
+  | first :: rest ->
+      compare_writes "boot" boot first;
+      List.iteri (fun k w -> compare_writes (Printf.sprintf "pass %d" (k + 1)) pass w) rest
+  | [] -> print_endline "entry_getc never fetched");
+  Printf.printf "accesses flagged unsupported: %d\n" !flagged;
+  [%expect
+    {|
+    prompt at @1581744
+    first entry_getc at @1622874
+    polls of the frame flag left: 2
+    prompt_loop (f86c) fetched 1 times
+    entry_getc (fe63) fetched 5 times
+    entry_scan_kbd (fe72) fetched 20 times
+    fast_kbd_contrl (fe7d) fetched 20 times
+    process_ruslat (fe51) fetched 0 times
+    boot: 123 writes as listed
+    pass 1: 3 writes as listed
+    pass 2: 3 writes as listed
+    pass 3: 3 writes as listed
+    pass 4: 3 writes as listed
+    accesses flagged unsupported: 0
     |}]

@@ -25,7 +25,8 @@ An export's manifest is an external binding:
   48 master cycles, 12 T-states
   $ cmp again.txt bundle/events.txt
   $ rk86_observe check --binding top --trace fixture.vcd
-  rk86_observe: unknown binding "top" (one of: fixture, top-min)
+  rk86_observe: unknown binding "top" (one of: fixture, top-min,
+                top-min-verilator)
   [124]
   $ rk86_observe check --trace fixture.vcd
   Usage: rk86_observe check [--help] [--binding=NAME] [--manifest=FILE]

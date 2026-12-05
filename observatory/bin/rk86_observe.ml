@@ -85,6 +85,98 @@ let replay_cmd =
     (Cmd.info "replay" ~doc:"Observe an export's trace again and compare the events.")
     Term.(const replay $ Arg.(required & pos 0 (some dir) None & info [] ~docv:"DIR"))
 
+(* what two observations of one run must share; nothing printed holds ROM bytes *)
+type side = {
+  capture : Observe.capture;
+  commits : Rk86_observe.Commits.commit list;
+  text : string list;
+}
+
+let side binding trace =
+  let tr = try Hwfrp_native.open_file trace with e -> die "%s: %s" trace (Printexc.to_string e) in
+  match Observe.run binding tr with
+  | Error l -> die "%s" (String.concat "\n" l)
+  | Ok capture ->
+      let commits =
+        List.filter_map
+          (function Rk86_observe.Events.Bus (Commit c) -> Some c | _ -> None)
+          capture.events
+      in
+      { capture; commits; text = List.filter_map Rk86_observe.Events.to_text capture.events }
+
+(* the CPU's commits that fall on a master sample with a T-state, and all of them *)
+let on_tstates s =
+  let ticks = Hashtbl.create 65536 in
+  List.iter (fun (cycle, _) -> Hashtbl.replace ticks cycle ()) s.capture.frames;
+  let cpu = List.filter (fun (c : Rk86_observe.Commits.commit) -> c.owner = Some Cpu) s.commits in
+  let on = List.filter (fun (c : Rk86_observe.Commits.commit) -> Hashtbl.mem ticks c.cycle) cpu in
+  (List.length on, List.length cpu)
+
+(* the reads of the CRTC's status register as the CPU's bus model decodes them from the pins *)
+let status_reads s =
+  List.filter
+    (function
+      | Rk86_observe.Events.Cpu { ev = I8080_trace.Events.Bus (Done x); _ } ->
+          x.addr = Some 0xc001 && x.kind = I8080_trace.Bus.Mem_read
+      | _ -> false)
+    s.capture.events
+
+let final_registers s = match List.rev s.capture.frames with (_, f) :: _ -> f.regs | [] -> None
+
+let parity binding trace other_binding other =
+  let a = side binding trace and b = side other_binding other in
+  let differs = ref false in
+  let verdict what same detail =
+    if not same then differs := true;
+    Printf.printf "%s: %s, %s\n" what (if same then "identical" else "DIFFER") detail
+  in
+  let counted what x y n = verdict what (x = y && n > 0) (string_of_int n) in
+  counted "master cycles" a.capture.stats.cycles b.capture.stats.cycles a.capture.stats.cycles;
+  counted "T-states" a.capture.stats.tstates b.capture.stats.tstates a.capture.stats.tstates;
+  counted "commit stream" a.commits b.commits (List.length a.commits);
+  counted "decoded status reads" (status_reads a) (status_reads b) (List.length (status_reads a));
+  let regs = final_registers a in
+  verdict "CPU registers at the end"
+    (regs = final_registers b && regs <> None)
+    (match regs with Some { pc = Some pc; _ } -> Printf.sprintf "pc %04x" pc | _ -> "unknown");
+  let rec first_difference k = function
+    | x :: xs, y :: ys when String.equal x y -> first_difference (k + 1) (xs, ys)
+    | [], [] -> None
+    | _ -> Some k
+  in
+  (match first_difference 1 (a.text, b.text) with
+  | None -> verdict "events" (a.text <> []) (string_of_int (List.length a.text))
+  | Some k -> verdict "events" false (Printf.sprintf "from line %d" k));
+  List.iter
+    (fun ((binding : Profile.binding), s) ->
+      let on, all = on_tstates s in
+      Printf.printf "%s: %d of %d CPU commits on a T-state sample\n" binding.name on all;
+      if on <> all || all = 0 then differs := true)
+    [ (binding, a); (other_binding, b) ];
+  if !differs then exit 1
+
+let parity_cmd =
+  let other_binding =
+    Arg.(
+      required
+      & opt (some string) None
+      & info [ "other-binding" ] ~docv:"NAME" ~doc:"The compiled binding of the other waveform.")
+  and other =
+    Arg.(
+      required
+      & opt (some file) None
+      & info [ "other" ] ~docv:"FST" ~doc:"The other waveform of the same run.")
+  in
+  let run binding trace name other =
+    match Rk86_observe.Bindings.find name with
+    | Ok b -> parity binding trace b other
+    | Error e -> die "%s" e
+  in
+  Cmd.v
+    (Cmd.info "parity"
+       ~doc:"Compare the observations of two waveforms of one run; status 1 if they differ.")
+    Term.(const run $ binding_arg $ trace_arg $ other_binding $ other)
+
 let bindings () =
   List.iter
     (fun (b : Profile.binding) -> Printf.printf "%s: %s\n" b.name b.description)
@@ -96,4 +188,5 @@ let bindings_cmd =
 let () =
   exit
     (Cmd.eval
-       (Cmd.group (Cmd.info "rk86_observe") [ observe_cmd; check_cmd; replay_cmd; bindings_cmd ]))
+       (Cmd.group (Cmd.info "rk86_observe")
+          [ observe_cmd; check_cmd; replay_cmd; parity_cmd; bindings_cmd ]))

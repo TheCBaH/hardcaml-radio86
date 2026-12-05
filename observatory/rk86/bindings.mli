@@ -9,6 +9,9 @@ val fixture : Profile.binding
 val top_min : Profile.binding
 (** [local/rk86/top_min.ml] in Cyclesim. *)
 
+val top_min_verilator : Profile.binding
+(** [local/rk86/top_min.ml] as Verilog under Verilator, with [local/verilog/rk86_bench_main.cpp]. *)
+
 val registry : (Profile.binding * I8080_trace.Registry_check.ports) list
 val all : Profile.binding list
 val find : string -> (Profile.binding, string) result

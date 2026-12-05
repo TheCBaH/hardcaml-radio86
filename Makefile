@@ -8,7 +8,7 @@ OPENXC7_FETCH = scripts/openxc7-fetch.sh
 SEEDS ?= 24
 UNITS ?= 150
 
-.PHONY: deps versions build test test-observatory test-vm80a test-local test-workloads workloads-vm80a fmt fmt-check fetch observe-test rtl-test verilog-test exerciser-test synth-stat lockstep-test rtl-lockstep-test pin-check signals-check stage-uploads rom-scan rk86-test ci clean
+.PHONY: deps versions build test test-observatory test-vm80a test-local test-workloads workloads-vm80a fmt fmt-check fetch observe-test rtl-test verilog-test exerciser-test synth-stat lockstep-test rtl-lockstep-test pin-check signals-check stage-uploads rom-scan rk86-test rk86-verilog-test ci clean
 
 deps:
 	opam install . --deps-only --with-test -y
@@ -72,6 +72,10 @@ verilog-test: build
 signals-check: build
 	local/scripts/signals-check.sh "$$($(FETCH) $(RETROCPU))"
 
+# The emitted Verilog of the RK86 test top under Verilator against Cyclesim.
+rk86-verilog-test: build
+	local/scripts/rk86-verilog-test.sh
+
 # 8080EX1 on the emitted Verilog under Verilator: about half an hour of one core, so not part of ci.
 exerciser-test: build
 	local/scripts/exerciser-test.sh "$$($(FETCH) $(RETROCPU))"
@@ -105,7 +109,7 @@ rom-scan:
 pin-check:
 	scripts/pin-check.sh
 
-ci: fmt-check build test rk86-test pin-check signals-check workloads-vm80a rtl-test verilog-test observe-test lockstep-test rtl-lockstep-test stage-uploads rom-scan
+ci: fmt-check build test rk86-test rk86-verilog-test pin-check signals-check workloads-vm80a rtl-test verilog-test observe-test lockstep-test rtl-lockstep-test stage-uploads rom-scan
 
 clean:
 	$(DUNE) clean

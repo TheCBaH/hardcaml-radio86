@@ -33,11 +33,13 @@ its master cycle. `Commits.Mem_fold` folds the write commits over a baseline ima
 rk86_observe bindings
 rk86_observe observe --binding fixture --trace run.vcd --print --export out/rk86/private/run
 rk86_observe replay  out/rk86/private/run
+rk86_observe parity  --binding top-min --trace a.vcd --other-binding top-min-verilator --other b.vcd
 ```
 
 An export holds `manifest.json` (`rk86-manifest/1`: the profile's roles and widths, the binding as it was
 run, the trace's SHA-256), the trace, `events.jsonl` and `events.txt`; `replay` reads the binding from it.
-`--manifest FILE` binds a producer that is not compiled in, with a file of the same format.
+`--manifest FILE` binds a producer that is not compiled in, with a file of the same format. `parity` observes
+two waveforms of one run and fails unless their events, commits, status reads and final registers agree.
 
 ## The signal registry check (`make signals-check`)
 

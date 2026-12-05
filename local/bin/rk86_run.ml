@@ -15,15 +15,26 @@ let with_out file f =
   | None -> f None
   | Some file -> Out_channel.with_open_bin file (fun oc -> f (Some oc))
 
-let run cycles ram vcd stimulus =
-  let ram = Option.map read_file ram in
+let run scenario cycles ram ram_out vcd stimulus =
+  let ram =
+    match (ram, scenario) with
+    | Some f, _ -> read_file f
+    | None, Some (s : Scenario.t) -> s.ram
+    | None, None -> ""
+  in
+  Option.iter
+    (fun f -> Out_channel.with_open_bin f (fun oc -> output_string oc (Sim.image ram)))
+    ram_out;
   with_out vcd (fun vcd ->
       with_out stimulus (fun stim ->
           let stimulus = Option.map (fun oc line -> output_string oc (line ^ "\n")) stim in
-          let t = try Sim.create ?vcd ?stimulus ?ram () with Invalid_argument e -> die "%s" e in
-          while t.cycles < cycles do
-            Sim.cycle t
-          done;
+          let t = try Sim.create ?vcd ?stimulus ~ram () with Invalid_argument e -> die "%s" e in
+          (match scenario with
+          | Some s -> s.drive t
+          | None ->
+              while t.cycles < cycles do
+                Sim.cycle t
+              done);
           Sim.finish t;
           Printf.printf "%d master cycles, pc %04x\n" t.cycles (Sim.get t.o.regs.pc)))
 
@@ -35,8 +46,14 @@ let run_cmd =
        ~doc:"Run the test top in Cyclesim. Its waveform holds ROM bytes: keep it private.")
     Term.(
       const run
+      $ Arg.(
+          value
+          & opt (some (enum (List.map (fun (s : Scenario.t) -> (s.name, s)) Scenario.all))) None
+          & info [ "scenario" ] ~docv:"NAME"
+              ~doc:"A run that ends by itself, over its own RAM image, instead of --cycles.")
       $ Arg.(value & opt int 100_000 & info [ "cycles" ] ~docv:"N" ~doc:"Master clocks to run.")
       $ file_opt "ram" "The RAM image, from 0000; zeros without it and after it."
+      $ file_opt "ram-out" "The whole RAM image the run started from, for the Verilator bench."
       $ file_opt "vcd" "Vcd.wrap waveform."
       $ file_opt "stim-out" "The inputs as applied, for the Verilator bench.")
 

@@ -87,6 +87,51 @@ let top_min =
       };
   }
 
+(* The same top as Verilator builds it, dumped by local/verilog/rk86_bench_main.cpp before the rising
+   edge of a master clock and after it: a sample is taken before the edge. *)
+let top_min_verilator =
+  {
+    Profile.name = "top-min-verilator";
+    description = "The test top (Rk86.Top_min) as Verilog under Verilator, with its bench.";
+    rule = I8080_trace.Manifest.Before_rising;
+    paths =
+      {
+        Roles.clock = "TOP.clock";
+        tick = "TOP.obs_tick";
+        rst_in = "TOP.rst_in";
+        a = "TOP.a";
+        dout = "TOP.dout";
+        dout_en = "TOP.dout_en";
+        di = "TOP.obs_cpu_di";
+        sync = "TOP.sync";
+        dbin = "TOP.dbin";
+        wr_n = "TOP.wr_n";
+        wait = "TOP.wait_";
+        hlda = "TOP.hlda";
+        inte = "TOP.inte";
+        ready = "TOP.obs_ready";
+        hold = "TOP.obs_hold";
+        int_req = "TOP.obs_int";
+        acc = "TOP.acc";
+        bc = "TOP.bc";
+        de = "TOP.de";
+        hl = "TOP.hl";
+        sp = "TOP.sp";
+        pc = "TOP.pc";
+        wz = "TOP.wz";
+        z = "TOP.z";
+        s = "TOP.s";
+        p = "TOP.p";
+        c = "TOP.c";
+        ac = "TOP.ac";
+        bus_commit = "TOP.bus_commit";
+        bus_write = "TOP.bus_write";
+        bus_addr = "TOP.bus_addr";
+        bus_data = "TOP.bus_data";
+        bus_owner = "TOP.bus_owner";
+      };
+  }
+
 let master = "the second master's side of the bus; its transfers are in the commit record"
 let loader = "the RAM loader of the simulation build, idle in a capture"
 
@@ -107,6 +152,23 @@ let top_min_unobserved =
     ("outputs.unsupported", "a peripheral debug strobe that no model reads yet");
   ]
 
+let top_min_verilator_unobserved =
+  [
+    ("TOP.ready", "READY as driven; observed as TOP.obs_ready");
+    ("TOP.hold", "HOLD as driven; observed as TOP.obs_hold");
+    ("TOP.owner_dma", master);
+    ("TOP.dma_a", master);
+    ("TOP.dma_dout", master);
+    ("TOP.dma_read", master);
+    ("TOP.dma_write", master);
+    ("TOP.dma_xfer", master);
+    ("TOP.load_en", loader);
+    ("TOP.load_addr", loader);
+    ("TOP.load_data", loader);
+    ("TOP.obs_shadow", "the reset shadow, a probe of the tests");
+    ("TOP.unsupported", "a peripheral debug strobe that no model reads yet");
+  ]
+
 (* what Vcd.wrap declares besides the circuit's ports *)
 let vcd_wrap = ("inputs.reset", "Vcd.wrap's reset marker, not a port of the circuit")
 
@@ -121,6 +183,11 @@ let registry =
       {
         I8080_trace.Registry_check.scopes = [ [ "inputs" ]; [ "outputs" ] ];
         unobserved = vcd_wrap :: top_min_unobserved;
+      } );
+    ( top_min_verilator,
+      {
+        I8080_trace.Registry_check.scopes = [ [ "TOP" ] ];
+        unobserved = top_min_verilator_unobserved;
       } );
   ]
 

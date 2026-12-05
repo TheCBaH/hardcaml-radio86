@@ -31,13 +31,24 @@ manifest binds either waveform.
 ## Synthesis (`make synth-stat`)
 
 yosys 0.52 on the emitted Verilog (`local/scripts/synth-stat.sh`; the `synth` workflow installs yosys and
-runs it): generic `synth` cells, flip-flops and longest path in cells, then `synth_ice40`.
+runs it): generic `synth` cells, flip-flops and longest path in cells, then `synth_ice40`, then
+`synth_xilinx -family xc7` measured against the XC7A35T of the Arty A7-35T.
 
 | Top | Generic cells | Flip-flops | Depth | iCE40 LUT4 | DFF | CARRY | RAM40 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | `i8080_core` before R6 (`5130c43`) | 3861 | 198 | 38 | 1682 | 194 | 135 | 1 |
 | `i8080_core` | 4324 | 222 | 34 | 1635 | 198 | 135 | 5 |
 | `i8080_system` | 4339 | 229 | 34 | 1660 | 205 | 135 | 5 |
+
+| Top | XC7A35T LUT | % of 20800 | FF | CARRY4 | MUXF7/8 | BRAM | DSP48 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `i8080_core` before R6 (`5130c43`) | 1128 | 5.4 | 199 | 34 | 184 | 0 | 0 |
+| `i8080_core` | 1358 | 6.5 | 225 | 34 | 311 | 0 | 0 |
+| `i8080_system` | 1292 | 6.2 | 232 | 34 | 254 | 0 | 0 |
+
+These are yosys/ABC counts, not Vivado's; ABC's mapping shifts by a few percent with the netlist around it,
+so `i8080_system` can come out below `i8080_core`. On Artix-7 the sequencing ROM stays in LUTs and wide multiplexers (MUXF7/8), not block
+RAM.
 
 Since R6 yosys finds five ROMs in the sequencing table and merges their address registers into them
 ("merged address FF to cell"): on iCE40 they become block RAM, and the generic count gains plain

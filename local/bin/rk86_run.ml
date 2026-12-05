@@ -1,0 +1,88 @@
+open Cmdliner
+open Rk86
+
+let read_file f = In_channel.with_open_bin f In_channel.input_all
+
+let die fmt =
+  Printf.ksprintf
+    (fun s ->
+      prerr_endline s;
+      exit 2)
+    fmt
+
+let with_out file f =
+  match file with
+  | None -> f None
+  | Some file -> Out_channel.with_open_bin file (fun oc -> f (Some oc))
+
+let run scenario cycles ram ram_out vcd stimulus =
+  let ram =
+    match (ram, scenario) with
+    | Some f, _ -> read_file f
+    | None, Some (s : Scenario.t) -> s.ram
+    | None, None -> ""
+  in
+  Option.iter
+    (fun f -> Out_channel.with_open_bin f (fun oc -> output_string oc (Sim.image ram)))
+    ram_out;
+  with_out vcd (fun vcd ->
+      with_out stimulus (fun stim ->
+          let stimulus = Option.map (fun oc line -> output_string oc (line ^ "\n")) stim in
+          let t = try Sim.create ?vcd ?stimulus ~ram () with Invalid_argument e -> die "%s" e in
+          (match scenario with
+          | Some s -> s.drive t
+          | None ->
+              while t.cycles < cycles do
+                Sim.cycle t
+              done);
+          Sim.finish t;
+          Printf.printf "%d master cycles, pc %04x\n" t.cycles (Sim.get t.o.regs.pc)))
+
+let file_opt name doc = Arg.(value & opt (some string) None & info [ name ] ~docv:"FILE" ~doc)
+
+let run_cmd =
+  Cmd.v
+    (Cmd.info "run"
+       ~doc:"Run the test top in Cyclesim. Its waveform holds ROM bytes: keep it private.")
+    Term.(
+      const run
+      $ Arg.(
+          value
+          & opt (some (enum (List.map (fun (s : Scenario.t) -> (s.name, s)) Scenario.all))) None
+          & info [ "scenario" ] ~docv:"NAME"
+              ~doc:"A run that ends by itself, over its own RAM image, instead of --cycles.")
+      $ Arg.(value & opt int 100_000 & info [ "cycles" ] ~docv:"N" ~doc:"Master clocks to run.")
+      $ file_opt "ram" "The RAM image, from 0000; zeros without it and after it."
+      $ file_opt "ram-out" "The whole RAM image the run started from, for the Verilator bench."
+      $ file_opt "vcd" "Vcd.wrap waveform."
+      $ file_opt "stim-out" "The inputs as applied, for the Verilator bench.")
+
+let verilog top output =
+  let circuit =
+    match top with
+    | `Top_min -> Top_min.circuit ~loader:true ()
+    | `Ram ->
+        let module C = Hardcaml.Circuit.With_interface (Ram.I) (Ram.O) in
+        C.create_exn ~name:"rk86_ram" (Ram.create ?loader:None)
+  in
+  match output with
+  | None -> Hardcaml.Rtl.print Verilog circuit
+  | Some f ->
+      Out_channel.with_open_bin f (fun oc ->
+          Hardcaml.Rtl.output ~output_mode:(To_channel oc) Verilog circuit)
+
+let verilog_cmd =
+  Cmd.v
+    (Cmd.info "verilog" ~doc:"Write Verilog. A top with the monitor ROM holds ROM bytes.")
+    Term.(
+      const verilog
+      $ Arg.(
+          value
+          & opt (enum [ ("top-min", `Top_min); ("ram", `Ram) ]) `Top_min
+          & info [ "top" ] ~docv:"TOP"
+              ~doc:
+                "$(b,top-min) (the simulation build of the test top, with the RAM loader) or \
+                 $(b,ram) (the RAM alone, the loader tied off as in synthesis).")
+      $ file_opt "output" "Default: standard output.")
+
+let () = exit (Cmd.eval (Cmd.group (Cmd.info "rk86_run") [ run_cmd; verilog_cmd ]))

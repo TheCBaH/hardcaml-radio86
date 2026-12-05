@@ -9,6 +9,7 @@
   hwfrp.native
   hwfrp.sinks
   ovcd.vcd_types
+  rivet.compute
   jsont
   jsont.bytesrw
   i8080_trace))

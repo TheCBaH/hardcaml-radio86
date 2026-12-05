@@ -27,6 +27,8 @@ type report = {
   halted : bool;
   divergence : divergence option;
   model_tstates : int;
+  waits : int;
+  held : int;
   all : divergence list;
   classified : (divergence * string) list;
 }
@@ -67,15 +69,62 @@ let cut_tail ~last (i : Instr.t) =
   && contains i.why "end of the capture"
   && List.length i.bytes < Option.value i.expected_len ~default:1
 
-module Make (V : Rivet_compute.VALUE with type t = int) = struct
-  module C = Rivet_i8080_sem.Concrete_of (V)
+module type MEMORY = sig
+  include Rivet_compute.MEMORY with type value = int
 
-  let run ~all setup ~time_of (instrs : Instr.t list) =
-    let next_in = ref 0xff in
-    let st =
-      C.create ~env:{ C.input = (fun _ -> !next_in); output = (fun _ _ -> ()) } (C.create_memory ())
-    in
-    List.iter (fun (a, s) -> C.poke st a s) setup.memory;
+  val poke : t -> int -> string -> unit
+  val input : t -> int -> int
+  val output : t -> int -> int -> unit
+  val start : t -> Instr.t -> unit
+  val verdict : t -> (unit, string * string) result
+end
+
+(* 64 KiB of RAM; ports are not memory, and IN reads what the bus delivered *)
+module Flat = struct
+  module B = Rivet_compute.Bytes_memory
+
+  type value = int
+  type t = { bytes : B.t; mutable next_in : int }
+
+  let create () = { bytes = B.create 0x10000; next_in = 0xff }
+  let load8 m a = B.load8 m.bytes a
+
+  let store8 m a v =
+    ignore (B.store8 m.bytes a v : B.t);
+    m
+
+  let poke m a s = Bytes.blit_string s 0 m.bytes (a land 0xffff) (String.length s)
+  let input m _ = m.next_in
+  let output _ _ _ = ()
+
+  let start m (i : Instr.t) =
+    match List.find_opt (fun (c : Bus.cycle) -> c.kind = Bus.Io_read) i.accesses with
+    | Some { data = Some d; _ } -> m.next_in <- d
+    | _ -> ()
+
+  let verdict _ = Ok ()
+end
+
+module Model (V : Rivet_compute.VALUE with type t = int) (M : MEMORY) = struct
+  module C = Rivet_i8080_sem.Make (V) (M)
+
+  let regs (st : C.t) =
+    {
+      Rivet_i8080_sem.ra = st.a;
+      rb = st.b;
+      rc = st.c;
+      rd = st.d;
+      re = st.e;
+      rh = st.h;
+      rl = st.l;
+      flags = C.Lib.flags_byte st;
+      rsp = st.sp;
+      rpc = st.pc;
+    }
+
+  let run ~all ~held mem setup ~time_of (instrs : Instr.t list) =
+    List.iter (fun (a, s) -> M.poke mem a s) setup.memory;
+    let st = C.create ~env:{ C.input = M.input mem; output = M.output mem } mem in
     st.C.pc <- setup.pc;
     st.C.sp <- setup.sp;
     Option.iter
@@ -107,6 +156,7 @@ module Make (V : Rivet_compute.VALUE with type t = int) = struct
         | C.In (a, v) -> accesses := In (a, v) :: !accesses
         | C.Out (a, v) -> accesses := Out (a, v) :: !accesses);
     let skipped = ref 0 and compared = ref 0 and partial = ref 0 and tail = ref 0 in
+    let all_waits = ref 0 and all_held = ref 0 in
     let total = List.length instrs in
     let div = ref None and finished = ref false and found = ref [] and classified = ref [] in
     let diverge (i : Instr.t) what detail =
@@ -183,7 +233,7 @@ module Make (V : Rivet_compute.VALUE with type t = int) = struct
             (if !compared = 0 then
                match i.before with
                | Some ob -> (
-                   let mb = C.regs st in
+                   let mb = regs st in
                    let m =
                      Regs.of_ints ~a:mb.Rivet_i8080_sem.ra ~b:mb.rb ~c:mb.rc ~d:mb.rd ~e:mb.re
                        ~h:mb.rh ~l:mb.rl ~f:mb.flags ~sp:mb.rsp ~pc:mb.rpc
@@ -206,15 +256,14 @@ module Make (V : Rivet_compute.VALUE with type t = int) = struct
             else if (not complete) && not partial_ok then
               diverge i "capture" ("the observed instruction is incomplete: " ^ i.why)
             else begin
-              let before = C.regs st in
+              let before = regs st in
               fetched := [];
               accesses := [];
-              (match List.find_opt (fun (c : Bus.cycle) -> c.kind = Bus.Io_read) i.accesses with
-              | Some { data = Some d; _ } -> next_in := d
-              | _ -> ());
+              M.start mem i;
               let t0 = st.C.tstates in
               C.step st;
-              let after = C.regs st in
+              let seen = M.verdict mem in
+              let after = regs st in
               let mfetched = List.rev !fetched and maccess = List.rev !accesses in
               let mregs =
                 Regs.of_ints ~a:after.Rivet_i8080_sem.ra ~b:after.rb ~c:after.rc ~d:after.rd
@@ -225,6 +274,8 @@ module Make (V : Rivet_compute.VALUE with type t = int) = struct
                    (Printf.sprintf "observed %s, model %04x"
                       (match i.pc with Some p -> Printf.sprintf "%04x" p | None -> "unknown")
                       before.rpc)
+               else if Result.is_error seen then
+                 Result.iter_error (fun (what, detail) -> diverge i what detail) seen
                else if i.bytes <> mfetched then
                  diverge i "bytes"
                    (Printf.sprintf "observed %s, model %s"
@@ -274,11 +325,18 @@ module Make (V : Rivet_compute.VALUE with type t = int) = struct
                                List.fold_left (fun a (c : Bus.cycle) -> a + c.waits) 0 i.accesses
                              in
                              let model_t = st.C.tstates - t0 in
-                             if i.tstates - waits <> model_t then
+                             let held = held i ~model:model_t in
+                             if i.tstates - waits - held <> model_t then
                                diverge i "tstates"
-                                 (Printf.sprintf "observed %d (%d waits), model %d" i.tstates waits
+                                 (Printf.sprintf "observed %d (%d waits%s), model %d" i.tstates
+                                    waits
+                                    (if held = 0 then "" else Printf.sprintf ", %d held" held)
                                     model_t)
-                             else incr compared)
+                             else begin
+                               all_waits := !all_waits + waits;
+                               all_held := !all_held + held;
+                               incr compared
+                             end)
                  end);
               if st.C.halted then finished := true
             end
@@ -307,34 +365,47 @@ module Make (V : Rivet_compute.VALUE with type t = int) = struct
       halted = st.C.halted;
       divergence = !div;
       model_tstates = st.C.tstates;
+      waits = !all_waits;
+      held = !all_held;
       all = List.rev !found;
       classified = List.rev !classified;
     }
 end
 
-module Real = Make (Rivet_compute.Concrete)
-
-module Ult = Make (struct
+module Ult_values = struct
   include Rivet_compute.Concrete
 
   let ult a b = if a <= b then 1 else 0
-end)
+end
 
-module Aux = Make (struct
+module Aux_values = struct
   include Rivet_compute.Concrete
 
   let extract a ~hi ~lo = if hi = 4 && lo = 4 then 0 else Rivet_compute.Concrete.extract a ~hi ~lo
-end)
+end
 
-module Carry = Make (struct
+module Carry_values = struct
   include Rivet_compute.Concrete
 
   let add ~w a b = if w = 9 && a + b = 0x100 then 0 else Rivet_compute.Concrete.add ~w a b
-end)
+end
 
-let run ?(plant = No_plant) ?(all = false) setup ~time_of instrs =
-  match plant with
-  | No_plant -> Real.run ~all setup ~time_of instrs
-  | Ult -> Ult.run ~all setup ~time_of instrs
-  | Aux -> Aux.run ~all setup ~time_of instrs
-  | Carry -> Carry.run ~all setup ~time_of instrs
+module Make (M : MEMORY) = struct
+  module Real = Model (Rivet_compute.Concrete) (M)
+  module Ult = Model (Ult_values) (M)
+  module Aux = Model (Aux_values) (M)
+  module Carry = Model (Carry_values) (M)
+
+  let run ?(plant = No_plant) ?(all = false) ?(held = fun _ ~model:_ -> 0) mem setup ~time_of instrs
+      =
+    match plant with
+    | No_plant -> Real.run ~all ~held mem setup ~time_of instrs
+    | Ult -> Ult.run ~all ~held mem setup ~time_of instrs
+    | Aux -> Aux.run ~all ~held mem setup ~time_of instrs
+    | Carry -> Carry.run ~all ~held mem setup ~time_of instrs
+end
+
+module On_flat = Make (Flat)
+
+let run ?plant ?all setup ~time_of instrs =
+  On_flat.run ?plant ?all (Flat.create ()) setup ~time_of instrs

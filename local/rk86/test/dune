@@ -2,12 +2,21 @@
  (name rk86_test)
  (inline_tests
   (deps
+   boot-writes.expected
    ../gen/gen_roms.exe
    %{project_root}/thirdparty/emu80v4/dist/rk86/rk86.rom
    %{project_root}/thirdparty/emu80v4/dist/rk86/sgr.bin))
  (preprocess
-  (pps ppx_expect))
- (libraries rk86 rk86_sha1 i8080_trace))
+  (pps ppx_expect ppx_hardcaml))
+ (libraries
+  rk86
+  rk86_sha1
+  rk86_observe
+  i8080_trace
+  i8080_rtl
+  hardcaml
+  hwfrp
+  hwfrp.native))
 
 ; The publication boundary, as run: the scripts against planted files in a scratch output directory.
 

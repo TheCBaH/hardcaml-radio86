@@ -1,0 +1,146 @@
+# The writes to the devices from reset to the monitor's first call of entry_getc, in order, and after
+# the line "pass" those of each turn of the loop that waits for a key, with none down. Derived from
+# monitor.asm of the rk86-monitor submodule (7d8e9f0): address and byte.
+
+# entry_start: the PPI's mode
+8003 8a
+
+# entry_video: CRTC Reset and its four parameters, Start Display; after the frame flag the DMA:
+# stopped with autoload, channel 2 address and count, then run
+c001 00
+c000 4d
+c000 1d
+c000 99
+c000 93
+c001 27
+e008 80
+e004 d0
+e004 76
+e005 23
+e005 49
+e008 a4
+
+# puts of the opening message, a clear screen and ten characters: each call of putc scans the
+# keyboard (entry_kbhit, no key) and then loads the CRTC's cursor with X and Y
+8000 00
+8002 00
+8003 06
+c001 80
+c000 08
+c000 03
+8000 00
+8002 00
+8003 06
+c001 80
+c000 09
+c000 03
+8000 00
+8002 00
+8003 06
+c001 80
+c000 0a
+c000 03
+8000 00
+8002 00
+8003 06
+c001 80
+c000 0b
+c000 03
+8000 00
+8002 00
+8003 06
+c001 80
+c000 0c
+c000 03
+8000 00
+8002 00
+8003 06
+c001 80
+c000 0d
+c000 03
+8000 00
+8002 00
+8003 06
+c001 80
+c000 0e
+c000 03
+8000 00
+8002 00
+8003 06
+c001 80
+c000 0f
+c000 03
+8000 00
+8002 00
+8003 06
+c001 80
+c000 10
+c000 03
+8000 00
+8002 00
+8003 06
+c001 80
+c000 11
+c000 03
+8000 00
+8002 00
+8003 06
+c001 80
+c000 12
+c000 03
+
+# entry_video again
+c001 00
+c000 4d
+c000 1d
+c000 99
+c000 93
+c001 27
+e008 80
+e004 d0
+e004 76
+e005 23
+e005 49
+e008 a4
+
+# prompt_loop: puts of the prompt, a carriage return, a line feed and three characters
+8000 00
+8002 00
+8003 06
+c001 80
+c000 08
+c000 03
+8000 00
+8002 00
+8003 06
+c001 80
+c000 08
+c000 04
+8000 00
+8002 00
+8003 06
+c001 80
+c000 09
+c000 04
+8000 00
+8002 00
+8003 06
+c001 80
+c000 0a
+c000 04
+8000 00
+8002 00
+8003 06
+c001 80
+c000 0b
+c000 04
+
+# after it: port C of PPI 1 cleared, and all ones to port C of the absent PPI 2
+8002 00
+a002 ff
+
+pass
+# entry_kbhit, no key down
+8000 00
+8002 00
+8003 06

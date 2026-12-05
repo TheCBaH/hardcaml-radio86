@@ -8,7 +8,7 @@ locally generated one ([`../local`](../local)) each bring a manifest and use thi
 | --- | --- |
 | `lib/` | `i8080_trace`: `Manifest`, `Observe`, `Discover`, `Bus`, `Instr`, `Regs`, `Trail`, `Lockstep`, `Events`, `Perfetto`, `Export` and the K4 pin-trace format (see the top-level README). |
 | `bin/` | `i8080_observe`, the command over the library, and `rk86_observe`. |
-| `rk86/` | `rk86_observe`: the Radio-86RK monitor's symbols and the RK trace profile (below). |
+| `rk86/` | `rk86_observe`: the Radio-86RK monitor's symbols, the RK trace profile and the RK lockstep (below). |
 | `rk86/summary/` | `rk86_summary`: the summary an RK86 run publishes (names and numbers only), its writer, and the check `local/scripts/summary-check.sh` runs before upload. |
 | `docs/manifest.md` | The manifest format. |
 | `lockstep-known.txt` | Differences between Rivet's model and the hardware that were investigated (XTHL's write order); `lockstep --known` takes it, anything else stops a run. |
@@ -33,11 +33,21 @@ its master cycle. `Commits.Mem_fold` folds the write commits over a baseline ima
 rk86_observe bindings
 rk86_observe observe --binding fixture --trace run.vcd --print --export out/rk86/private/run
 rk86_observe replay  out/rk86/private/run
+rk86_observe parity  --binding top-min --trace a.vcd --other-binding top-min-verilator --other b.vcd
 ```
 
 An export holds `manifest.json` (`rk86-manifest/1`: the profile's roles and widths, the binding as it was
 run, the trace's SHA-256), the trace, `events.jsonl` and `events.txt`; `replay` reads the binding from it.
-`--manifest FILE` binds a producer that is not compiled in, with a file of the same format.
+`--manifest FILE` binds a producer that is not compiled in, with a file of the same format. `parity` observes
+two waveforms of one run and fails unless their events, commits, status reads and final registers agree.
+
+## The RK lockstep
+
+`Lockstep.Make` takes the model's memory; `Lockstep_rk86` runs it on `Rk_mem`, the RK map with its ROM, RAM
+and reset shadow. Each transfer of the model is held to a commit record, so shadow, ROM and RAM reads, RAM
+writes and the order of the device writes each fail under their own name; only a device read takes the
+recorded byte. READY waits and HOLD time are counted apart, and each RESET starts the model again over the
+same RAM. The tests, on the test top, are `local/rk86/test/test_rk86_lockstep.ml`.
 
 ## The signal registry check (`make signals-check`)
 

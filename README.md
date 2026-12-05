@@ -99,9 +99,9 @@ make rtl-lockstep-test   # Rivet's seeded programs on the core, in lockstep with
   [devcontainer.retrocpu-tools](https://github.com/TheCBaH/devcontainer.retrocpu-tools) release named in
   `scripts/retrocpu.pin`, by tag and SHA-256 (`scripts/retrocpu-fetch.sh` refuses anything else). No
   simulator or assembler is built here; Icarus Verilog and Verilator are the image's Debian packages.
-- yosys, for `make synth-stat` only, is not in the image: it comes prebuilt (static musl) from the
-  [devcontainer.openxc7](https://github.com/TheCBaH/devcontainer.openxc7) release named in
-  `scripts/openxc7.pin`, by tag and SHA-256 (`scripts/openxc7-fetch.sh`), unpacked in `.openxc7/`.
+- yosys, nextpnr and fpga-as in the image are the prebuilt static musl tools of a
+  [devcontainer.openxc7](https://github.com/TheCBaH/devcontainer.openxc7) release, pinned by tag and
+  SHA-256 in `.devcontainer/Dockerfile`.
 
 ## Tests
 

@@ -33,8 +33,8 @@ manifest binds either waveform.
 
 ## Synthesis (`make synth-stat`)
 
-yosys 0.69 on the emitted Verilog (`local/scripts/synth-stat.sh`), the one in the openXC7 release that
-`scripts/openxc7.pin` names; `make synth-stat`, which the `synth` workflow runs, fetches it. Generic `synth`
+yosys 0.69 on the emitted Verilog (`local/scripts/synth-stat.sh`), the openXC7 one that
+`.devcontainer/Dockerfile` installs; the `synth` workflow runs `make synth-stat`. Generic `synth`
 cells, flip-flops and longest path in cells, then `synth_ice40`, then `synth_xilinx -family xc7` measured
 against the XC7A35T of the Arty A7-35T (LUT is LUT1 to LUT6).
 

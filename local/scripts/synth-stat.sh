@@ -3,12 +3,13 @@
 # generic `synth`, LUTs, flip-flops and RAM after `synth_ice40`, and after `synth_xilinx -family xc7`
 # with the share of an XC7A35T (the Arty A7-35T's Artix-7: 20800 LUTs, 41600 flip-flops), for
 # i8080_core and i8080_system.
-# usage: synth-stat.sh <yosys> [i8080_rtl_run command]   (default: the one dune builds here)
+# usage: synth-stat.sh [i8080_rtl_run command]   (default: the one dune builds here)
+# ($YOSYS replaces the yosys on PATH, which the devcontainer image takes from devcontainer.openxc7)
 set -eu
 root=$(cd "$(dirname "$0")/../.." && pwd)
 out=$root/out/synth
-yosys=$1
-run=${2:-opam exec -- dune exec --no-print-directory -- i8080_rtl_run}
+yosys=${YOSYS:-yosys}
+run=${1:-opam exec -- dune exec --no-print-directory -- i8080_rtl_run}
 mkdir -p "$out"
 "$yosys" -V
 

@@ -1,5 +1,5 @@
 name: synth
-# yosys figures of the emitted Verilog (generic, iCE40 and Artix-7), under the pinned openXC7 yosys.
+# yosys figures of the emitted Verilog (generic, iCE40 and Artix-7), under the image's openXC7 yosys.
 on:
   push:
     paths:
@@ -7,9 +7,6 @@ on:
       - 'local/rk86/**'
       - 'local/bin/**'
       - 'local/scripts/synth-stat.sh'
-      - 'scripts/openxc7.pin'
-      - 'scripts/openxc7-fetch.sh'
-      - 'scripts/openxc7-fetch-test.sh'
       - 'Makefile'
       - 'dune-project'
       - '*.opam'

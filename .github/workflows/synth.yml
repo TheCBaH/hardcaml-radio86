@@ -13,6 +13,9 @@ on:
       - '.devcontainer/**'
       - '.gitmodules'
       - 'thirdparty/**'
+      - 'local/scripts/stage-uploads.sh'
+      - 'local/scripts/rom-scan.sh'
+      - 'local/scripts/summary-check.sh'
       - '.github/workflows/synth.yml'
   workflow_dispatch:
 permissions:
@@ -55,12 +58,25 @@ jobs:
       - name: Summary
         if: always()
         run: '{ echo "### yosys"; echo; sed "s/^/    /" synth.txt; } >> "$GITHUB_STEP_SUMMARY"'
+      # CI publishes out/upload and the checked summaries, nothing else of out/
+      - name: Stage uploads
+        id: stage
+        run: ${{ steps.container.outputs.exec }} make stage-uploads
       - name: Logs
-        if: always()
+        if: always() && steps.stage.outcome == 'success'
         uses: actions/upload-artifact@v5
         with:
           name: synth
-          path: |
-            out/synth/*.log
-            out/synth/*.stat
+          path: out/upload/
           if-no-files-found: warn
+      - name: Check summaries
+        id: summaries
+        if: always()
+        run: local/scripts/summary-check.sh
+      - name: Summaries
+        if: always() && steps.summaries.outcome == 'success'
+        uses: actions/upload-artifact@v5
+        with:
+          name: synth-summary
+          path: out/rk86/summary/*.json
+          if-no-files-found: ignore

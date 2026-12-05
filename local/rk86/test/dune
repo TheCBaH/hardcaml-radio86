@@ -1,0 +1,9 @@
+; The publication boundary, as run: the scripts against planted files in a scratch output directory.
+
+(cram
+ (deps
+  %{project_root}/local/scripts/rom-scan.sh
+  %{project_root}/local/scripts/stage-uploads.sh
+  %{project_root}/local/scripts/summary-check.sh
+  %{project_root}/thirdparty/emu80v4/dist/rk86/rk86.rom
+  %{project_root}/thirdparty/emu80v4/dist/rk86/sgr.bin))

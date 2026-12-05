@@ -34,6 +34,18 @@ jobs:
         with:
           submodules: true
           persist-credentials: false
+      - name: Upload boundary self-test
+        shell: bash
+        run: |
+          out=$(mktemp -d)
+          od -An -v -tx1 -N 64 thirdparty/emu80v4/dist/rk86/rk86.rom > "$out/planted.txt"
+          # a ROM-bearing file, and a scan that does not report, both leave nothing staged
+          refused() { if "$@"; then exit 1; fi; test -d "$out/upload"; test -z "$(ls -A "$out/upload")"; }
+          refused local/scripts/stage-uploads.sh "$out"
+          refused env ROM_SCAN=true local/scripts/stage-uploads.sh "$out"
+          echo clean > "$out/planted.txt"
+          local/scripts/stage-uploads.sh "$out"
+          test -f "$out/upload/planted.txt"
       - name: Authenticate image cache
         run: echo '${{ secrets.GITHUB_TOKEN }}' | docker login ghcr.io -u '${{ github.actor }}' --password-stdin
       - name: Development container
@@ -50,25 +62,25 @@ jobs:
         run: ${{ steps.container.outputs.exec }} make versions
       - name: Format, build, unit tests, Hardcaml core, vm80a observation
         run: ${{ steps.container.outputs.exec }} make ci
+      # CI publishes out/upload and the checked summaries, nothing else of out/
+      - name: Stage uploads
+        id: stage
+        run: ${{ steps.container.outputs.exec }} make stage-uploads
       - name: Observation artifacts
-        if: always()
+        if: always() && steps.stage.outcome == 'success'
         uses: actions/upload-artifact@v5
         with:
           name: observation-${{ matrix.os }}
-          path: |
-            out/*.export
-            out/*.jsonl
-            out/*.txt
-            out/*.perfetto.json
-            out/pre/
-            out/rtl/*.vcd
-            out/rtl/*.pin.trace
-            out/rtl/*.run.txt
-            out/rtl/*.jsonl
-            out/rtl/*.txt
-            out/rtl/*.perfetto.json
-            out/rtl/*.export
-            out/rtl/i8080_core.v
-            out/verilog/*.v
-            out/verilog/*.tb.txt
+          path: out/upload/
           if-no-files-found: warn
+      - name: Check summaries
+        id: summaries
+        if: always()
+        run: local/scripts/summary-check.sh
+      - name: Summaries
+        if: always() && steps.summaries.outcome == 'success'
+        uses: actions/upload-artifact@v5
+        with:
+          name: observation-summary-${{ matrix.os }}
+          path: out/rk86/summary/*.json
+          if-no-files-found: ignore

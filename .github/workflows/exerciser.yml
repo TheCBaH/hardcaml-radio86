@@ -14,6 +14,9 @@ on:
       - '.devcontainer/**'
       - '.gitmodules'
       - 'thirdparty/**'
+      - 'local/scripts/stage-uploads.sh'
+      - 'local/scripts/rom-scan.sh'
+      - 'local/scripts/summary-check.sh'
       - '.github/workflows/exerciser.yml'
   workflow_dispatch:
 permissions:
@@ -50,12 +53,25 @@ jobs:
           platform: linux/arm64
       - name: 8080EX1 on the emitted Verilog
         run: ${{ steps.container.outputs.exec }} make exerciser-test
+      # CI publishes out/upload and the checked summaries, nothing else of out/
+      - name: Stage uploads
+        id: stage
+        run: ${{ steps.container.outputs.exec }} make stage-uploads
       - name: Console
-        if: always()
+        if: always() && steps.stage.outcome == 'success'
         uses: actions/upload-artifact@v5
         with:
           name: exerciser
-          path: |
-            out/exerciser/*.txt
-            out/exerciser/*.log
+          path: out/upload/
           if-no-files-found: warn
+      - name: Check summaries
+        id: summaries
+        if: always()
+        run: local/scripts/summary-check.sh
+      - name: Summaries
+        if: always() && steps.summaries.outcome == 'success'
+        uses: actions/upload-artifact@v5
+        with:
+          name: exerciser-summary
+          path: out/rk86/summary/*.json
+          if-no-files-found: ignore

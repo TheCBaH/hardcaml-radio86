@@ -6,7 +6,7 @@ RIVET_TOOL = scripts/rivet-tool.sh
 SEEDS ?= 24
 UNITS ?= 150
 
-.PHONY: deps versions build test test-observatory test-vm80a test-local test-workloads workloads-vm80a fmt fmt-check fetch observe-test rtl-test verilog-test exerciser-test synth-stat lockstep-test rtl-lockstep-test pin-check ci clean
+.PHONY: deps versions build test test-observatory test-vm80a test-local test-workloads workloads-vm80a fmt fmt-check fetch observe-test rtl-test verilog-test exerciser-test synth-stat lockstep-test rtl-lockstep-test pin-check stage-uploads rom-scan ci clean
 
 deps:
 	opam install . --deps-only --with-test -y
@@ -81,11 +81,20 @@ rtl-lockstep-test: build
 	local/scripts/lockstep-programs.sh "$$($(FETCH) $(RETROCPU))" "$$($(RIVET_TOOL))" $(SEEDS) $(UNITS)
 	local/scripts/lockstep-programs.sh "$$($(FETCH) $(RETROCPU))" "$$($(RIVET_TOOL))" $(SEEDS) $(UNITS) ult
 
+# What CI publishes: out/upload, the allowlisted CPU artifacts, each passed by rom-scan.
+stage-uploads:
+	local/scripts/stage-uploads.sh
+
+# The backstop over the published files: no bytes of the RK86 monitor or font.
+rom-scan:
+	local/scripts/summary-check.sh
+	local/scripts/rom-scan.sh out/upload
+
 # The Rivet commit is named in four places.
 pin-check:
 	scripts/pin-check.sh
 
-ci: fmt-check build test pin-check workloads-vm80a rtl-test verilog-test observe-test lockstep-test rtl-lockstep-test
+ci: fmt-check build test pin-check workloads-vm80a rtl-test verilog-test observe-test lockstep-test rtl-lockstep-test stage-uploads rom-scan
 
 clean:
 	$(DUNE) clean

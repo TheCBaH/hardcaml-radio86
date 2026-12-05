@@ -110,6 +110,14 @@ T-states, the count of Rivet's model and of `vm80a_sim`.
 `observatory/lockstep-known.txt` lists the differences between the core and the model that were investigated;
 anything else stops the run.
 
+## What CI publishes
+
+The workflows upload `out/upload/` and `out/rk86/summary/*.json`, nothing else. `make stage-uploads`
+(`local/scripts/stage-uploads.sh`) fills `out/upload/` from an allowlist of the CPU artifacts, never from
+`out/rk86/`, and leaves it empty unless `rom-scan.sh` passes every file: a backstop that knows eight-byte
+pieces of the RK86 monitor and font, raw or as hex, and the monitor's strings. A summary has one shape
+(`summary-check.sh`): a case name, address ranges, a match flag and counts.
+
 ## Licence
 
 MIT. vm80a is CC BY 3.0 (1801BM1), used unmodified through the released `vm80a_sim`.

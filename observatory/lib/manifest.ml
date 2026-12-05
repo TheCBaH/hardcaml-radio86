@@ -111,7 +111,7 @@ let obj kind f = Jsont.Object.map ~kind f
 let finish m = Jsont.Object.finish m
 let path_c = Jsont.(list string)
 
-let rule_c =
+let rule_jsont =
   Jsont.enum ~kind:"sample rule"
     [
       ("after_rising", After_rising);
@@ -129,7 +129,7 @@ let enable_c = obj "enable" Fun.id |> Jsont.Object.mem "path" path_c ~enc:Fun.id
 let clock_c =
   obj "clock" (fun path rule enable -> { path; rule; enable })
   |> Jsont.Object.mem "path" path_c ~enc:(fun (c : clock) -> c.path)
-  |> Jsont.Object.mem "rule" rule_c ~enc:(fun (c : clock) -> c.rule)
+  |> Jsont.Object.mem "rule" rule_jsont ~enc:(fun (c : clock) -> c.rule)
   |> Jsont.Object.opt_mem "enable" enable_c ~enc:(fun (c : clock) -> c.enable)
   |> finish
 
@@ -142,7 +142,7 @@ let signal_c =
   |> Jsont.Object.opt_mem "valid" path_c ~enc:(fun (s : signal) -> s.valid)
   |> finish
 
-let trace_c =
+let trace_ref_jsont =
   obj "trace" (fun file format sha256 bytes -> { file; format; sha256; bytes })
   |> Jsont.Object.mem "file" Jsont.string ~enc:(fun t -> t.file)
   |> Jsont.Object.mem "format" Jsont.string ~enc:(fun t -> t.format)
@@ -163,7 +163,7 @@ let jsont =
   |> Jsont.Object.mem "clock" clock_c ~enc:(fun t -> t.clock)
   |> Jsont.Object.mem "snapshot" snapshot_c ~enc:(fun t -> t.snapshot)
   |> Jsont.Object.mem "signals" Jsont.(list signal_c) ~enc:(fun t -> t.signals)
-  |> Jsont.Object.opt_mem "trace" trace_c ~enc:(fun t -> t.trace)
+  |> Jsont.Object.opt_mem "trace" trace_ref_jsont ~enc:(fun t -> t.trace)
   |> Jsont.Object.opt_mem "export_version" Jsont.int ~enc:(fun t -> t.export_version)
   |> finish
 

@@ -21,6 +21,11 @@ type result = {
 val bind_check : Manifest.t -> Hwfrp.Trace.t -> (unit, string list) Stdlib.result
 (** Whether every probe of the manifest resolves, found in one pass ([Hwfrp.Bind.collect]). *)
 
+val pins :
+  Manifest.t -> Hwfrp.Trace.t -> Hwfrp.Net.t -> 'c Hwfrp.Clock.t -> (Frame.t, 'c) Hwfrp.Sig.t
+(** The pins and registers of the manifest bound on [clk]: the current sample as a frame whose [n]
+    and [time] are zero, for an observer with its own clock domain. Call {!bind_check} first. *)
+
 val with_events :
   ?on_frame:(Frame.t -> unit) ->
   Manifest.t ->

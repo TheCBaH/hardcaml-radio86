@@ -24,7 +24,8 @@ core's manifest.
 
 The whole machine is being built around the core, in `local/rk86` (so far `Roms`, the monitor and the font,
 and `Glyph`, a character cell as the 8275 shows it) with its analysis in `observatory/rk86` (so far the
-monitor's symbols). The build reads them from two submodules, `git submodule update --init`;
+monitor's symbols and the [trace profile](observatory/README.md#the-rk-trace-profile-rk861) with its bus
+commit stream). The build reads them from two submodules, `git submodule update --init`;
 [PROVENANCE.md](PROVENANCE.md) records where the bytes come from and which outputs hold them.
 
 ## The observatory

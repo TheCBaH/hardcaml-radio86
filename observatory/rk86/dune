@@ -1,6 +1,17 @@
 (library
  (name rk86_observe)
- (public_name hardcaml-radio86.rk86_observe))
+ (public_name hardcaml-radio86.rk86_observe)
+ (preprocess
+  (pps ppx_hardcaml))
+ (libraries
+  hardcaml
+  hwfrp
+  hwfrp.native
+  hwfrp.sinks
+  ovcd.vcd_types
+  jsont
+  jsont.bytesrw
+  i8080_trace))
 
 (rule
  (with-stdout-to

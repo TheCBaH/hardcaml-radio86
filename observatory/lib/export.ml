@@ -97,9 +97,9 @@ let with_perfetto paths f =
           List.iter (copy tmp) paths;
           x)
 
-(* The trace, copied in pieces and hashed on the way, and the manifest naming it. The copy goes aside
-   first: the trace may be the one [dir] already holds. *)
-let store ~dir (m : Manifest.t) ~trace =
+(* The trace, copied in pieces and hashed on the way. The copy goes aside first: the trace may be
+   the one [dir] already holds. *)
+let copy_trace ~dir ~trace =
   if not (Sys.file_exists dir) then Sys.mkdir dir 0o755;
   let tmp = dir // "trace.tmp" in
   let sha = Sha256.init () and bytes = ref 0 in
@@ -113,11 +113,25 @@ let store ~dir (m : Manifest.t) ~trace =
   | Ok format ->
       let file = "trace." ^ format in
       Sys.rename tmp (dir // file);
-      let trace = { Manifest.file; format; sha256 = Sha256.finish sha; bytes = !bytes } in
+      Ok { Manifest.file; format; sha256 = Sha256.finish sha; bytes = !bytes }
+
+(* the copy and the manifest naming it *)
+let store ~dir (m : Manifest.t) ~trace =
+  Result.map
+    (fun trace ->
       let m = { m with trace = Some trace; export_version = Some version } in
       Out_channel.with_open_bin (dir // "manifest.json") (fun oc ->
-          Out_channel.output_string oc (Manifest.to_string m));
-      Ok ()
+          Out_channel.output_string oc (Manifest.to_string m)))
+    (copy_trace ~dir ~trace)
+
+let check_trace ~dir (t : Manifest.trace_ref) =
+  let path = dir // t.file in
+  try
+    let sha256, _ = digest path in
+    if sha256 <> t.sha256 then
+      Error (Printf.sprintf "%s: SHA-256 %s, the manifest records %s" t.file sha256 t.sha256)
+    else Result.map (fun format -> (path, format)) (format_of path)
+  with Sys_error e -> Error e
 
 let save ?jsonl ?text ?perfetto ?export ?print m evs =
   try
@@ -172,14 +186,8 @@ let replay ~dir =
     | _ -> Ok ()
   in
   let* t = Option.to_result ~none:"the exported manifest names no trace" m.trace in
-  let path = dir // t.file in
+  let* path, content = check_trace ~dir t in
   try
-    let sha256, _ = digest path in
-    let* () =
-      if sha256 = t.sha256 then Ok ()
-      else Error (Printf.sprintf "%s: SHA-256 %s, the manifest records %s" t.file sha256 t.sha256)
-    in
-    let* content = format_of path in
     let* legacy = check_format m t content in
     let* differs = regenerate ~dir m path in
     Ok { differs; legacy }

@@ -104,6 +104,11 @@ let run ?(tick_every = 1) ?(halt_samples = 2) ?(halt_stop = true) ?(max_tstates 
     ?(stim = Stimulus.empty) ?(in_default = 0xff) ?(stop_ports = []) ?boot ?(strobes = false)
     ~memory () =
   if tick_every < 1 then invalid_arg "Harness.run: tick_every";
+  if
+    List.exists
+      (fun (s : Stimulus.statement) -> match s.signal with Key _ -> true | _ -> false)
+      stim.events
+  then invalid_arg "Harness.run: the system has no keyboard";
   let sim = Sim.create System.create in
   let sim = match vcd with Some oc -> Vcd.wrap oc sim | None -> sim in
   let i = Cyclesim.inputs sim and out = Cyclesim.outputs ~clock_edge:Before sim in

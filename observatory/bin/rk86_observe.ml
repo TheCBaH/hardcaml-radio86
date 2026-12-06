@@ -123,7 +123,59 @@ let status_reads s =
 
 let final_registers s = match List.rev s.capture.frames with (_, f) :: _ -> f.regs | [] -> None
 
-let parity binding trace other_binding other =
+(* the CPU's reads of the monitor *)
+let monitor_reads s =
+  List.filter
+    (fun (c : Rk86_observe.Commits.commit) ->
+      c.owner = Some Cpu && c.write = Some false
+      && match c.addr with Some a -> a >= 0xf000 | None -> false)
+    s.commits
+
+(* the second master's transfers, which are in time order as the fill targets are, each with the
+   target that holds on its master clock *)
+let dma_bytes s =
+  let fills =
+    List.filter_map
+      (function Rk86_observe.Events.Crtc (Fill f) -> Some f | _ -> None)
+      s.capture.events
+  in
+  let rec go target (fills : Rk86_observe.Events.fill list) acc = function
+    | [] -> List.rev acc
+    | (c : Rk86_observe.Commits.commit) :: rest as all -> (
+        match fills with
+        | f :: later when f.cycle <= c.cycle -> go (Some (f.field, f.row)) later acc all
+        | _ -> go target fills ((target, c.addr, c.data) :: acc) rest)
+  in
+  go None fills []
+    (List.filter (fun (c : Rk86_observe.Commits.commit) -> c.owner = Some Dma) s.commits)
+
+(* the fields the CRTC displayed to their end, each as its positions *)
+let fields s =
+  let _, fields =
+    List.fold_left
+      (fun (current, fields) -> function
+        | Rk86_observe.Events.Crtc (Scan p) -> (p :: current, fields)
+        | Crtc (Frame _) -> ([], List.rev current :: fields)
+        | Bus (Reset _) -> ([], fields)
+        | _ -> (current, fields))
+      ([], []) s.capture.events
+  in
+  List.rev fields
+
+(* the codes of a field, without what the cursor and the blinking change *)
+let screen =
+  List.map (fun (p : Rk86_observe.Events.scan) -> (p.row, p.line, p.column, p.char, p.vsp))
+
+(* whether the last [n] fields show one screen that is not empty *)
+let settled n fields =
+  match List.rev_map screen fields |> List.filteri (fun k _ -> k < n) with
+  | last :: _ as l ->
+      List.length l = n
+      && List.for_all (( = ) last) l
+      && List.exists (fun (_, _, _, char, _) -> char <> Some 0) last
+  | [] -> false
+
+let parity binding trace other_binding other settle =
   let a = side binding trace and b = side other_binding other in
   let differs = ref false in
   let verdict what same detail =
@@ -135,6 +187,20 @@ let parity binding trace other_binding other =
   counted "T-states" a.capture.stats.tstates b.capture.stats.tstates a.capture.stats.tstates;
   counted "commit stream" a.commits b.commits (List.length a.commits);
   counted "decoded status reads" (status_reads a) (status_reads b) (List.length (status_reads a));
+  let reads = monitor_reads a in
+  counted "monitor reads" reads (monitor_reads b) (List.length reads);
+  let bytes = dma_bytes a and shown = fields a in
+  let rows = List.length (List.sort_uniq compare (List.map (fun (target, _, _) -> target) bytes)) in
+  verdict "DMA bytes by row"
+    (bytes = dma_bytes b)
+    (Printf.sprintf "%d in %d rows" (List.length bytes) rows);
+  verdict "displayed fields" (shown = fields b) (string_of_int (List.length shown));
+  Option.iter
+    (fun n ->
+      let ok = settled n shown && settled n (fields b) && bytes <> [] in
+      if not ok then differs := true;
+      Printf.printf "the last %d fields show one screen: %s\n" n (if ok then "yes" else "NO"))
+    settle;
   let regs = final_registers a in
   verdict "CPU registers at the end"
     (regs = final_registers b && regs <> None)
@@ -166,16 +232,70 @@ let parity_cmd =
       required
       & opt (some file) None
       & info [ "other" ] ~docv:"FST" ~doc:"The other waveform of the same run.")
+  and settle =
+    Arg.(
+      value
+      & opt (some int) None
+      & info [ "settled" ] ~docv:"N"
+          ~doc:"Fail unless DMA fed the screen and the last $(docv) whole fields show one screen.")
   in
-  let run binding trace name other =
+  let run binding trace name other settle =
     match Rk86_observe.Bindings.find name with
-    | Ok b -> parity binding trace b other
+    | Ok b -> parity binding trace b other settle
     | Error e -> die "%s" e
   in
   Cmd.v
     (Cmd.info "parity"
        ~doc:"Compare the observations of two waveforms of one run; status 1 if they differ.")
-    Term.(const run $ binding_arg $ trace_arg $ other_binding $ other)
+    Term.(const run $ binding_arg $ trace_arg $ other_binding $ other $ settle)
+
+(* every read of RAM above the reach of the reset shadow against the image and the writes before it *)
+let preload binding trace image =
+  let image = In_channel.with_open_bin image In_channel.input_all in
+  let size = 0x8000 in
+  if String.length image <> size then die "the image is not of the whole RAM";
+  let module C = Rk86_observe.Commits in
+  let _, _, reads, before, after, differ =
+    List.fold_left
+      (fun ((ram, written, reads, before, after, differ) as st) -> function
+        | Rk86_observe.Events.Bus o -> (
+            let ram' = C.Mem_fold.step ram o in
+            match o with
+            | Commit ({ addr = Some a; _ } as c) when a < size && c.write = Some true ->
+                (ram', written || c.owner = Some Cpu, reads, before, after, differ)
+            | Commit ({ addr = Some a; _ } as c) when a >= 0x1000 && a < size ->
+                let same = c.data <> None && c.data = C.Mem_fold.byte ram a in
+                let count b n = if b then n + 1 else n in
+                ( ram',
+                  written,
+                  reads + 1,
+                  count (not written) before,
+                  count (c.epoch > 0) after,
+                  count (not same) differ )
+            | _ -> (ram', written, reads, before, after, differ))
+        | _ -> st)
+      (C.Mem_fold.create ~size ~baseline:image (), false, 0, 0, 0, 0)
+      (side binding trace).capture.events
+  in
+  Printf.printf
+    "%s: RAM reads %d, %d before the CPU's first write, %d after a RESET; %d not as the image and \
+     the writes before them leave it\n"
+    binding.name reads before after differ;
+  if differ > 0 || before = 0 || after = 0 then exit 1
+
+let preload_cmd =
+  let image =
+    Arg.(
+      required
+      & opt (some file) None
+      & info [ "image" ] ~docv:"FILE" ~doc:"The RAM image the run started from.")
+  in
+  Cmd.v
+    (Cmd.info "preload"
+       ~doc:
+         "Check that a loaded RAM image reads back, before the CPU's first write and after a \
+          RESET; status 1 if not.")
+    Term.(const preload $ binding_arg $ trace_arg $ image)
 
 let bindings () =
   List.iter
@@ -189,4 +309,4 @@ let () =
   exit
     (Cmd.eval
        (Cmd.group (Cmd.info "rk86_observe")
-          [ observe_cmd; check_cmd; replay_cmd; parity_cmd; bindings_cmd ]))
+          [ observe_cmd; check_cmd; replay_cmd; parity_cmd; preload_cmd; bindings_cmd ]))

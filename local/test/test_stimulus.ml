@@ -167,3 +167,53 @@ let%expect_test "stim_epoch_reset" =
     int       6-59
     reset     0-3
     |}]
+
+(* the samples below [n] in which key [name] is down, the schedule alone; [open_at] opens its cycle 0
+   and [epoch_at] starts a new epoch *)
+let key_spans ?open_at ?epoch_at ~n name text =
+  let s = match Stimulus.parse text with Ok s -> s | Error e -> failwith e in
+  let r = Stimulus.start s in
+  let down =
+    List.filter
+      (fun k ->
+        if open_at = Some k then Stimulus.open_cycle r ~cycle:0 ~n:k;
+        if epoch_at = Some k then Stimulus.new_epoch r;
+        Stimulus.value r ~n:k (Key name))
+      (List.init n Fun.id)
+  in
+  Printf.printf "%-3s %s\n" name (String.concat " " (List.map string_of_int down))
+
+let%expect_test "stim_key_statements" =
+  let script =
+    {|key D down @2
+key enter down @4   # while D is down
+key D up @5
+key enter up @7
+key D down @9
+key D up @9         # the later line wins
+key D down @11
+|}
+  in
+  key_spans ~n:14 "D" script;
+  key_spans ~n:14 "enter" script;
+  let anchored = "key A down @m0+1\nkey A up @20\n" in
+  key_spans ~open_at:3 ~n:8 "A" anchored;
+  key_spans ~open_at:3 ~epoch_at:6 ~n:8 "A" anchored;
+  List.iter
+    (fun text ->
+      match Stimulus.parse text with Ok _ -> print_endline "accepted" | Error e -> print_endline e)
+    [ "key D press @1\n"; "key D down\n"; "key D down @x\n" ];
+  (match run ~max_tstates:10 script with
+  | _ -> print_endline "the core's harness took keys"
+  | exception Invalid_argument e -> print_endline e);
+  [%expect
+    {|
+    D   2 3 4 11 12 13
+    enter 4 5 6
+    A   4 5 6 7
+    A   4 5
+    line 1: a key statement is: key <name> down|up @<when>
+    line 1: a key statement is: key <name> down|up @<when>
+    line 1: bad <when> "@x"
+    Harness.run: the system has no keyboard
+    |}]

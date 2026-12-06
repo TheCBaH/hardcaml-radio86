@@ -11,7 +11,9 @@ let observe ?(binding = fixture) vcd = ok (Observe.run binding (Hwfrp_native.ope
 let print e = Option.iter print_endline (Events.to_text e)
 
 let commits (r : Observe.capture) =
-  List.filter_map (function Events.Bus o -> Some o | Events.Cpu _ -> None) r.events
+  List.filter_map
+    (function Events.Bus o -> Some o | Cpu _ | Ppi _ | Dma _ | Crtc _ -> None)
+    r.events
 
 let fold ?baseline outs =
   List.fold_left Commits.Mem_fold.step (Commits.Mem_fold.create ?baseline ()) outs
@@ -68,7 +70,7 @@ let%expect_test "reset_between_ticks" =
       match e with
       | Events.Bus _ -> print e
       | Cpu { ev = I8080_trace.Events.Bus (Reset _ | Abandoned _); _ } -> print e
-      | Cpu _ -> ())
+      | Cpu _ | Ppi _ | Dma _ | Crtc _ -> ())
     r.events;
   let m = fold ~baseline:(String.make 0x4000 '\000') (commits r) in
   Printf.printf "image: 2000=%s 2001=%s\n" (byte m 0x2000) (byte m 0x2001);
@@ -119,6 +121,105 @@ let%expect_test "event_between_ticks" =
 let%expect_test "event_on_tick" =
   coordinates (F.reset @ F.fetch ~pc:0 0x77);
   [%expect {| T-state 2 sampled at @11, commit 0 later: @11 commit r a=0000 d=77 cpu epoch=0 |}]
+
+(* a write to port A one master clock after a T-state sample, a read of port B on one, each with the
+   pins of its clock *)
+let%expect_test "ppi_strobes" =
+  let held = F.tstate F.idle in
+  let write r =
+    {
+      r with
+      F.commit = Some { F.write = true; addr = 0x8000; data = 0xfe; dma = false };
+      ppi = { F.idle.ppi with write = true };
+    }
+  and read r =
+    {
+      r with
+      F.commit = Some { F.write = false; addr = 0x9ffd; data = 0xfb; dma = false };
+      ppi = { read = true; write = false; pa = 0xfe; pb = 0xfb; pc = 0xe0 };
+    }
+  in
+  let rows = F.reset @ F.at 0 write held @ F.at (F.period - 1) read held in
+  let r = observe (F.vcd rows) in
+  List.iter (function (Events.Ppi _ | Bus (Commits.Commit _)) as e -> print e | _ -> ()) r.events;
+  List.iter
+    (fun e -> match e with Events.Ppi _ -> Option.iter print_endline (Events.to_json e) | _ -> ())
+    r.events;
+  [%expect
+    {|
+    @4 commit w a=8000 d=fe cpu epoch=0
+    @4 ppi w a d=fe pa=ff pb=ff pc=ff
+    @11 commit r a=9ffd d=fb cpu epoch=0
+    @11 ppi r b d=fb pa=fe pb=fb pc=e0
+    {"ev":"ppi","cycle":4,"write":true,"port":"a","data":"0xfe","pa":"0xff","pb":"0xff","pc":"0xff"}
+    {"ev":"ppi","cycle":11,"write":false,"port":"b","data":"0xfb","pa":"0xfe","pb":"0xfb","pc":"0xe0"}
+    |}]
+
+(* the DMA handshake gives an event where it changes, between two T-state samples too, and the
+   transfer under it is a commit *)
+let%expect_test "dma_handshake" =
+  let at ?(hlda = true) ?(dack = 0) ?(tc = false) ?(hrq = true) () =
+    F.tstate { F.idle with hlda; dma = { hrq; dack; tc } }
+  in
+  let transfer = { F.write = false; addr = 0x7ff3; data = 0x41; dma = true } in
+  let rows =
+    F.reset @ at ~hlda:false () @ at () @ at ~dack:4 ()
+    @ F.at (F.period - 1) (fun r -> { r with commit = Some transfer }) (at ~dack:4 ~tc:true ())
+    @ at ~hrq:false () @ at ~hrq:false ~hlda:false ()
+  in
+  let r = observe (F.vcd rows) in
+  List.iter (function (Events.Dma _ | Bus (Commits.Commit _)) as e -> print e | _ -> ()) r.events;
+  List.iter
+    (function
+      | Events.Dma { tc = Some true; _ } as e -> Option.iter print_endline (Events.to_json e)
+      | _ -> ())
+    r.events;
+  [%expect
+    {|
+    @4 dma drq=0 hrq=1 hlda=0 dack=0 tc=0
+    @8 dma drq=0 hrq=1 hlda=1 dack=0 tc=0
+    @12 dma drq=0 hrq=1 hlda=1 dack=4 tc=0
+    @16 dma drq=0 hrq=1 hlda=1 dack=4 tc=1
+    @19 commit r a=7ff3 d=41 dma epoch=0
+    @20 dma drq=0 hrq=0 hlda=1 dack=0 tc=0
+    @24 dma drq=0 hrq=0 hlda=0 dack=0 tc=0
+    {"ev":"dma","cycle":16,"drq":false,"hrq":true,"hlda":true,"dack":"0x4","tc":true}
+    |}]
+
+(* a fill target and the CRTC's strobes between two T-state samples and on one, and its request in the
+   handshake *)
+let%expect_test "crtc_events" =
+  let held = F.tstate F.idle in
+  let crtc f r = { r with F.crtc = f r.F.crtc } in
+  let target r = { r with F.drq = true; fill_buf = true; fill_field = 3 } in
+  let scan r = { (target r) with F.scan = true; field = 2; row = 29; line = 9; column = 77 } in
+  let rows =
+    F.reset
+    @ F.at 0 (crtc target) (List.map (crtc target) held)
+    @ F.at 1
+        (crtc (fun r -> { (scan r) with char = 0x41; attr = 0x21; video = 0b10110 }))
+        (List.map (crtc target) held)
+    @ F.at (F.period - 1)
+        (crtc (fun r -> { (target r) with frame = true; underrun = true; field = 2 }))
+        (List.map (crtc target) held)
+  in
+  let r = observe (F.vcd rows) in
+  List.iter (function (Events.Crtc _ | Dma _) as e -> print e | _ -> ()) r.events;
+  List.iter
+    (function Events.Crtc _ as e -> Option.iter print_endline (Events.to_json e) | _ -> ())
+    r.events;
+  [%expect
+    {|
+    @4 dma drq=1 hrq=0 hlda=0 dack=0 tc=0
+    @4 fill buf=1 f=3 r=0
+    @9 scan f=2 r=29 l=9 c=77 ch=41 attr=21 lten rvv cursor
+    @15 frame f=2 ends
+    @15 underrun buf=1 f=3 r=0
+    {"ev":"fill","cycle":4,"buf":1,"field":3,"row":0}
+    {"ev":"scan","cycle":9,"field":2,"row":29,"line":9,"column":77,"char":"0x41","attr":"0x21","vsp":false,"lten":true,"rvv":true,"hlgt":false,"cursor":true}
+    {"ev":"frame","cycle":15,"field":2}
+    {"ev":"underrun","cycle":15,"buf":1,"field":3,"row":0}
+    |}]
 
 let%expect_test "pending_at_end" =
   let rows = F.reset @ F.write ~pc:1 ~addr:0x2000 0x2a in
@@ -283,7 +384,8 @@ let%expect_test "binding_file_profile" =
       members
     @ [
         Jsont.Json.(
-          mem (name "ppi_pa") (object' [ mem (name "path") (list []); mem (name "width") (int 8) ]));
+          mem (name "crtc_row")
+            (object' [ mem (name "path") (list []); mem (name "width") (int 8) ]));
       ]
   in
   let changed =
@@ -308,5 +410,5 @@ let%expect_test "binding_file_profile" =
   [%expect
     {|
     round trip: true
-    old.json: role bus_data: width 16, the profile has 8; role bus_owner is missing; unknown role ppi_pa
+    old.json: role bus_data: width 16, the profile has 8; role bus_owner is missing; unknown role crtc_row
     |}]

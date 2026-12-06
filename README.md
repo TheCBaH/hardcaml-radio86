@@ -22,12 +22,13 @@ core's manifest.
 
 ## Radio-86RK
 
-The whole machine is being built around the core, in `local/rk86` (so far `Roms`, the monitor and the font,
-`Glyph`, a character cell as the 8275 shows it, and `Top_min`, a test top that boots the monitor to its
-prompt) with its analysis in `observatory/rk86` (so far the
-monitor's symbols and the [trace profile](observatory/README.md#the-rk-trace-profile-rk861) with its bus
-commit stream). The build reads them from two submodules, `git submodule update --init`;
-[PROVENANCE.md](PROVENANCE.md) records where the bytes come from and which outputs hold them.
+The machine around the core is `Rk86.Top` in `local/rk86`: RAM, the monitor, the 8255 with the keyboard and
+the tape, the 8257 and the 8275 with its dots from the font, and the speaker; it boots the monitor to its
+prompt, shows it and takes typing. Its analysis is in `observatory/rk86` (so far the monitor's symbols, the
+[trace profile](observatory/README.md#the-rk-trace-profile-rk861) with its bus commit stream and the
+lockstep). The build reads the monitor, the font and the symbols from two submodules,
+`git submodule update --init`; [PROVENANCE.md](PROVENANCE.md) records where the bytes come from and which
+outputs hold them.
 
 ## The observatory
 
@@ -74,7 +75,7 @@ the state only, and the observation ports (`sample`, `acc`, `bc`.. `pc`, `wz`, t
 | `Plan` | Per opcode: the machine cycles the pins show (status word, T-states, address source). DAD's idle cycles and the fifth state of PUSH, CALL, RST, Rcc and XTHL's last write are extra T-states of the cycle before, as on vm80a. Pure data, tested against Rivet's table. |
 | `Alu` | The arithmetic as functions over any `Comb.S`: the ALU, INR/DCR, the rotates, DAA and the flag byte. The core instantiates them on signals; the tests evaluate them on `Bits` for every input against Rivet's model. |
 | `Core` | The datapath and sequencer (`local/rtl/core.ml`): register file, ALU, flags, DAA, stack, calls, hold and interrupt acknowledge. A cycle's effects happen in its last T-state. |
-| `Stimulus` | The K4 stimulus schedule: `ready`, `hold`, `int`, `reset` from a sample or a machine cycle (`m5+1`), `io` bytes per port and `inta` bytes. |
+| `Stimulus` | The K4 stimulus schedule: `ready`, `hold`, `int`, `reset` from a sample or a machine cycle (`m5+1`), `io` bytes per port, `inta` bytes and, for a machine with a keyboard (the core's harness refuses them), `key <name> down\|up`. |
 | `Harness` | Cyclesim around the core with 64 KiB of RAM and I/O ports: runs a program (optionally the K5 shim behind the release's boot preamble), stops at the halt cycle or after an OUT to a stop port, counts T-states (K2), records writes and OUTs and the K4 pin trace, and writes the `Vcd.wrap` waveform. |
 
 The waveform is read by the same `i8080_observe` as the vm80a traces, with `local/manifest.json`:
@@ -113,8 +114,9 @@ path, `8080PRE` in lockstep with planted model bugs, byte-exact replay) and `loc
 programs of 150 units under `vm80a_sim`, against the model; a planted bug must be caught), `rtl-test` (the Hardcaml
 core's fixtures, then `io-console`, the interrupt fixtures, a HOLD schedule and `8080PRE` run on both cores: the
 same OUTs, T-states, bus transfers and instructions, and for HOLD and INT the same control pins in every T-state), `rk86-test` (the RK86
-bus, memory and test top) and `rk86-verilog-test` (that top's emitted Verilog under Verilator: the boot to the
-monitor prompt and a stalled status read, observed as in Cyclesim and compared), `verilog-test` (the emitted Verilog under Icarus Verilog: the generated testbench replays the
+chips and the machine) and `rk86-verilog-test` (the machine's emitted Verilog under Verilator: the boot to two
+settled frames of the monitor prompt, a preloaded RAM across a RESET and a stalled status read, observed as in
+Cyclesim and compared), `verilog-test` (the emitted Verilog under Icarus Verilog: the generated testbench replays the
 inputs of Cyclesim's runs and compares every output in every clock cycle) and `rtl-lockstep-test` (the same seeded programs on the Hardcaml core).
 
 `make exerciser-test` is not part of `make ci` (about half an hour of one core; the `exerciser` workflow runs

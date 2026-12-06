@@ -2,6 +2,25 @@ open Hardcaml
 open Signal
 
 type commit = { write : bool; addr : int; data : int; dma : bool }
+type ppi = { read : bool; write : bool; pa : int; pb : int; pc : int }
+type dma = { hrq : bool; dack : int; tc : bool }
+
+type crtc = {
+  drq : bool;
+  scan : bool;
+  field : int;
+  row : int;
+  line : int;
+  column : int;
+  char : int;
+  attr : int;
+  video : int;
+  fill_buf : bool;
+  fill_field : int;
+  fill_row : int;
+  frame : bool;
+  underrun : bool;
+}
 
 type row = {
   tick : bool;
@@ -17,6 +36,9 @@ type row = {
   hlda : bool;
   pc : int;
   commit : commit option;
+  ppi : ppi;
+  dma : dma;
+  crtc : crtc;
 }
 
 let period = 4
@@ -36,6 +58,25 @@ let idle =
     hlda = false;
     pc = 0;
     commit = None;
+    ppi = { read = false; write = false; pa = 0xff; pb = 0xff; pc = 0xff };
+    dma = { hrq = false; dack = 0; tc = false };
+    crtc =
+      {
+        drq = false;
+        scan = false;
+        field = 0;
+        row = 0;
+        line = 0;
+        column = 0;
+        char = 0;
+        attr = 0;
+        video = 0;
+        fill_buf = false;
+        fill_field = 0;
+        fill_row = 0;
+        frame = false;
+        underrun = false;
+      };
   }
 
 let tstate row = List.init period (fun k -> { row with tick = k = period - 1 })
@@ -100,6 +141,32 @@ module O = struct
     bus_addr : 'a; [@bits 16]
     bus_data : 'a; [@bits 8]
     bus_owner : 'a;
+    obs_ppi_read : 'a;
+    obs_ppi_write : 'a;
+    obs_ppi_pa : 'a; [@bits 8]
+    obs_ppi_pb : 'a; [@bits 8]
+    obs_ppi_pc : 'a; [@bits 8]
+    obs_hrq : 'a;
+    obs_dack : 'a; [@bits 4]
+    obs_tc : 'a;
+    obs_drq : 'a;
+    obs_scan_strobe : 'a;
+    obs_scan_field : 'a; [@bits 16]
+    obs_scan_row : 'a; [@bits 7]
+    obs_scan_line : 'a; [@bits 4]
+    obs_scan_column : 'a; [@bits 8]
+    obs_scan_char : 'a; [@bits 7]
+    obs_scan_attr : 'a; [@bits 6]
+    obs_scan_vsp : 'a;
+    obs_scan_lten : 'a;
+    obs_scan_rvv : 'a;
+    obs_scan_hlgt : 'a;
+    obs_scan_cursor : 'a;
+    obs_fill_buf : 'a;
+    obs_fill_field : 'a; [@bits 16]
+    obs_fill_row : 'a; [@bits 7]
+    obs_frame : 'a;
+    obs_underrun : 'a;
   }
   [@@deriving hardcaml]
 end
@@ -119,6 +186,7 @@ let create rows (i : _ I.t) =
     column 1 (fun r -> match r.commit with Some c -> Bool.to_int (f c) | None -> 0)
   in
   let record width f = column width (fun r -> match r.commit with Some c -> f c | None -> 0) in
+  let video n = bit (fun r -> r.crtc.video land (1 lsl n) <> 0) in
   let zero16 = zero 16 in
   {
     O.obs_tick = bit (fun r -> r.tick);
@@ -154,6 +222,32 @@ let create rows (i : _ I.t) =
     bus_addr = record 16 (fun c -> c.addr);
     bus_data = record 8 (fun c -> c.data);
     bus_owner = commit (fun c -> c.dma);
+    obs_ppi_read = bit (fun r -> r.ppi.read);
+    obs_ppi_write = bit (fun r -> r.ppi.write);
+    obs_ppi_pa = column 8 (fun r -> r.ppi.pa);
+    obs_ppi_pb = column 8 (fun r -> r.ppi.pb);
+    obs_ppi_pc = column 8 (fun r -> r.ppi.pc);
+    obs_hrq = bit (fun r -> r.dma.hrq);
+    obs_dack = column 4 (fun r -> r.dma.dack);
+    obs_tc = bit (fun r -> r.dma.tc);
+    obs_drq = bit (fun r -> r.crtc.drq);
+    obs_scan_strobe = bit (fun r -> r.crtc.scan);
+    obs_scan_field = column 16 (fun r -> r.crtc.field);
+    obs_scan_row = column 7 (fun r -> r.crtc.row);
+    obs_scan_line = column 4 (fun r -> r.crtc.line);
+    obs_scan_column = column 8 (fun r -> r.crtc.column);
+    obs_scan_char = column 7 (fun r -> r.crtc.char);
+    obs_scan_attr = column 6 (fun r -> r.crtc.attr);
+    obs_scan_vsp = video 0;
+    obs_scan_lten = video 1;
+    obs_scan_rvv = video 2;
+    obs_scan_hlgt = video 3;
+    obs_scan_cursor = video 4;
+    obs_fill_buf = bit (fun r -> r.crtc.fill_buf);
+    obs_fill_field = column 16 (fun r -> r.crtc.fill_field);
+    obs_fill_row = column 7 (fun r -> r.crtc.fill_row);
+    obs_frame = bit (fun r -> r.crtc.frame);
+    obs_underrun = bit (fun r -> r.crtc.underrun);
   }
 
 module Sim = Cyclesim.With_interface (I) (O)

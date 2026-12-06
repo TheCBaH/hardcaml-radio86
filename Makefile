@@ -70,7 +70,7 @@ verilog-test: build
 signals-check: build
 	local/scripts/signals-check.sh "$$($(FETCH) $(RETROCPU))"
 
-# The emitted Verilog of the RK86 test top under Verilator against Cyclesim.
+# The emitted Verilog of the RK86 under Verilator against Cyclesim.
 rk86-verilog-test: build
 	local/scripts/rk86-verilog-test.sh
 

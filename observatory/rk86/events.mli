@@ -1,5 +1,56 @@
 (** The events of an RK observation, each at a master cycle: those of the i8080 models over the CPU
-    frames, and the commit stream. JSON lines and text are deterministic functions of the events. *)
+    frames, the commit stream, the strobes of PPI 1, the DMA handshake and the CRTC. JSON lines and
+    text are deterministic functions of the events. *)
+
+type ppi = {
+  cycle : int;
+  write : bool;
+  port : int option;  (** A1:A0 of the transfer: ports A, B and C, or the control register. *)
+  data : int option;  (** The byte written, or accepted by the read. *)
+  pa : int option;  (** The pins in the strobe's master clock: before a write takes effect. *)
+  pb : int option;
+  pc : int option;
+}
+(** A committed CPU access to PPI 1. *)
+
+type dma = {
+  cycle : int;
+  drq : bool option;  (** The CRTC's request. *)
+  hrq : bool option;
+  hlda : bool option;
+  dack : int option;  (** A bit for each channel. *)
+  tc : bool option;
+}
+(** The DMA handshake from a master clock where it changes. The transfers are commits of the owner
+    DMA, whose DACK and TC are those that hold on their clock. *)
+
+type scan = {
+  cycle : int;
+  field : int option;  (** Counted from RESET; a field begins with its first displayed row. *)
+  row : int option;
+  line : int option;  (** Of the row. *)
+  column : int option;
+  char : int option;
+  attr : int option;  (** The field attribute in effect: U R GG B H from bit 5. *)
+  vsp : bool option;
+  lten : bool option;
+  rvv : bool option;
+  hlgt : bool option;
+  cursor : bool option;
+}
+(** A displayed position as the CRTC shows it, on the character clock that leaves it: every position
+    of every line of a field. *)
+
+type fill = { cycle : int; buf : int option; field : int option; row : int option }
+(** The row buffer the CRTC fills, and the field and row it fills it for. *)
+
+type crtc =
+  | Scan of scan
+  | Fill of fill
+      (** From a master clock where the target changes. A transfer of the DMA goes to the target
+          that holds on its clock. *)
+  | Frame of { cycle : int; field : int option }  (** [field] ends. *)
+  | Underrun of fill  (** The row of the target begins without all its bytes. *)
 
 type t =
   | Cpu of { first : int option; cycle : int; ev : I8080_trace.Events.t }
@@ -7,6 +58,9 @@ type t =
           [first] that of the first T-state of a span. The T-state numbers inside [ev] count CPU
           samples. *)
   | Bus of Commits.out
+  | Ppi of ppi
+  | Dma of dma
+  | Crtc of crtc
 
 val header : Profile.binding -> string
 (** The first line of a JSONL stream: format, binding and profile. *)

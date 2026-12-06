@@ -76,9 +76,11 @@ module Request = struct
     wdata : 'a;
     mem_read : 'a;  (** the synchronous read enable of the memories *)
     ram_write : 'a;
+    ppi_read : 'a;  (** a CPU read of PPI 1 commits *)
     ppi_write : 'a;  (** a CPU write to PPI 1 commits *)
     crtc_read : 'a;  (** a CPU read of the CRTC commits *)
     crtc_write : 'a;
+    dmac_write : 'a;  (** a CPU write to the DMA controller commits *)
   }
 end
 
@@ -104,6 +106,7 @@ let create ~(devices : t Request.t -> t Data.t) (i : t I.t) =
   let block = addr.:[15, 13] in
   let ram = ~:(addr.:(15)) in
   let ppi = block ==:. 4 and ppi2 = block ==:. 5 and crtc = block ==:. 6 in
+  let dmac = block ==:. 7 in
   let rom = addr.:[15, 12] ==:. 0xf in
   let spec = Reg_spec.create ~clock:i.clock ~clear:i.rst_in () in
   let released = reg_fb spec ~width:1 ~f:(fun r -> r |: (commit &: ~:write &: rom)) in
@@ -115,9 +118,11 @@ let create ~(devices : t Request.t -> t Data.t) (i : t I.t) =
         wdata;
         mem_read = mux2 owner m.dma_read p.dbin;
         ram_write = commit &: write &: ram;
+        ppi_read = cpu_read &: ppi;
         ppi_write = cpu_write &: ppi;
         crtc_read = cpu_read &: crtc;
         crtc_write = cpu_write &: crtc;
+        dmac_write = cpu_write &: dmac;
       }
   in
   let rdata =

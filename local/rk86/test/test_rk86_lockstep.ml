@@ -1,4 +1,4 @@
-(* The monitor and synthetic programs on the test top, in lockstep with Rivet's model on the RK
+(* The monitor and synthetic programs on the machine, in lockstep with Rivet's model on the RK
    map. Of the monitor nothing printed holds ROM bytes. *)
 open Rig
 module Lockstep = I8080_trace.Lockstep
@@ -41,6 +41,7 @@ let instructions (c : Rk86_observe.Observe.capture) =
       | Events.Cpu { ev = I8080_trace.Events.Instr (Instruction i); _ } -> Some i | _ -> None)
     c.events
 
+(* the monitor sets the DMA controller to refill its screen at 76d0-7ff3, from when the CRTC asks *)
 let%expect_test "boot_lockstep" =
   let monitor = Rk86.Roms.monitor and getc = Rk86.Scenario.entry_getc in
   let capture =
@@ -60,15 +61,38 @@ let%expect_test "boot_lockstep" =
   let listed = List.filteri (fun k _ -> k < List.length made) (boot @ pass) in
   Printf.printf "device writes: %d, of which %d to the first fe63; as listed: %b\n"
     (List.length made) (List.length boot) (made = listed);
+  (* the transfers go through the screen in order, over again after TC, and from its start after the
+     monitor stops the controller to program it *)
+  let next = ref 0x76d0 and tc = ref false and dack = ref 0 in
+  let transfers = ref 0 and wraps = ref 0 and stops = ref 0 and wrong = ref 0 in
+  List.iter
+    (function
+      | Events.Dma d ->
+          tc := d.tc = Some true;
+          dack := Option.value d.dack ~default:(-1)
+      | Bus (Commits.Commit { owner = Some Dma; addr = Some a; write; _ }) ->
+          incr transfers;
+          let last = a = 0x7ff3 in
+          if a <> !next || write <> Some false || !dack <> 4 || !tc <> last then incr wrong;
+          if last then incr wraps;
+          next := if last then 0x76d0 else a + 1
+      | Bus (Commits.Commit { addr = Some 0xe008; data = Some 0x80; write = Some true; _ }) ->
+          incr stops;
+          next := 0x76d0
+      | _ -> ())
+    capture.events;
+  Printf.printf "DMA: %d transfers, %d whole screens, stopped %d times, out of order: %d\n"
+    !transfers !wraps !stops !wrong;
   [%expect
     {|
-    26903 agree, 0 without registers, 1 cut short; 1 epoch(s), 0 cut by RESET
-    READY waits 0, HOLD 0
-    reads: shadow 3, rom 41603, ram 854, device 2580, open 0
-    writes: ram 3288, device 123; second master: 0 reads, 0 writes
+    25460 agree, 0 without registers, 1 cut short; 1 epoch(s), 0 cut by RESET
+    READY waits 0, HOLD 48719
+    reads: shadow 3, rom 38717, ram 854, device 2099, open 0
+    writes: ram 3288, device 123; second master: 12090 reads, 0 writes
     RAM: as the records leave it
     the first fe63 compared: true
     device writes: 123, of which 123 to the first fe63; as listed: true
+    DMA: 12090 transfers, 5 whole screens, stopped 2 times, out of order: 0
     |}]
 
 (* under the shadow: a write of a5 to 0040 and a read of it; out of it: 0040 and 0041 read again
@@ -228,7 +252,7 @@ let%expect_test "status_read_ready_grant_lockstep" =
   [%expect
     {|
     17 agree, 0 without registers, 1 cut short; 1 epoch(s), 0 cut by RESET
-    READY waits 33203, HOLD 3
+    READY waits 33232, HOLD 3
     reads: shadow 3, rom 31, ram 0, device 2, open 0
     writes: ram 4, device 7; second master: 1 reads, 1 writes
     RAM: as the records leave it
@@ -239,9 +263,9 @@ let%expect_test "status_read_ready_grant_lockstep" =
 let%expect_test "master_write_between_transfers" =
   let capture =
     captured (fun t ->
-        let m = t.i.master in
+        let m = t.bench.master in
         until t (fun t -> starts t 0xf808);
-        set t.i.hold 1;
+        set t.bench.hold 1;
         until t (fun t -> get t.o.pins.hlda = 1);
         set m.owner_dma 1;
         set m.dma_a 0x2000;
@@ -254,7 +278,7 @@ let%expect_test "master_write_between_transfers" =
         ticks t 3;
         set m.dma_write 0;
         set m.owner_dma 0;
-        set t.i.hold 0;
+        set t.bench.hold 0;
         ticks t 40)
   in
   print_events capture [ 0x2000; 0x2001 ];
@@ -286,12 +310,12 @@ let long_cycles =
 let pulses (t : Rk86.Sim.t) =
   for k = 0 to 299 do
     ticks t (1 + (k mod 7));
-    set t.i.hold 1;
-    if k mod 3 = 0 then set t.i.ready 0;
+    set t.bench.hold 1;
+    if k mod 3 = 0 then set t.bench.ready 0;
     ticks t (1 + (k mod 5));
-    set t.i.ready 1;
+    set t.bench.ready 1;
     ticks t (k mod 11);
-    set t.i.hold 0
+    set t.bench.hold 0
   done
 
 let%expect_test "hold_apart_from_waits" =
@@ -400,10 +424,10 @@ let%expect_test "records_checked_by_region" =
     RAM: as the records leave it
     a shadow byte: shadow read: recorded 02, model read 0001=03
     a ROM byte: rom read: recorded 10, model read f804=11
-    a RAM write: ram write: recorded 65, model write 2000=64
+    a RAM write: ram write: recorded 4d, model write 2000=4c
     a device write: device write: recorded 10, model write c000=11
-    a device read: accesses: observed [read c001=64], model [read c001=65]
-    a record lost: ram write: no record of the model's write 2000=64
-    a record twice: ram write: a record the model did not make: write 2000=64
+    a device read: accesses: observed [read c001=4c], model [read c001=4d]
+    a record lost: ram write: no record of the model's write 2000=4c
+    a record twice: ram write: a record the model did not make: write 2000=4c
     swapped: device write order: recorded [write c001=22; write c000=11], model [write c000=11; write c001=22]
     |}]

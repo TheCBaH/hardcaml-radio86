@@ -1,4 +1,4 @@
-// Replays a stimulus of Rk86.Sim into the emitted rk86_top_min under Verilator and writes the
+// Replays a stimulus of Rk86.Sim into the emitted rk86_top under Verilator and writes the
 // waveform of the run. As in Cyclesim, the RAM image first goes in through the loader under RESET,
 // unrecorded. A master clock is dumped twice: before its rising edge, with its inputs applied (the
 // sample), and after it. The waveform starts at the second clock: Vcd.wrap's starts with the clock
@@ -11,7 +11,7 @@
 #include <string>
 #include <vector>
 
-#include "Vrk86_top_min.h"
+#include "Vrk86_top.h"
 #include "verilated.h"
 #include "verilated_vcd_c.h"
 
@@ -25,20 +25,24 @@ void die(const std::string& what) {
 struct Change {
     unsigned long cycle;
     std::string port;
-    unsigned value;
+    unsigned long long value;
 };
 
-void apply(Vrk86_top_min& top, const Change& c) {
+void apply(Vrk86_top& top, const Change& c) {
     const std::string& p = c.port;
     if (p == "rst_in") top.rst_in = c.value;
     else if (p == "ready") top.ready = c.value;
     else if (p == "hold") top.hold = c.value;
+    else if (p == "drq") top.drq = c.value;
     else if (p == "owner_dma") top.owner_dma = c.value;
     else if (p == "dma_a") top.dma_a = c.value;
     else if (p == "dma_dout") top.dma_dout = c.value;
     else if (p == "dma_read") top.dma_read = c.value;
     else if (p == "dma_write") top.dma_write = c.value;
     else if (p == "dma_xfer") top.dma_xfer = c.value;
+    else if (p == "keys") top.keys = c.value;
+    else if (p == "modifiers") top.modifiers = c.value;
+    else if (p == "tape_in") top.tape_in = c.value;
     else die("stimulus names an unknown port " + p);
 }
 
@@ -70,7 +74,7 @@ int main(int argc, char** argv) {
     }
     if (cycles == 0) die("the stimulus has no end line");
 
-    Vrk86_top_min top{&ctx};
+    Vrk86_top top{&ctx};
     auto edge = [&] {
         top.clock = 1;
         top.eval();

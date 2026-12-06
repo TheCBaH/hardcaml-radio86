@@ -1,10 +1,12 @@
 #!/bin/sh
-# The emitted Verilog of the RK86 test top under Verilator against Cyclesim: the boot to the monitor
-# prompt, and the status read that waits on READY while a second master takes the bus. Cyclesim records
-# the inputs it applied and the Verilator bench replays them over the same RAM image. Both waveforms
-# are observed through their bindings, exported and replayed, and their events, commit streams, status
-# reads and CPU registers must be identical. Everything written holds ROM bytes: it stays under
-# out/rk86/private, and only counts and verdicts are printed.
+# The emitted Verilog of the RK86 under Verilator against Cyclesim: the boot to the monitor prompt and
+# two settled frames, with the CRTC fed by the DMA controller; a RAM image loaded through the loader,
+# read back before the CPU writes and after a RESET; and the status read that waits on READY while a
+# second master takes the bus. Cyclesim records the inputs it applied and the Verilator bench replays
+# them over the same RAM image. Both waveforms are observed through their bindings, exported and
+# replayed, and their events, commit streams, monitor reads, DMA bytes by row, displayed fields,
+# status reads and CPU registers must be identical. Everything written holds ROM bytes: it stays
+# under out/rk86/private, and only counts and verdicts are printed.
 # usage: rk86-verilog-test.sh
 set -eu
 root=$(cd "$(dirname "$0")/../.." && pwd)
@@ -13,12 +15,17 @@ run="opam exec -- dune exec --no-print-directory --"
 cd "$root"
 bench=$(local/scripts/rk86-verilator-build.sh "$out")
 
-parity() { # directory
-    $run rk86_observe parity --binding top-min --trace "$1/cyclesim.vcd" \
-        --other-binding top-min-verilator --other "$1/verilator.vcd"
+parity() { # directory, further options
+    dir=$1
+    shift
+    $run rk86_observe parity --binding top --trace "$dir/cyclesim.vcd" \
+        --other-binding top-verilator --other "$dir/verilator.vcd" "$@"
+}
+preload() { # directory, simulator, binding, image
+    $run rk86_observe preload --binding "$3" --trace "$1/$2.vcd" --image "$4"
 }
 
-for scenario in boot-to-prompt status-read-ready-grant; do
+for scenario in boot-frames preload-survives-reset status-read-ready-grant; do
     d=$out/$scenario
     rm -rf "${d:?}"
     mkdir -p "$d"
@@ -26,18 +33,39 @@ for scenario in boot-to-prompt status-read-ready-grant; do
     $run rk86_run run --scenario "$scenario" --vcd "$d/cyclesim.vcd" --stim-out "$d/stim.txt" \
         --ram-out "$d/ram.bin"
     "$bench" "+stim=$d/stim.txt" "+image=$d/ram.bin" "+vcd=$d/verilator.vcd"
-    $run rk86_observe observe --binding top-min --trace "$d/cyclesim.vcd" \
-        --export "$d/cyclesim.export"
-    $run rk86_observe observe --binding top-min-verilator --trace "$d/verilator.vcd" \
-        --export "$d/verilator.export"
-    $run rk86_observe replay "$d/cyclesim.export"
-    $run rk86_observe replay "$d/verilator.export"
-    parity "$d"
-    rm -r "${d:?}/cyclesim.export" "${d:?}/verilator.export"
+    # an export holds a copy of its waveform: one at a time
+    for side in cyclesim:top verilator:top-verilator; do
+        sim=${side%:*}
+        $run rk86_observe observe --binding "${side#*:}" --trace "$d/$sim.vcd" \
+            --export "$d/$sim.export"
+        $run rk86_observe replay "$d/$sim.export"
+        rm -r "${d:?}/$sim.export"
+    done
+    case $scenario in
+    boot-frames)
+        parity "$d" --settled 2
+        # the waveforms of this run are large
+        rm "${d:?}/cyclesim.vcd" "${d:?}/verilator.vcd"
+        ;;
+    preload-survives-reset)
+        parity "$d"
+        preload "$d" cyclesim top "$d/ram.bin"
+        preload "$d" verilator top-verilator "$d/ram.bin"
+        ;;
+    *) parity "$d" ;;
+    esac
 done
 
-# the comparison does fail: the same inputs over a RAM image whose byte at 2000, which the second
-# master reads, is changed
+# the checks do fail: an image that differs from the one loaded at 1000, which the second master reads
+d=$out/preload-survives-reset
+cp "$d/ram.bin" "$d/planted.bin"
+printf '\000' | dd of="$d/planted.bin" bs=1 seek=4096 conv=notrunc 2> /dev/null
+if preload "$d" verilator top-verilator "$d/planted.bin" > "$d/planted.txt"; then
+    echo "rk86-verilog-test: a wrong RAM image was accepted" >&2
+    exit 1
+fi
+grep -q '; 2 not as the image' "$d/planted.txt"
+# and the same inputs over a RAM image whose byte at 2000, which the second master reads, is changed
 d=$out/status-read-ready-grant
 cp "$d/ram.bin" "$d/planted.bin"
 printf '\001' | dd of="$d/planted.bin" bs=1 seek=8192 conv=notrunc 2> /dev/null
@@ -47,6 +75,5 @@ if parity "$d" > "$d/planted.txt"; then
     exit 1
 fi
 grep -q '^commit stream: DIFFER' "$d/planted.txt"
-# the waveforms of the long runs are large
 rm "${out:?}"/*/*.vcd
 echo "rk86-verilog-test: ok"

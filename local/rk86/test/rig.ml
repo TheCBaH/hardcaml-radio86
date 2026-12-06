@@ -1,4 +1,4 @@
-(* What the tests of the test top share: a synthetic program in place of the monitor, stepping the
+(* What the tests of the top share: a synthetic program in place of the monitor, stepping the
    Cyclesim bench, its commits, and its waveform read back through the trace profile. *)
 module Sim = Rk86.Sim
 module Observe = Rk86_observe.Observe
@@ -65,7 +65,7 @@ let captured ?(rom = program) ?(ram = pattern) f =
     ~finally:(fun () -> Sys.remove file)
     (fun () ->
       Out_channel.with_open_bin file (fun vcd -> f (Sim.create ~rom ~vcd ~ram ()));
-      match Observe.run Rk86_observe.Bindings.top_min (Hwfrp_native.open_file file) with
+      match Observe.run Rk86_observe.Bindings.top (Hwfrp_native.open_file file) with
       | Ok capture -> capture
       | Error l -> failwith (String.concat "\n" l))
 
@@ -78,7 +78,7 @@ let observed ?(rom = program) ?(ram = pattern) f =
 
 let bus_outs (c : Observe.capture) =
   List.filter_map
-    (function Rk86_observe.Events.Bus o -> Some o | Rk86_observe.Events.Cpu _ -> None)
+    (function Rk86_observe.Events.Bus o -> Some o | Cpu _ | Ppi _ | Dma _ | Crtc _ -> None)
     c.events
 
 (* RAM as the commits of the waveform leave it *)
@@ -99,7 +99,7 @@ let print_events (c : Observe.capture) addrs =
     | Bus (Reset _) -> true
     | Cpu { ev = I8080_trace.Events.Bus (Done x); _ } -> names addrs x.addr
     | Cpu { ev = I8080_trace.Events.Bus (Abandoned x); _ } -> names addrs x.cycle.addr
-    | Bus (Note _) | Cpu _ -> false
+    | Bus (Note _) | Cpu _ | Ppi _ | Dma _ | Crtc _ -> false
   in
   List.iter
     (fun e -> if keep e then Option.iter print_endline (Rk86_observe.Events.to_text e))

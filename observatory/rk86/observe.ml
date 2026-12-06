@@ -68,8 +68,22 @@ type state = {
   cpu : Pipeline.t;
   ticks : Ticks.t;
   reset_seen : bool;  (** since the last T-state *)
+  handshake : Events.dma;  (** as of its last change *)
+  target : Events.fill;  (** of the CRTC's fill, as of its last change *)
   last : int;
 }
+
+let released =
+  {
+    Events.cycle = 0;
+    drq = Some false;
+    hrq = Some false;
+    hlda = Some false;
+    dack = Some 0;
+    tc = Some false;
+  }
+
+let no_fill = { Events.cycle = 0; buf = Some 0; field = Some 0; row = Some 0 }
 
 type out = Sample of int * Frame.t | Event of Events.t
 
@@ -79,9 +93,61 @@ type master = {
   addr : int option;
   data : int option;
   owner : int option;
+  ppi_read : bool option;
+  ppi_write : bool option;
+  ppi_pa : int option;
+  ppi_pb : int option;
+  ppi_pc : int option;
+  hrq : bool option;
+  dack : int option;
+  tc : bool option;
 }
 
-let step ~(tick : Trace.tick) st ((f : Frame.t), (m : master)) =
+type video = {
+  drq : bool option;
+  strobe : bool option;
+  at : Events.scan;  (** the raster and its video, every master clock *)
+  fill : Events.fill;
+  frame : bool option;
+  underrun : bool option;
+}
+
+(* the event of a PPI strobe in this master clock *)
+let ppi_events ~cycle (m : master) =
+  let strobe write =
+    Events.Ppi
+      {
+        cycle;
+        write;
+        port = Option.map (fun a -> a land 3) m.addr;
+        data = m.data;
+        pa = m.ppi_pa;
+        pb = m.ppi_pb;
+        pc = m.ppi_pc;
+      }
+  in
+  match (m.ppi_read, m.ppi_write) with
+  | Some r, Some w -> (if r then [ strobe false ] else []) @ if w then [ strobe true ] else []
+  | _ -> [ Events.Bus (Commits.Note { cycle; msg = "a PPI strobe is unknown (X or Z)" }) ]
+
+(* the events of the CRTC in this master clock: its fill target where it changed, then its strobes *)
+let crtc_events ~cycle ~(last : Events.fill) (v : video) =
+  let at = { v.at with cycle } and fill = { v.fill with cycle } in
+  let moved = { fill with cycle = last.cycle } <> last in
+  let target = if moved then fill else last in
+  let strobe s event =
+    match s with
+    | Some true -> [ Events.Crtc event ]
+    | Some false -> []
+    | None -> [ Events.Bus (Commits.Note { cycle; msg = "a CRTC strobe is unknown (X or Z)" }) ]
+  in
+  ( target,
+    (if moved then [ Events.Crtc (Fill target) ] else [])
+    @ strobe v.strobe (Scan at)
+    @ strobe v.frame (Frame { cycle; field = v.at.field })
+    @ strobe v.underrun (Underrun fill) )
+
+let step ~(tick : Trace.tick) st ((f : Frame.t), (m : master), (v : video)) =
   let cycle = tick.index in
   let commits, bouts =
     Commits.step st.commits
@@ -98,9 +164,20 @@ let step ~(tick : Trace.tick) st ((f : Frame.t), (m : master)) =
         owner = Option.map (fun o -> if o = 0 then Commits.Cpu else Commits.Dma) m.owner;
       }
   in
-  let bouts = List.map (fun o -> Event (Events.Bus o)) bouts in
+  let now = { Events.cycle; drq = v.drq; hrq = m.hrq; hlda = f.hlda; dack = m.dack; tc = m.tc } in
+  let changed = { now with cycle = st.handshake.cycle } <> st.handshake in
+  let handshake = if changed then now else st.handshake in
+  let target, crtc = crtc_events ~cycle ~last:st.target v in
+  let bouts =
+    List.map
+      (fun e -> Event e)
+      (List.map (fun o -> Events.Bus o) bouts
+      @ ppi_events ~cycle m
+      @ (if changed then [ Events.Dma now ] else [])
+      @ crtc)
+  in
   let reset_seen = st.reset_seen || f.reset = Some true in
-  let st = { st with commits; reset_seen; last = cycle } in
+  let st = { st with commits; reset_seen; handshake; target; last = cycle } in
   if not tick.enabled then (st, bouts)
   else
     let frame =
@@ -120,9 +197,20 @@ let finish st =
   List.map (fun o -> Event (Events.Bus o)) (Commits.finish st.commits)
   @ List.map (fun e -> Event (at_cycles st.ticks ~last:st.last e)) (Pipeline.finish st.cpu)
 
+(* the values of [roles] (a name, a path and a width each), [None] where unknown *)
+let values tr net clk ~model roles =
+  let at s = Reference.of_list (Profile.path s) in
+  let scope =
+    Bind.flat net tr clk ~model (List.map (fun (name, path, _) -> (name, at path)) roles)
+  in
+  Sig.map
+    (List.map (fun v -> Option.map Bits.to_int_exn (Logic.to_known v)))
+    (Sig.all (List.map (fun (name, _, _) -> Bind.signal ~purpose:name scope name Bind.logic) roles))
+
+let bool = Option.map (fun v -> v <> 0)
+
 let master_signals (b : Profile.binding) tr net clk =
   let w = Roles.port_widths and p = b.paths in
-  let at s = Reference.of_list (Profile.path s) in
   let roles =
     [
       ("bus_commit", p.bus_commit, w.bus_commit);
@@ -130,22 +218,123 @@ let master_signals (b : Profile.binding) tr net clk =
       ("bus_addr", p.bus_addr, w.bus_addr);
       ("bus_data", p.bus_data, w.bus_data);
       ("bus_owner", p.bus_owner, w.bus_owner);
+      ("ppi_read", p.ppi_read, w.ppi_read);
+      ("ppi_write", p.ppi_write, w.ppi_write);
+      ("ppi_pa", p.ppi_pa, w.ppi_pa);
+      ("ppi_pb", p.ppi_pb, w.ppi_pb);
+      ("ppi_pc", p.ppi_pc, w.ppi_pc);
+      ("hrq", p.hrq, w.hrq);
+      ("dack", p.dack, w.dack);
+      ("tc", p.tc, w.tc);
     ]
   in
-  let scope =
-    Bind.flat net tr clk ~model:"rk86" (List.map (fun (name, path, _) -> (name, at path)) roles)
-  in
-  let sigs =
-    Sig.all (List.map (fun (name, _, _) -> Bind.signal ~purpose:name scope name Bind.logic) roles)
+  Sig.map
+    (function
+      | [
+          commit;
+          write;
+          addr;
+          data;
+          owner;
+          ppi_read;
+          ppi_write;
+          ppi_pa;
+          ppi_pb;
+          ppi_pc;
+          hrq;
+          dack;
+          tc;
+        ] ->
+          {
+            commit = bool commit;
+            write = bool write;
+            addr;
+            data;
+            owner;
+            ppi_read = bool ppi_read;
+            ppi_write = bool ppi_write;
+            ppi_pa;
+            ppi_pb;
+            ppi_pc;
+            hrq = bool hrq;
+            dack;
+            tc = bool tc;
+          }
+      | _ -> assert false)
+    (values tr net clk ~model:"rk86" roles)
+
+let video_signals (b : Profile.binding) tr net clk =
+  let w = Roles.port_widths and p = b.paths in
+  let roles =
+    [
+      ("drq", p.drq, w.drq);
+      ("scan", p.scan, w.scan);
+      ("scan_field", p.scan_field, w.scan_field);
+      ("scan_row", p.scan_row, w.scan_row);
+      ("scan_line", p.scan_line, w.scan_line);
+      ("scan_column", p.scan_column, w.scan_column);
+      ("scan_char", p.scan_char, w.scan_char);
+      ("scan_attr", p.scan_attr, w.scan_attr);
+      ("scan_vsp", p.scan_vsp, w.scan_vsp);
+      ("scan_lten", p.scan_lten, w.scan_lten);
+      ("scan_rvv", p.scan_rvv, w.scan_rvv);
+      ("scan_hlgt", p.scan_hlgt, w.scan_hlgt);
+      ("scan_cursor", p.scan_cursor, w.scan_cursor);
+      ("fill_buf", p.fill_buf, w.fill_buf);
+      ("fill_field", p.fill_field, w.fill_field);
+      ("fill_row", p.fill_row, w.fill_row);
+      ("frame", p.frame, w.frame);
+      ("underrun", p.underrun, w.underrun);
+    ]
   in
   Sig.map
-    (fun l ->
-      match List.map (fun v -> Option.map Bits.to_int_exn (Logic.to_known v)) l with
-      | [ commit; write; addr; data; owner ] ->
-          let bool = Option.map (fun v -> v <> 0) in
-          { commit = bool commit; write = bool write; addr; data; owner }
+    (function
+      | [
+          drq;
+          strobe;
+          field;
+          row;
+          line;
+          column;
+          char;
+          attr;
+          vsp;
+          lten;
+          rvv;
+          hlgt;
+          cursor;
+          buf;
+          fill_field;
+          fill_row;
+          frame;
+          underrun;
+        ] ->
+          let at =
+            {
+              Events.cycle = 0;
+              field;
+              row;
+              line;
+              column;
+              char;
+              attr;
+              vsp = bool vsp;
+              lten = bool lten;
+              rvv = bool rvv;
+              hlgt = bool hlgt;
+              cursor = bool cursor;
+            }
+          in
+          {
+            drq = bool drq;
+            strobe = bool strobe;
+            at;
+            fill = { Events.cycle = 0; buf; field = fill_field; row = fill_row };
+            frame = bool frame;
+            underrun = bool underrun;
+          }
       | _ -> assert false)
-    sigs
+    (values tr net clk ~model:"rk86-crtc" roles)
 
 let fold ?(on_frame = fun ~cycle:_ _ -> ()) ~init ~f (b : Profile.binding) tr =
   Result.map
@@ -163,9 +352,9 @@ let fold ?(on_frame = fun ~cycle:_ _ -> ()) ~init ~f (b : Profile.binding) tr =
       in
       let input =
         Sig.map2
-          (fun f m -> (f, m))
+          (fun f (m, v) -> (f, m, v))
           (I8080_trace.Observe.pins m tr net clk)
-          (master_signals b tr net clk)
+          (Sig.map2 (fun m v -> (m, v)) (master_signals b tr net clk) (video_signals b tr net clk))
       in
       let spec =
         {
@@ -176,6 +365,8 @@ let fold ?(on_frame = fun ~cycle:_ _ -> ()) ~init ~f (b : Profile.binding) tr =
               cpu = Pipeline.init m.snapshot;
               ticks = Ticks.empty;
               reset_seen = false;
+              handshake = released;
+              target = no_fill;
               last = 0;
             };
           step;

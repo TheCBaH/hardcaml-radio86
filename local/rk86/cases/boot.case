@@ -1,0 +1,3 @@
+# The monitor boots over zeroed RAM and waits at its prompt.
+fill 00
+checkpoint prompt

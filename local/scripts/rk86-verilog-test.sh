@@ -5,7 +5,8 @@
 # second master takes the bus. Cyclesim records the inputs it applied and the Verilator bench replays
 # them over the same RAM image. Both waveforms are observed through their bindings, exported and
 # replayed, and their events, commit streams, monitor reads, DMA bytes by row, displayed fields,
-# status reads and CPU registers must be identical. Everything written holds ROM bytes: it stays
+# status reads and CPU registers must be identical. The analyzer's models and screens of the boot must
+# show the displayed field as fed and as the video RAM holds it. Everything written holds ROM bytes: it stays
 # under out/rk86/private, and only counts and verdicts are printed.
 # usage: rk86-verilog-test.sh
 set -eu
@@ -44,6 +45,20 @@ for scenario in boot-frames preload-survives-reset status-read-ready-grant; do
     case $scenario in
     boot-frames)
         parity "$d" --settled 2
+        # the commands of the analyzer on a waveform file; their output holds screens
+        $run rk86_observe observe --binding top --trace "$d/cyclesim.vcd" --ram "$d/ram.bin" \
+            --out "$d/models"
+        grep ' check: ' "$d/models/models.txt" | tail -n 1 |
+            grep -q ' 30 rows, 30 as fed, 0 explained, 0 mismatched$'
+        $run rk86_observe screen --binding top --trace "$d/cyclesim.vcd" --at frame:8 \
+            > "$d/screen.txt"
+        $run rk86_observe screen --binding top --trace "$d/cyclesim.vcd" --ram "$d/ram.bin" \
+            --at 2880000 --vram > "$d/vram.txt"
+        test "$(wc -l < "$d/screen.txt")" -ge 31
+        test "$(wc -l < "$d/vram.txt")" = 30
+        # the monitor writes no attribute: the screen is the video RAM
+        sed -n 2,31p "$d/screen.txt" | cmp - "$d/vram.txt"
+        rm -r "${d:?}/models"
         # the waveforms of this run are large
         rm "${d:?}/cyclesim.vcd" "${d:?}/verilator.vcd"
         ;;

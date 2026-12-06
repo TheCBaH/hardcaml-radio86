@@ -3,6 +3,7 @@
  (inline_tests
   (deps
    boot-writes.expected
+   (glob_files ../cases/*.case)
    ../gen/gen_roms.exe
    %{project_root}/thirdparty/emu80v4/dist/rk86/rk86.rom
    %{project_root}/thirdparty/emu80v4/dist/rk86/sgr.bin))

@@ -1,0 +1,14 @@
+# D of the first bytes of the monitor's own ROM: compared on both machines, never published.
+fill 00
+key D
+key F
+key 8
+key 0
+key 0
+key ,
+key F
+key 8
+key 0
+key F
+key enter
+checkpoint prompt

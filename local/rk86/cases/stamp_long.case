@@ -1,0 +1,22 @@
+# The stamp program of stamp_boot, with enter held through several fields: let go 200 clocks after its
+# fourth.
+#
+#   6000 lda c001      read the status once: clears an IR raised before G
+#   6003 xra a         sta 6100, 7716, 7717: the counter and its two digits start at 00
+#   600d lda c001      loop: wait for IR, count it into 6100 and show it as two hex digits
+#   6010 ani 20        6012 jz 600d
+#   6015 lda 6100      inr a    sta 6100    mov c,a
+#   601d rrc x4        ani 0f   call 6035   sta 7716    mov a,c    ani 0f   call 6035   sta 7717
+#   6032 jmp 600d
+#   6035 cpi 0a        jc 603c  adi 07      603c adi 30  ret
+fill 00
+load 6000 3a 01 c0 af 32 00 61 32 16 77 32 17 77 3a 01 c0 e6 20 ca 0d 60 3a 00 61 3c 32 00 61 4f
+load 601d 0f 0f 0f 0f e6 0f cd 35 60 32 16 77 79 e6 0f cd 35 60 32 17 77 c3 0d 60
+load 6035 fe 0a da 3c 60 c6 07 c6 30 c9
+key G
+key 6
+key 0
+key 0
+key 0
+key enter stamp 4 200
+checkpoint 6000

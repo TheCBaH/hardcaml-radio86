@@ -10,6 +10,7 @@ RUN set -eux;\
   iverilog\
   libgmp-dev\
   make\
+  mame\
   patch\
   pkg-config\
   python3\

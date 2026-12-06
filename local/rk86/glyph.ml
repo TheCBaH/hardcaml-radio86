@@ -17,3 +17,9 @@ let render ?(cursor = false) ?(lten = false) ?(vsp = false) ?(rvv = false) ~para
       let dots = if vsp then 0 else dots in
       let dots = if lten then mask else dots in
       if rvv then dots lxor mask else dots)
+
+let classes ~params =
+  let cells = Array.init 128 (render ~params) in
+  Array.init 128 (fun code ->
+      let rec first k = if cells.(k) = cells.(code) then k else first (k + 1) in
+      first 0)

@@ -1,0 +1,14 @@
+# The same, with the last key held through the prompt and the next wait for a key.
+fill 00
+key M
+key 7
+key 0
+key 0
+key 0
+key enter
+key 5
+key A
+key enter
+key . 120
+checkpoint prompt
+expect 7000 5a

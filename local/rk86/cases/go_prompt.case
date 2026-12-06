@@ -1,0 +1,10 @@
+# G of a program that jumps to the monitor's warm prompt, F86C.
+#
+#   0001 jmp f86c
+fill 00
+load 0001 c3 6c f8
+key G
+key 1
+key enter
+checkpoint prompt
+expect 0001 c3 6c f8

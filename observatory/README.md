@@ -8,7 +8,7 @@ locally generated one ([`../local`](../local)) each bring a manifest and use thi
 | --- | --- |
 | `lib/` | `i8080_trace`: `Manifest`, `Observe`, `Discover`, `Bus`, `Instr`, `Regs`, `Trail`, `Lockstep`, `Events`, `Perfetto`, `Export` and the K4 pin-trace format (see the top-level README). |
 | `bin/` | `i8080_observe`, the command over the library, and `rk86_observe`. |
-| `rk86/` | `rk86_observe`: the Radio-86RK monitor's symbols, the RK trace profile and the RK lockstep (below). |
+| `rk86/` | `rk86_observe`: the Radio-86RK monitor's symbols, the RK trace profile, the analyzer's models and the RK lockstep (below). |
 | `rk86/summary/` | `rk86_summary`: the summary an RK86 run publishes (names and numbers only), its writer, and the check `local/scripts/summary-check.sh` runs before upload. |
 | `docs/manifest.md` | The manifest format. |
 | `lockstep-known.txt` | Differences between Rivet's model and the hardware that were investigated (XTHL's write order); `lockstep --known` takes it, anything else stops a run. |
@@ -53,6 +53,31 @@ two waveforms of one run and fails unless their events, commits, monitor reads, 
 fields, status reads and final registers agree; with `--settled N` the last N fields must also show one screen.
 `preload` fails unless every read of RAM at 1000-7fff returns what the loaded image and the writes before it
 leave, with reads before the CPU's first write and after a RESET.
+
+## The RK analyzer
+
+The models are folds over the profile's events; `Analysis` runs them together and `Render` writes their
+records. `Raster` gives a frame for each field from the CRTC's scanout, in the character set of the font.
+`Dma_feed` groups the bytes the DMA reads by the field and row they are fetched for, reads them as the 8275
+does and puts them beside that field's frame: a row without its bytes must be blank, and the reason is
+given. `Vram` is the video RAM at 76d0-7ff3, a baseline image and the write commits since, so a write
+after a row's fetch is in it a field before it shows. `Monitor` follows the monitor by its symbols: its
+phases from the cold start to a breakpoint's return, routine spans by SP, the line typed and the command
+it parses to, breakpoints planted and put back, the cursor and RUS/LAT. `Keyboard_model` reads the
+scan lines and rows from the PPI strobes into keys down and up, with the modifiers. `Bus_owner` counts
+for each row being filled the master clocks the DMA holds the CPU, its bursts, the bytes it reads and the
+CPU's transfers, and flags a commit that shares a clock with the other owner. Their tests, on `Rk86.Top`, are
+in `local/rk86/analyzer`.
+
+```sh
+rk86_observe observe --binding top --trace run.vcd --ram ram.bin   # out/rk86/private/observe
+rk86_observe screen  --binding top --trace run.vcd --at frame:8
+rk86_observe screen  --binding top --trace run.vcd --ram ram.bin --at 2880000 --vram
+```
+
+`observe` with `--ram` or `--out` writes `models.jsonl` (`rk86-models/1`), `models.txt` and
+`perfetto.json` (time in master cycles). `screen` prints one field, the one scanned at a master cycle or by
+its number, or with `--vram` the video RAM then. What both write holds the monitor's screens.
 
 ## The RK lockstep
 

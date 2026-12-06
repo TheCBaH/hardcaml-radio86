@@ -20,3 +20,7 @@ val render :
     [vsp] blanks the cell, [lten] lights its underline line (over [vsp]) and [rvv] inverts it (after
     both). [cursor] says that the cursor shows here, as an underline or a reversed block by the
     format; its blinking is the caller's. *)
+
+val classes : params:int * int * int * int -> int array
+(** For each code, the lowest code whose {!render} (without cursor or attributes) is the same: the
+    class of the glyphs that look alike. *)

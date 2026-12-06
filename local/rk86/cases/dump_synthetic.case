@@ -1,0 +1,16 @@
+# D of a RAM pattern the case makes: the monitor prints its address and bytes.
+fill 00
+load 7000 00 11 22 33 44 55 66 77 88 99 aa bb cc dd ee ff
+key D
+key 7
+key 0
+key 0
+key 0
+key ,
+key 7
+key 0
+key 0
+key F
+key enter
+checkpoint prompt
+expect 7000 00 11 22 33 44 55 66 77 88 99 aa bb cc dd ee ff

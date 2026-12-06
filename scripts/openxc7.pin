@@ -1,9 +1,0 @@
-# The yosys that synthesis uses: the static musl tools of the devcontainer.openxc7
-# release (yosys, yosys-abc and their share/ files). Nothing is built here:
-# scripts/openxc7-fetch.sh downloads this machine's archive by tag and refuses
-# anything whose SHA-256 differs from the lines below (the release's SHA256SUMS).
-OPENXC7_REPO=TheCBaH/devcontainer.openxc7
-OPENXC7_TAG=v0.0.3
-
-OPENXC7_SHA256_x86_64=0a0c759da6c4310b2fc6c9d1fc931187c8744753723336c734f4d69d06564406
-OPENXC7_SHA256_aarch64=76389fdef73519e88941b9da9fa76e738758ff45c4110f55564638fa66e576c0

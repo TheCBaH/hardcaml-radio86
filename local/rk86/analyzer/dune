@@ -1,0 +1,18 @@
+; The analyzer's models on runs of the machine. The runs are long, so they are apart from the unit
+; tests of the machine and run beside them.
+
+(library
+ (name rk86_analyzer_test)
+ (inline_tests)
+ (preprocess
+  (pps ppx_expect))
+ (libraries
+  rk86
+  rk86_observe
+  i8080_trace
+  hardcaml
+  hwfrp
+  ovcd
+  ovcd.vcd_types
+  jsont
+  jsont.bytesrw))

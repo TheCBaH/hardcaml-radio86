@@ -20,6 +20,7 @@ type t = {
   mutable cycles : int;  (** master clocks recorded *)
   mutable tstates : int;  (** CPU clocks run out of RESET *)
   mutable keys : Keyboard.Script.run option;
+  on_cycle : t -> unit;
 }
 
 let get r = Bits.to_int !r
@@ -71,12 +72,14 @@ let cycle t =
   if get t.o.obs_tick = 1 && get t.i.rst_in = 0 then begin
     t.tstates <- t.tstates + 1;
     press t
-  end
+  end;
+  t.on_cycle t
 
 (** The bench after the load, RESET released, READY and the tape input high. [stimulus] gets the lines of the inputs as
     they are applied; {!finish} writes the last. {!ram_byte} reads the RAM of a bench without [vcd]:
-    Hardcaml's waveform writer cannot take a traced memory. *)
-let create ?rom ?frame_interrupt ?vcd ?stimulus ?(ram = "") () =
+    Hardcaml's waveform writer cannot take a traced memory. [on_cycle] sees every cycle recorded,
+    from the first under RESET. *)
+let create ?rom ?frame_interrupt ?vcd ?stimulus ?(ram = "") ?(on_cycle = ignore) () =
   let traced s = vcd = None && List.mem Memory.name (Signal.names s) in
   let config = { Cyclesim.Config.default with is_internal_port = Some traced } in
   let sim = S.create ~config (Top.create_simulation ?rom ?frame_interrupt) in
@@ -109,6 +112,7 @@ let create ?rom ?frame_interrupt ?vcd ?stimulus ?(ram = "") () =
       cycles = 0;
       tstates = 0;
       keys = None;
+      on_cycle;
     }
   in
   for _ = 1 to reset_clocks do

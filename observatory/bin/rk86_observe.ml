@@ -40,24 +40,103 @@ let trace_arg =
 
 let out_opt names docv doc = Arg.(value & opt (some string) None & info names ~docv ~doc)
 
-let observe binding trace jsonl text export show =
-  match
-    Rk86_observe.Export.observe ?jsonl ?text ?export
-      ?print:(if show then Some stdout else None)
-      binding ~trace
-  with
-  | Ok s -> Printf.eprintf "%d master cycles, %d T-states\n" s.cycles s.tstates
-  | Error e -> die "%s" e
+(* the RAM image a run started from, as the models take it *)
+let image = function
+  | None -> None
+  | Some file ->
+      let s = In_channel.with_open_bin file In_channel.input_all in
+      if String.length s > 0x10000 then die "%s: larger than the address space" file;
+      Some s
+
+let ram_arg =
+  Arg.(
+    value
+    & opt (some file) None
+    & info [ "ram" ] ~docv:"FILE"
+        ~doc:
+          "The RAM image, from 0000, that the run started from: the baseline of the models of the \
+           machine's memory. Without it a byte is unknown until written.")
+
+let models_dir = "out/rk86/private/observe"
+
+let observe binding trace jsonl text export show ram out =
+  let stats = function
+    | Ok (s : Rk86_observe.Observe.stats) ->
+        Printf.eprintf "%d master cycles, %d T-states\n" s.cycles s.tstates
+    | Error e -> die "%s" e
+  in
+  let models = ram <> None || out <> None in
+  let events = jsonl <> None || text <> None || export <> None || show in
+  if events || not models then
+    stats
+      (Rk86_observe.Export.observe ?jsonl ?text ?export
+         ?print:(if show then Some stdout else None)
+         binding ~trace);
+  if models then
+    let dir = Option.value out ~default:models_dir in
+    stats (Rk86_observe.Render.models ?ram:(image ram) binding ~trace ~dir)
 
 let observe_cmd =
   Cmd.v
-    (Cmd.info "observe" ~doc:"Decode a waveform into CPU and bus commit events.")
+    (Cmd.info "observe"
+       ~doc:
+         "Decode a waveform into CPU and bus commit events; with $(b,--ram) or $(b,--out), run the \
+          models of the machine over them. Their output holds screens.")
     Term.(
       const observe $ binding_arg $ trace_arg
       $ out_opt [ "jsonl" ] "FILE" "Write the events as JSON lines."
       $ out_opt [ "text" ] "FILE" "Write the events as text."
       $ out_opt [ "export" ] "DIR" "Write the replayable export directory."
-      $ Arg.(value & flag & info [ "print" ] ~doc:"Print the text events."))
+      $ Arg.(value & flag & info [ "print" ] ~doc:"Print the text events.")
+      $ ram_arg
+      $ out_opt [ "out" ] "DIR"
+          (Printf.sprintf
+             "Write the models' records there as models.jsonl, models.txt and perfetto.json. With \
+              $(b,--ram) alone: %s."
+             models_dir))
+
+let at_conv =
+  let parse s =
+    let number s = match int_of_string_opt s with Some n when n >= 0 -> Some n | _ -> None in
+    let frame =
+      if String.starts_with ~prefix:"frame" s && String.length s > 6 && String.contains ":= " s.[5]
+      then
+        Option.map
+          (fun n -> Rk86_observe.Render.Frame n)
+          (number (String.sub s 6 (String.length s - 6)))
+      else Option.map (fun n -> Rk86_observe.Render.Cycle n) (number s)
+    in
+    Option.to_result ~none:(`Msg (Printf.sprintf "%S: neither <n> nor frame:<k>" s)) frame
+  in
+  let print f = function
+    | Rk86_observe.Render.Cycle n -> Format.fprintf f "%d" n
+    | Frame k -> Format.fprintf f "frame:%d" k
+  in
+  Arg.conv (parse, print)
+
+let screen binding trace ram at vram =
+  let tr = try Hwfrp_native.open_file trace with e -> die "%s: %s" trace (Printexc.to_string e) in
+  match Rk86_observe.Render.screen ?ram:(image ram) ~vram binding tr at with
+  | Ok l -> List.iter print_endline l
+  | Error e -> die "%s" e
+
+let screen_cmd =
+  Cmd.v
+    (Cmd.info "screen"
+       ~doc:
+         "Print one field of the screen as the CRTC showed it. The monitor's screens are private.")
+    Term.(
+      const screen $ binding_arg $ trace_arg $ ram_arg
+      $ Arg.(
+          required
+          & opt (some at_conv) None
+          & info [ "at" ] ~docv:"WHEN"
+              ~doc:
+                "$(i,n): the field being scanned at master cycle $(i,n), or the next; \
+                 $(b,frame:)$(i,k): field $(i,k).")
+      $ Arg.(
+          value & flag
+          & info [ "vram" ] ~doc:"Print the video RAM then, instead of what the CRTC showed."))
 
 let check (b : Profile.binding) trace =
   let tr = try Hwfrp_native.open_file trace with e -> die "%s: %s" trace (Printexc.to_string e) in
@@ -309,4 +388,4 @@ let () =
   exit
     (Cmd.eval
        (Cmd.group (Cmd.info "rk86_observe")
-          [ observe_cmd; check_cmd; replay_cmd; parity_cmd; preload_cmd; bindings_cmd ]))
+          [ observe_cmd; screen_cmd; check_cmd; replay_cmd; parity_cmd; preload_cmd; bindings_cmd ]))

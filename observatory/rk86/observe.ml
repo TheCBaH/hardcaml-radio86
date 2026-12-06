@@ -336,7 +336,7 @@ let video_signals (b : Profile.binding) tr net clk =
       | _ -> assert false)
     (values tr net clk ~model:"rk86-crtc" roles)
 
-let fold ?(on_frame = fun ~cycle:_ _ -> ()) ~init ~f (b : Profile.binding) tr =
+let with_events ?(on_frame = fun ~cycle:_ _ -> ()) (b : Profile.binding) tr use =
   Result.map
     (fun () ->
       let m = Profile.cpu_manifest b in
@@ -375,25 +375,42 @@ let fold ?(on_frame = fun ~cycle:_ _ -> ()) ~init ~f (b : Profile.binding) tr =
         }
       in
       let outs, _ = Machine.run spec input in
-      let acc = ref init and tstates = ref 0 in
+      let port = Port.create outs in
+      let tstates = ref 0 in
       Ev.subscribe outs
         (List.iter (function
           | Sample (cycle, frame) ->
               incr tstates;
               on_frame ~cycle frame
-          | Event e -> acc := f !acc e));
+          | Event _ -> ()));
       let sched =
         match Sched.compile net with Ok s -> s | Error _ -> failwith "rk86_observe: net"
       in
       let sampler = Sampler.create tr (Net.domains net) in
-      let stats = Sched.run sched sampler in
-      ( !acc,
+      let running = Run.start sched sampler in
+      let next () =
+        match Port.poll running port with
+        | Port.Item outs -> Some outs
+        | Port.Ended -> None
+        | Port.Paused | Port.Starved -> failwith "rk86_observe: the trace stalled"
+      in
+      let events =
+        Seq.of_dispenser next |> Seq.concat_map List.to_seq
+        |> Seq.filter_map (function Event e -> Some e | Sample _ -> None)
+      in
+      let x = use events in
+      let rec drain () = if Option.is_some (next ()) then drain () in
+      drain ();
+      let stats = Run.finish running in
+      ( x,
         {
-          cycles = stats.ticks.(0);
+          cycles = stats.Sched.ticks.(0);
           tstates = !tstates;
           diagnostics = List.of_seq (Diag.stream net) @ Diag.summarize sampler;
         } ))
     (bind_check b tr)
+
+let fold ?on_frame ~init ~f b tr = with_events ?on_frame b tr (Seq.fold_left f init)
 
 let run b tr =
   let frames = ref [] in

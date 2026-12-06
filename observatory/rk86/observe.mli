@@ -13,6 +13,16 @@ type stats = {
 val bind_check : Profile.binding -> Hwfrp.Trace.t -> (unit, string list) result
 (** Whether every role resolves; an error names each that does not, with its path. *)
 
+val with_events :
+  ?on_frame:(cycle:int -> I8080_trace.Frame.t -> unit) ->
+  Profile.binding ->
+  Hwfrp.Trace.t ->
+  (Events.t Seq.t -> 'a) ->
+  ('a * stats, string list) result
+(** Observes the trace as the function pulls the events; none is held once pulled. The sequence can
+    be traversed once, and what is left unread is still observed. [on_frame] sees each T-state with
+    its master cycle before the events it gives are pulled. *)
+
 val fold :
   ?on_frame:(cycle:int -> I8080_trace.Frame.t -> unit) ->
   init:'a ->
@@ -20,8 +30,7 @@ val fold :
   Profile.binding ->
   Hwfrp.Trace.t ->
   ('a * stats, string list) result
-(** The events folded in sample order; none is held. [on_frame] sees each T-state with its master
-    cycle before the events it gives. *)
+(** {!with_events} folded in sample order. *)
 
 type capture = {
   events : Events.t list;

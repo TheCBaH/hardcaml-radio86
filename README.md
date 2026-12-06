@@ -24,9 +24,9 @@ core's manifest.
 
 The machine around the core is `Rk86.Top` in `local/rk86`: RAM, the monitor, the 8255 with the keyboard and
 the tape, the 8257 and the 8275 with its dots from the font, and the speaker; it boots the monitor to its
-prompt, shows it and takes typing. Its analysis is in `observatory/rk86` (so far the monitor's symbols, the
-[trace profile](observatory/README.md#the-rk-trace-profile-rk861) with its bus commit stream and the
-lockstep). The build reads the monitor, the font and the symbols from two submodules,
+prompt, shows it and takes typing. Its analysis is in `observatory/rk86`: the monitor's symbols, the
+[trace profile](observatory/README.md#the-rk-trace-profile-rk861) with its bus commit stream, the
+[analyzer](observatory/README.md#the-rk-analyzer) and the lockstep. The build reads the monitor, the font and the symbols from two submodules,
 `git submodule update --init`; [PROVENANCE.md](PROVENANCE.md) records where the bytes come from and which
 outputs hold them.
 

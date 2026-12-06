@@ -1,14 +1,14 @@
-(* The bus on the test top, under a synthetic program, checked in Cyclesim and in the waveform read
+(* The machine ({!Rk86.Top}): its bus under a synthetic program, checked in Cyclesim and in the waveform read
    back through the trace profile. *)
 open Rig
 
 (* stretches the machine cycle that starts at [addr] by holding READY low; [also] sets what else *)
 let stretch ?(also = ignore) (t : Sim.t) addr =
   until t (fun t -> starts t addr);
-  set t.i.ready 0;
+  set t.bench.ready 0;
   also t;
   ticks t 4;
-  set t.i.ready 1
+  set t.bench.ready 1
 
 let%expect_test "preload_survives_reset" =
   let t = Sim.create ~rom:program ~ram:pattern () in
@@ -113,7 +113,7 @@ let%expect_test "stretched_access" =
 (* A second master that takes the bus once the core grants it: it reads 3000, writes 3001, keeps the
    bus for [hold_for] more master clocks, then gives it and HOLD back. *)
 let second_master ?(hold_for = 30) (t : Sim.t) =
-  let m = t.i.master in
+  let m = t.bench.master in
   until t (fun t -> get t.o.pins.hlda = 1);
   set m.owner_dma 1;
   set m.dma_a 0x3000;
@@ -133,10 +133,10 @@ let second_master ?(hold_for = 30) (t : Sim.t) =
   clocks t hold_for;
   set m.dma_write 0;
   set m.owner_dma 0;
-  set t.i.hold 0
+  set t.bench.hold 0
 
 let%expect_test "hold_in_wait" =
-  let hold (t : Sim.t) = set t.i.hold 1 in
+  let hold (t : Sim.t) = set t.bench.hold 1 in
   let t, capture =
     observed (fun t ->
         List.iter
@@ -167,10 +167,10 @@ let%expect_test "hold_in_wait" =
 (* RESET while the write to 2002 waits in TW *)
 let abandon (t : Sim.t) =
   until t (fun t -> starts t 0x2002);
-  set t.i.ready 0;
+  set t.bench.ready 0;
   ticks t 4;
   reset t 3;
-  set t.i.ready 1
+  set t.bench.ready 1
 
 let%expect_test "reset_pending" =
   let t = Sim.create ~rom:program ~ram:pattern () in
@@ -197,7 +197,7 @@ let%expect_test "reset_pending" =
     @1202-1220 xfer mem_write   a=2002 d=5a T132-134 waits=0
     |}]
 
-let%expect_test "top_min_binding" =
+let%expect_test "top_binding" =
   let _, capture = observed (fun t -> ticks t 60) in
   Printf.printf "%d master cycles, %d T-states\n" capture.stats.cycles capture.stats.tstates;
   (* a CPU commit and the sample of its T-state are one master clock *)
@@ -232,4 +232,53 @@ let%expect_test "top_min_binding" =
     commit @479 f80d: T-state 52 sampled on it
     commit @506 f80e: T-state 55 sampled on it
     commit @542 f80f: T-state 59 sampled on it
+    |}]
+
+(* The pins of the machine beside the bus. The program sets PPI 1 as the monitor does, sets the tape
+   output, enables interrupts, which drives the speaker, and stores port C; then it undoes both and
+   stores port C again:
+     0000 jmp f803    f803 mvi a,8a  f805 sta 8003  f808 mvi a,01  f80a sta 8003
+     f80d ei          f80e lda 8002  f811 sta 2000  f814 di        f815 mvi a,00
+     f817 sta 8003    f81a lda 8002  f81d sta 2001  f820 jmp f820 *)
+let tape =
+  rom
+    "\xc3\x03\xf8\x3e\x8a\x32\x03\x80\x3e\x01\x32\x03\x80\xfb\x3a\x02\x80\x32\x00\x20\xf3\x3e\x00\x32\x03\x80\x3a\x02\x80\x32\x01\x20\xc3\x20\xf8"
+
+let%expect_test "speaker_and_tape" =
+  let t = Sim.create ~rom:tape () in
+  set t.i.tape_in 0;
+  let was = ref (0, 0) in
+  ticks t 150 ~each:(fun t ->
+      let now = (get t.o.speaker, get t.o.tape_out) in
+      if now <> !was then Printf.printf "speaker %d, tape out %d\n" (fst now) (snd now);
+      was := now;
+      if committed ~write:true 0x2000 t then set t.i.tape_in 1);
+  Printf.printf "port C read with the tape input low %02x, high %02x\n" (Sim.ram_byte t 0x2000)
+    (Sim.ram_byte t 0x2001);
+  [%expect
+    {|
+    speaker 0, tape out 1
+    speaker 0, tape out 0
+    speaker 0, tape out 1
+    speaker 1, tape out 1
+    speaker 0, tape out 1
+    speaker 0, tape out 0
+    port C read with the tape input low e1, high f0
+    |}]
+
+let%expect_test "synthesis_build" =
+  let ports c = List.concat_map Hardcaml.Signal.names c in
+  let c = Rk86.Top.circuit ~simulation:false () in
+  Printf.printf "inputs: %s\n" (String.concat " " (ports (Hardcaml.Circuit.inputs c)));
+  Printf.printf "outputs beside the probes: %s\n"
+    (ports (Hardcaml.Circuit.outputs c)
+    |> List.filter (fun n ->
+        List.exists
+          (fun p -> String.starts_with ~prefix:p n)
+          [ "speaker"; "tape"; "video_"; "unsupported" ])
+    |> String.concat " ");
+  [%expect
+    {|
+    inputs: tape_in modifiers keys rst_in clock
+    outputs beside the probes: speaker tape_out video_dot video_dot_ce video_hlgt video_hrtc video_vrtc video_active unsupported
     |}]

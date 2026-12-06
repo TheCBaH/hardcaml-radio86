@@ -1,4 +1,4 @@
-(* What the tests of the test top share: a synthetic program in place of the monitor, stepping the
+(* What the tests of the top share: a synthetic program in place of the monitor, stepping the
    Cyclesim bench, its commits, and its waveform read back through the trace profile. *)
 module Sim = Rk86.Sim
 module Observe = Rk86_observe.Observe
@@ -65,7 +65,7 @@ let captured ?(rom = program) ?(ram = pattern) f =
     ~finally:(fun () -> Sys.remove file)
     (fun () ->
       Out_channel.with_open_bin file (fun vcd -> f (Sim.create ~rom ~vcd ~ram ()));
-      match Observe.run Rk86_observe.Bindings.top_min (Hwfrp_native.open_file file) with
+      match Observe.run Rk86_observe.Bindings.top (Hwfrp_native.open_file file) with
       | Ok capture -> capture
       | Error l -> failwith (String.concat "\n" l))
 

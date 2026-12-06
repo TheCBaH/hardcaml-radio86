@@ -1,4 +1,4 @@
-(* The monitor and synthetic programs on the test top, in lockstep with Rivet's model on the RK
+(* The monitor and synthetic programs on the machine, in lockstep with Rivet's model on the RK
    map. Of the monitor nothing printed holds ROM bytes. *)
 open Rig
 module Lockstep = I8080_trace.Lockstep
@@ -263,9 +263,9 @@ let%expect_test "status_read_ready_grant_lockstep" =
 let%expect_test "master_write_between_transfers" =
   let capture =
     captured (fun t ->
-        let m = t.i.master in
+        let m = t.bench.master in
         until t (fun t -> starts t 0xf808);
-        set t.i.hold 1;
+        set t.bench.hold 1;
         until t (fun t -> get t.o.pins.hlda = 1);
         set m.owner_dma 1;
         set m.dma_a 0x2000;
@@ -278,7 +278,7 @@ let%expect_test "master_write_between_transfers" =
         ticks t 3;
         set m.dma_write 0;
         set m.owner_dma 0;
-        set t.i.hold 0;
+        set t.bench.hold 0;
         ticks t 40)
   in
   print_events capture [ 0x2000; 0x2001 ];
@@ -310,12 +310,12 @@ let long_cycles =
 let pulses (t : Rk86.Sim.t) =
   for k = 0 to 299 do
     ticks t (1 + (k mod 7));
-    set t.i.hold 1;
-    if k mod 3 = 0 then set t.i.ready 0;
+    set t.bench.hold 1;
+    if k mod 3 = 0 then set t.bench.ready 0;
     ticks t (1 + (k mod 5));
-    set t.i.ready 1;
+    set t.bench.ready 1;
     ticks t (k mod 11);
-    set t.i.hold 0
+    set t.bench.hold 0
   done
 
 let%expect_test "hold_apart_from_waits" =

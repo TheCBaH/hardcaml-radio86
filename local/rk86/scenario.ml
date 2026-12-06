@@ -1,4 +1,4 @@
-(* Runs of the test top, some of which react to what it does. The inputs they apply are the stimulus
+(* Runs of the machine, some of which react to what it does. The inputs they apply are the stimulus
    the Verilator bench replays, over the same RAM image. *)
 let get = Sim.get
 let set = Sim.set
@@ -47,7 +47,19 @@ let boot ?(passes = 4) ?each t =
       if fetch t = Some entry_getc then decr left;
       !left = 0)
 
-let boot_to_prompt = { name = "boot-to-prompt"; ram = ""; drive = (fun ?each t -> boot ?each t) }
+(** The monitor boots and the screen settles: past its first wait for a key nothing writes the
+    screen, so the first field whose row 0 is fetched after it, and the one that follows, show the
+    prompt. The run ends just after the second of them. *)
+let settle ?each (t : Sim.t) =
+  boot ~passes:0 ?each t;
+  (* the fill moves to another field as the fetch of its row 0 starts *)
+  let filling = get t.o.fill.field in
+  until ?each t (fun t -> get t.o.fill.field <> filling);
+  let last = get t.o.fill.field + 1 in
+  until ?each t (fun t -> get t.o.obs_frame = 1 && get t.o.scan.field = last);
+  ticks ?each t 4
+
+let boot_frames = { name = "boot-frames"; ram = ""; drive = settle }
 
 (** The CRTC's command and status register. *)
 let status = 0xc001
@@ -66,12 +78,12 @@ let master_writes = 0x5a
    2001 and keeps the bus past the T-state in which the core's bus model reads the accepted byte. The
    run ends after the next status read. *)
 let grant_on_status ?each (t : Sim.t) =
-  let m = t.i.master in
+  let m = t.bench.master in
   until ?each t (fun t -> get t.o.pins.dbin = 1 && get t.o.pins.a = status);
-  set t.i.ready 0;
-  set t.i.hold 1;
+  set t.bench.ready 0;
+  set t.bench.hold 1;
   until ?each t (fun t -> get t.o.obs_cpu_di land (1 lsl Crtc.ir_bit) <> 0);
-  set t.i.ready 1;
+  set t.bench.ready 1;
   until ?each t status_read_commits;
   set m.owner_dma 1;
   set m.dma_a 0x2000;
@@ -92,7 +104,7 @@ let grant_on_status ?each (t : Sim.t) =
   ticks ?each t 3;
   set m.dma_write 0;
   set m.owner_dma 0;
-  set t.i.hold 0;
+  set t.bench.hold 0;
   until ?each t status_read_commits;
   ticks ?each t 4
 
@@ -103,4 +115,50 @@ let status_read_ready_grant =
     drive = grant_on_status;
   }
 
-let all = [ boot_to_prompt; status_read_ready_grant ]
+(** A RAM image without a zero byte. *)
+let nonzero_image = String.init Ram.words (fun a -> Char.chr (1 + ((a + (a lsr 8)) mod 255)))
+
+(* the second master takes the bus under HOLD, reads [addrs] and gives it back *)
+let read_by_master ?each (t : Sim.t) addrs =
+  let m = t.bench.master in
+  set t.bench.hold 1;
+  until ?each t (fun t -> get t.o.pins.hlda = 1);
+  set m.owner_dma 1;
+  set m.dma_read 1;
+  List.iter
+    (fun a ->
+      set m.dma_a a;
+      clocks ?each t 2;
+      set m.dma_xfer 1;
+      clocks ?each t 1;
+      set m.dma_xfer 0)
+    addrs;
+  set m.dma_read 0;
+  set m.owner_dma 0;
+  set t.bench.hold 0
+
+(* above the reach of the reset shadow *)
+let preloaded = [ 0x1000; 0x2345; 0x4000; 0x7600; 0x76d0; 0x7fff ]
+
+(* The second master reads the loaded image before the CPU has written any of it. The monitor then
+   runs to its first status read, RESET falls on it, and the master reads the same addresses and
+   those the CPU wrote. *)
+let read_across_reset ?(each = ignore) (t : Sim.t) =
+  read_by_master ~each t preloaded;
+  let written = ref [] in
+  until t status_read_commits ~each:(fun t ->
+      let c = t.o.commit in
+      if get c.bus_commit = 1 && get c.bus_write = 1 && get c.bus_addr < Ram.words then
+        written := get c.bus_addr :: !written;
+      each t);
+  set t.i.rst_in 1;
+  clocks ~each t 3;
+  set t.i.rst_in 0;
+  read_by_master ~each t (preloaded @ List.sort_uniq compare !written);
+  until ~each t status_read_commits;
+  ticks ~each t 4
+
+let preload_survives_reset =
+  { name = "preload-survives-reset"; ram = nonzero_image; drive = read_across_reset }
+
+let all = [ boot_frames; status_read_ready_grant; preload_survives_reset ]

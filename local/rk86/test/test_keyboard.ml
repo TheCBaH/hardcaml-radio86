@@ -1,4 +1,4 @@
-(* The keyboard alone, and keys typed to the monitor on the test top, checked in RAM and on the PPI's
+(* The keyboard alone, and keys typed to the monitor on the machine, checked in RAM and on the PPI's
    pins. Nothing printed holds ROM bytes. *)
 open Hardcaml
 open Rig

@@ -6,7 +6,7 @@ open Signal
 module Crtc = Rk86.Crtc
 module Video = Rk86.Video
 module Dma = Rk86.Dma
-module Top = Rk86.Top_min
+module Top = Rk86.Top
 
 module I = struct
   type 'a t = {

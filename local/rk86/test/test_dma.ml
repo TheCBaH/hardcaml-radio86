@@ -1,5 +1,5 @@
 (* The DMA controller alone, against a synthetic DRQ source and a CPU that grants HOLD, then on the
-   test top, where the bench raises the request of channel 2. *)
+   machine, where the bench raises the request of channel 2. *)
 open Hardcaml
 open Rig
 module Dma = Rk86.Dma
@@ -321,7 +321,7 @@ let%expect_test "verify_and_flags" =
     mode a4: false
     |}]
 
-(* On the test top. The program sets channel 2 to [terminal] from 3000 and the mode set register to
+(* On the machine. The program sets channel 2 to [terminal] from 3000 and the mode set register to
    enable it, then loops:
      f81f lda 2000    f822 sta 2001    f825 jmp f81f *)
 let program ~terminal =
@@ -345,13 +345,13 @@ let looping ~terminal =
 
 (* raises the request and drops it with the DACK of the [n]th transfer, as the cycles after it go *)
 let request (t : Sim.t) n =
-  set t.i.drq 1;
+  set t.bench.drq 1;
   let left = ref n and ack = ref false in
   fun (t : Sim.t) ->
     let now = get t.o.obs_dack <> 0 in
     if now && not !ack then begin
       decr left;
-      if !left = 0 then set t.i.drq 0
+      if !left = 0 then set t.bench.drq 0
     end;
     ack := now
 

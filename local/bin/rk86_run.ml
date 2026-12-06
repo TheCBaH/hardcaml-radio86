@@ -50,7 +50,7 @@ let file_opt name doc = Arg.(value & opt (some string) None & info [ name ] ~doc
 let run_cmd =
   Cmd.v
     (Cmd.info "run"
-       ~doc:"Run the test top in Cyclesim. Its waveform holds ROM bytes: keep it private.")
+       ~doc:"Run the machine in Cyclesim. Its waveform holds ROM bytes: keep it private.")
     Term.(
       const run
       $ Arg.(
@@ -70,7 +70,8 @@ let run_cmd =
 let verilog top output =
   let circuit =
     match top with
-    | `Top_min -> Top_min.circuit ~loader:true ()
+    | `Top -> Top.circuit ~simulation:true ()
+    | `Synthesis -> Top.circuit ~simulation:false ()
     | `Ram ->
         let module C = Hardcaml.Circuit.With_interface (Ram.I) (Ram.O) in
         C.create_exn ~name:"rk86_ram" (Ram.create ?loader:None)
@@ -83,16 +84,17 @@ let verilog top output =
 
 let verilog_cmd =
   Cmd.v
-    (Cmd.info "verilog" ~doc:"Write Verilog. A top with the monitor ROM holds ROM bytes.")
+    (Cmd.info "verilog" ~doc:"Write Verilog. The machine's holds ROM bytes.")
     Term.(
       const verilog
       $ Arg.(
           value
-          & opt (enum [ ("top-min", `Top_min); ("ram", `Ram) ]) `Top_min
+          & opt (enum [ ("top", `Top); ("synthesis", `Synthesis); ("ram", `Ram) ]) `Top
           & info [ "top" ] ~docv:"TOP"
               ~doc:
-                "$(b,top-min) (the simulation build of the test top, with the RAM loader) or \
-                 $(b,ram) (the RAM alone, the loader tied off as in synthesis).")
+                "$(b,top) (the simulation build of the machine, with the RAM loader and the \
+                 bench's inputs), $(b,synthesis) (the machine alone) or $(b,ram) (the RAM alone, \
+                 the loader tied off).")
       $ file_opt "output" "Default: standard output.")
 
 let () = exit (Cmd.eval (Cmd.group (Cmd.info "rk86_run") [ run_cmd; verilog_cmd ]))

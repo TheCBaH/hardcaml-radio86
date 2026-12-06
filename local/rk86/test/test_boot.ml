@@ -1,5 +1,5 @@
-(* The monitor booting on the test top. Nothing printed holds ROM bytes: addresses, counts and device
-   writes only. *)
+(* The monitor booting on the machine. Nothing printed holds ROM bytes: addresses, counts, device
+   writes and verdicts only; its screen goes to out/rk86/private. *)
 open Rig
 
 let monitor = Rk86.Roms.monitor
@@ -200,3 +200,128 @@ let%expect_test "boot_to_prompt" =
     pass 4: 3 writes as listed
     accesses flagged unsupported: 0
     |}]
+
+(* a position of a displayed field: what the scan showed on each of its lines, and its dots *)
+type position = { char : int; vsp : bool; cursor : bool; mutable dots : int }
+
+let rows = 30
+let lines = 10
+let columns = 78
+
+type field = { number : int; positions : position array (* by row, line and column *) }
+
+let index row line column = (((row * lines) + line) * columns) + column
+
+(* collects the displayed fields of a run; the dots of a position come out during the character clock
+   after the one that leaves it *)
+let recorder () =
+  let blank = { char = -1; vsp = true; cursor = false; dots = -1 } in
+  let fresh () = Array.make (rows * lines * columns) blank in
+  let current = ref (fresh ()) and ended = ref [] in
+  let leaving = ref None and taken = ref 0 and bits = ref 0 in
+  let each (t : Sim.t) =
+    let v = t.o.video and s = t.o.scan in
+    if get v.dot_ce = 1 && get v.active = 1 then begin
+      bits := (!bits lsl 1) lor get v.dot;
+      incr taken;
+      match !leaving with Some p when !taken = Rk86.Glyph.width -> p.dots <- !bits | _ -> ()
+    end;
+    if get s.strobe = 1 then begin
+      let p = { char = get s.char; vsp = get s.vsp = 1; cursor = get s.cursor = 1; dots = -1 } in
+      !current.(index (get s.row) (get s.line) (get s.column)) <- p;
+      leaving := Some p;
+      taken := 0;
+      bits := 0
+    end;
+    if get t.o.obs_frame = 1 then begin
+      ended := { number = get s.field; positions = !current } :: !ended;
+      current := fresh ()
+    end
+  in
+  (each, fun () -> !ended)
+
+(* a row's codes as its second line shows them, printable *)
+let row_text code row =
+  String.init columns (fun column ->
+      match code row column with 0 -> ' ' | c when c >= 0x20 && c < 0x7f -> Char.chr c | _ -> '?')
+
+(* out/rk86/private of the source tree, which no upload takes *)
+let private_directory name =
+  let root =
+    match Sys.getenv_opt "INSIDE_DUNE" with
+    | Some build -> Filename.dirname (Filename.dirname build)
+    | None -> failwith "private_directory: not under dune"
+  in
+  List.fold_left
+    (fun dir part ->
+      let dir = Filename.concat dir part in
+      if not (Sys.file_exists dir) then Sys.mkdir dir 0o755;
+      dir)
+    root
+    [ "out"; "rk86"; "private"; name ]
+
+let write_lines dir name l =
+  Out_channel.with_open_bin (Filename.concat dir name) (fun oc ->
+      List.iter (fun s -> output_string oc (s ^ "\n")) l)
+
+(* The two settled frames, from the CRTC's scanout: blank but for the monitor's banner at the top of
+   its text area, row 3 and column 8, and the prompt below it, with the cursor after the prompt. The
+   dots are those Glyph.render gives for these codes with the monitor's CRTC parameters. *)
+let%expect_test "boot_banner" =
+  (* a string of the monitor, [skip] bytes of control codes after its label, up to its NUL *)
+  let string label skip =
+    let at = (address label land 0x7ff) + skip in
+    String.sub monitor at (String.index_from monitor at '\000' - at)
+  in
+  let banner = string "RADIO_PROMPT" 1 and prompt = string "PROMPT" 2 in
+  let top = 3 and left = 8 in
+  let code row column =
+    let text = if row = top then banner else if row = top + 1 then prompt else "" in
+    let k = column - left in
+    if k >= 0 && k < String.length text then Char.code text.[k] else 0
+  in
+  let each, ended = recorder () in
+  Rk86.Scenario.settle ~each (Sim.create ());
+  let frames =
+    match ended () with
+    | second :: first :: _ -> [ first; second ]
+    | _ -> failwith "boot_banner: fewer than two fields"
+  in
+  let params = (0x4d, 0x1d, 0x99, 0x93) in
+  let right f row =
+    let at line column =
+      let p = f.positions.(index row line column) in
+      let cursor = row = top + 1 && column = left + String.length prompt && f.number land 8 = 0 in
+      let code = code row column in
+      p.char = code
+      && p.vsp = (line = 0 || line = lines - 1)
+      && p.cursor = cursor
+      && p.dots = (Rk86.Glyph.render ~cursor ~params code).(line)
+    in
+    List.for_all
+      (fun line -> List.for_all (at line) (List.init columns Fun.id))
+      (List.init lines Fun.id)
+  in
+  let dir = private_directory "boot_banner" in
+  let all_rows = List.init rows Fun.id in
+  let shown f row column = f.positions.(index row 1 column).char in
+  let wrong =
+    List.concat
+      (List.mapi
+         (fun k f ->
+           write_lines dir
+             (Printf.sprintf "frame%d.txt" (k + 1))
+             (List.map (row_text (shown f)) all_rows);
+           List.filter_map (fun r -> if right f r then None else Some (k + 1, r)) all_rows
+           |> List.map (fun (k, r) -> (k, r, row_text (shown f) r)))
+         frames)
+  in
+  write_lines dir "diff.txt"
+    (List.map
+       (fun (k, r, got) ->
+         Printf.sprintf "frame %d row %d: |%s| expected |%s|" k r got (row_text code r))
+       wrong);
+  (match wrong with
+  | [] -> print_endline "boot_banner: ok"
+  | (_, row, _) :: _ -> Printf.printf "boot_banner: row %d\n" row);
+  [%expect {| boot_banner: ok |}]

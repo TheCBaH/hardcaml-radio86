@@ -22,12 +22,13 @@ core's manifest.
 
 ## Radio-86RK
 
-The whole machine is being built around the core, in `local/rk86` (so far `Roms`, the monitor and the font,
-`Glyph`, a character cell as the 8275 shows it, the 8255 and the keyboard, and `Top_min`, a test top that
-boots the monitor to its prompt and takes typing) with its analysis in `observatory/rk86` (so far the
-monitor's symbols and the [trace profile](observatory/README.md#the-rk-trace-profile-rk861) with its bus
-commit stream). The build reads them from two submodules, `git submodule update --init`;
-[PROVENANCE.md](PROVENANCE.md) records where the bytes come from and which outputs hold them.
+The machine around the core is `Rk86.Top` in `local/rk86`: RAM, the monitor, the 8255 with the keyboard and
+the tape, the 8257 and the 8275 with its dots from the font, and the speaker; it boots the monitor to its
+prompt, shows it and takes typing. Its analysis is in `observatory/rk86` (so far the monitor's symbols, the
+[trace profile](observatory/README.md#the-rk-trace-profile-rk861) with its bus commit stream and the
+lockstep). The build reads the monitor, the font and the symbols from two submodules,
+`git submodule update --init`; [PROVENANCE.md](PROVENANCE.md) records where the bytes come from and which
+outputs hold them.
 
 ## The observatory
 
@@ -113,8 +114,9 @@ path, `8080PRE` in lockstep with planted model bugs, byte-exact replay) and `loc
 programs of 150 units under `vm80a_sim`, against the model; a planted bug must be caught), `rtl-test` (the Hardcaml
 core's fixtures, then `io-console`, the interrupt fixtures, a HOLD schedule and `8080PRE` run on both cores: the
 same OUTs, T-states, bus transfers and instructions, and for HOLD and INT the same control pins in every T-state), `rk86-test` (the RK86
-bus, memory and test top) and `rk86-verilog-test` (that top's emitted Verilog under Verilator: the boot to the
-monitor prompt and a stalled status read, observed as in Cyclesim and compared), `verilog-test` (the emitted Verilog under Icarus Verilog: the generated testbench replays the
+chips and the machine) and `rk86-verilog-test` (the machine's emitted Verilog under Verilator: the boot to two
+settled frames of the monitor prompt, a preloaded RAM across a RESET and a stalled status read, observed as in
+Cyclesim and compared), `verilog-test` (the emitted Verilog under Icarus Verilog: the generated testbench replays the
 inputs of Cyclesim's runs and compares every output in every clock cycle) and `rtl-lockstep-test` (the same seeded programs on the Hardcaml core).
 
 `make exerciser-test` is not part of `make ci` (about half an hour of one core; the `exerciser` workflow runs

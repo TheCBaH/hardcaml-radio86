@@ -1,4 +1,4 @@
-(* The 8255 alone, and PPI 1 of the test top under a synthetic program, read back through the trace
+(* The 8255 alone, and PPI 1 of the machine under a synthetic program, read back through the trace
    profile. *)
 open Hardcaml
 module Ppi = Rk86.Ppi
@@ -140,7 +140,7 @@ let%expect_test "ppi_unsupported" =
     read 3: ff, flagged true
     |}]
 
-(* On the test top, whose pins nothing drives:
+(* On the machine, with no key down and the tape input high:
      0000 jmp f803
      f803 mvi a,8a  f805 sta 8003  f808 mvi a,fe  f80a sta 8000  f80d lda 9ffd
      f810 mvi a,07  f812 sta 8003  f815 lda 8002  f818 jmp f818 *)

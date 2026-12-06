@@ -1,40 +1,47 @@
-(* The test top of the first Radio-86RK steps: the core, the bus, RAM, ROM, PPI 1 with the keyboard
-   (the tape input is high), the DMA controller and the CRTC, with the CPU's T-state enable, which
-   clocks the controller too, and the character clock divided from one 16 MHz clock. Channel 2 serves
-   the CRTC; the DMA's peripheral of the other direction puts ff on the bus. READY (the CPU's; the
-   controller's is tied high), HOLD, a second master, a second request of channel 2 and the keys held
-   down are inputs, so a bench can stretch transfers, take the bus, drive the controller and type.
-   The bench's HOLD and master come before the controller's: HLDA is the controller's only while
-   [hold] is low. The [obs_] outputs and the commit record are what the trace profile binds
-   (observatory/rk86/bindings.ml). *)
+(* The Radio-86RK: the core, the bus, RAM, the monitor ROM, PPI 1 with the keyboard and the tape, the
+   DMA controller, whose channel 2 serves the CRTC, and the CRTC with the video circuit, on one
+   16 MHz clock, from which the CPU's T-state enable, which clocks the controller too, and the
+   character clock are divided. The speaker is the core's INTE; there is no interrupt. The peripheral
+   of the DMA's other direction puts ff on the bus.
+
+   The simulation build adds the RAM loader and the inputs of {!Bench}, with which a bench stretches
+   transfers, takes the bus, drives the controller. Its HOLD and master come before the
+   controller's: HLDA is the controller's only while the bench's HOLD is low. The [obs_] outputs and
+   the commit record are what the trace profile binds (observatory/rk86/bindings.ml). *)
 (* [Hardcaml.Ram] shadows it below *)
 module Memory = Ram
 open Hardcaml
 open Signal
 module Core = I8080_rtl.Core
 
-let name = "rk86_top_min"
+let name = "rk86_top"
 
 (* 16 MHz / 9 and / 12: the CPU's T-states and the CRTC's character clock *)
 let cpu_divide = 9
 let crtc_divide = 12
 
 module I = struct
-  type 'a t = {
-    clock : 'a;
-    rst_in : 'a;
-    ready : 'a;
-    hold : 'a;
-    drq : 'a;  (** a bench's request of channel 2, beside the CRTC's *)
-    master : 'a Bus.Master.t;
-    keyboard : 'a Keyboard.Keys.t;
-  }
+  type 'a t = { clock : 'a; rst_in : 'a; keyboard : 'a Keyboard.Keys.t; tape_in : 'a }
   [@@deriving hardcaml]
 end
 
+(** What a bench of the simulation build drives beside the machine; without one they are idle. *)
+module Bench = struct
+  type 'a t = {
+    ready : 'a;  (** the CPU's READY *)
+    hold : 'a;
+    drq : 'a;  (** a request of channel 2, beside the CRTC's *)
+    master : 'a Bus.Master.t;
+  }
+  [@@deriving hardcaml]
+
+  let idle () =
+    { ready = vdd; hold = gnd; drq = gnd; master = Bus.Master.(map port_widths ~f:zero) }
+end
+
 (** The inputs of the simulation build. *)
-module With_loader = struct
-  type 'a t = { sys : 'a I.t; load : 'a Memory.Loader.t } [@@deriving hardcaml]
+module Simulation = struct
+  type 'a t = { sys : 'a I.t; bench : 'a Bench.t; load : 'a Memory.Loader.t } [@@deriving hardcaml]
 end
 
 module Regs = struct
@@ -59,6 +66,9 @@ module O = struct
   type 'a t = {
     pins : 'a Core.Pins.t;
     regs : 'a Regs.t;
+    speaker : 'a;
+    tape_out : 'a;
+    video : 'a Video.O.t; [@rtlprefix "video_"]  (** dots and syncs *)
     obs_tick : 'a;
     obs_cpu_di : 'a; [@bits 8]
     obs_ready : 'a;
@@ -93,22 +103,25 @@ let enable ~clock ~rst_in n =
   in
   count ==:. n - 1
 
-(** [rom] stands for the 2 KiB monitor. [loader] is the simulation build's port into the RAM; without
+(** [rom] stands for the 2 KiB monitor. [loader] and [bench] are the simulation build's; without
     [frame_interrupt] the CRTC never reports a frame. *)
-let create ?(rom = Roms.monitor) ?loader ?frame_interrupt (i : t I.t) =
+let create ?(rom = Roms.monitor) ?loader ?bench ?frame_interrupt (i : t I.t) =
+  let bench = match bench with Some b -> b | None -> Bench.idle () in
   let clock = i.clock and rst_in = i.rst_in in
   let tick = enable ~clock ~rst_in cpu_divide in
   let character = enable ~clock ~rst_in crtc_divide in
   let di = wire 8 and read_data = wire 8 and ppi_read = wire 1 and ppi_write = wire 1 in
   let ppi = Ppi.O.Of_signal.wires () and dma = Dma.O.Of_signal.wires () in
   let crtc = Crtc.O.Of_signal.wires () in
-  let hold = i.hold |: dma.hrq in
-  let core = Core.create { Core.I.clock; tick; rst_in; ready = i.ready; hold; int_req = gnd; di } in
+  let hold = bench.hold |: dma.hrq in
+  let core =
+    Core.create { Core.I.clock; tick; rst_in; ready = bench.ready; hold; int_req = gnd; di }
+  in
   let master =
-    Bus.Master.Of_signal.mux2 i.master.owner_dma i.master (Dma.master dma ~data:(ones 8))
+    Bus.Master.Of_signal.mux2 bench.master.owner_dma bench.master (Dma.master dma ~data:(ones 8))
   in
   let bus =
-    Bus.create { Bus.I.clock; rst_in; tick; ready = i.ready; pins = core.pins; master }
+    Bus.create { Bus.I.clock; rst_in; tick; ready = bench.ready; pins = core.pins; master }
       ~devices:(fun r ->
         let ram =
           Memory.create ?loader
@@ -145,8 +158,8 @@ let create ?(rom = Roms.monitor) ?loader ?frame_interrupt (i : t I.t) =
                write = r.dmac_write;
                a = r.addr.:[3, 0];
                wdata = r.wdata;
-               drq = concat_msb [ gnd; crtc.drq |: i.drq; zero 2 ];
-               hlda = core.pins.hlda &: ~:(i.hold);
+               drq = concat_msb [ gnd; crtc.drq |: bench.drq; zero 2 ];
+               hlda = core.pins.hlda &: ~:(bench.hold);
                ready = vdd;
              });
         ppi_read <== r.ppi_read;
@@ -163,12 +176,24 @@ let create ?(rom = Roms.monitor) ?loader ?frame_interrupt (i : t I.t) =
                wdata = r.wdata;
                pa_in = ones 8;
                pb_in = keyboard.rows;
-               pc_in = keyboard.sense @: ones 5;
+               pc_in = keyboard.sense @: i.tape_in @: ones 4;
              });
         { Bus.Data.ram = ram.rdata; rom; ppi = ppi.rdata; crtc = crtc.rdata })
   in
   di <== bus.cpu_di;
   read_data <== bus.rdata;
+  let video =
+    Video.create
+      {
+        Video.I.clock;
+        rst_in;
+        tick = character;
+        scan = crtc.scan;
+        lc = crtc.lc;
+        hrtc = crtc.hrtc;
+        vrtc = crtc.vrtc;
+      }
+  in
   let d = core.debug in
   {
     O.pins = core.pins;
@@ -187,9 +212,12 @@ let create ?(rom = Roms.monitor) ?loader ?frame_interrupt (i : t I.t) =
         c = d.c;
         ac = d.ac;
       };
+    speaker = core.pins.inte;
+    tape_out = ppi.pc.:(0);
+    video;
     obs_tick = tick;
     obs_cpu_di = bus.cpu_di;
-    obs_ready = i.ready;
+    obs_ready = bench.ready;
     obs_hold = hold;
     obs_int = gnd;
     obs_shadow = bus.shadow;
@@ -210,15 +238,15 @@ let create ?(rom = Roms.monitor) ?loader ?frame_interrupt (i : t I.t) =
     unsupported = bus.unsupported |: crtc.unsupported |: ppi.unsupported |: dma.unsupported;
   }
 
-let create_loadable ?rom ?frame_interrupt (i : t With_loader.t) =
-  create ?rom ?frame_interrupt ~loader:i.load i.sys
+let create_simulation ?rom ?frame_interrupt (i : t Simulation.t) =
+  create ?rom ?frame_interrupt ~loader:i.load ~bench:i.bench i.sys
 
-(** The circuit as Verilog is written from it: with [loader] for a simulation build, without for
-    synthesis. *)
-let circuit ?rom ~loader () =
-  if loader then
-    let module C = Circuit.With_interface (With_loader) (O) in
-    C.create_exn ~name (create_loadable ?rom)
+(** The circuit as Verilog is written from it: the simulation build, or without it the machine alone,
+    for synthesis. *)
+let circuit ?rom ~simulation () =
+  if simulation then
+    let module C = Circuit.With_interface (Simulation) (O) in
+    C.create_exn ~name (create_simulation ?rom)
   else
     let module C = Circuit.With_interface (I) (O) in
     C.create_exn ~name (create ?rom)

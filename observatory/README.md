@@ -42,13 +42,17 @@ carries its master cycle.
 rk86_observe bindings
 rk86_observe observe --binding fixture --trace run.vcd --print --export out/rk86/private/run
 rk86_observe replay  out/rk86/private/run
-rk86_observe parity  --binding top-min --trace a.vcd --other-binding top-min-verilator --other b.vcd
+rk86_observe parity  --binding top --trace a.vcd --other-binding top-verilator --other b.vcd --settled 2
+rk86_observe preload --binding top --trace a.vcd --image ram.bin
 ```
 
 An export holds `manifest.json` (`rk86-manifest/1`: the profile's roles and widths, the binding as it was
 run, the trace's SHA-256), the trace, `events.jsonl` and `events.txt`; `replay` reads the binding from it.
 `--manifest FILE` binds a producer that is not compiled in, with a file of the same format. `parity` observes
-two waveforms of one run and fails unless their events, commits, status reads and final registers agree.
+two waveforms of one run and fails unless their events, commits, monitor reads, DMA bytes by row, displayed
+fields, status reads and final registers agree; with `--settled N` the last N fields must also show one screen.
+`preload` fails unless every read of RAM at 1000-7fff returns what the loaded image and the writes before it
+leave, with reads before the CPU's first write and after a RESET.
 
 ## The RK lockstep
 
@@ -56,7 +60,7 @@ two waveforms of one run and fails unless their events, commits, status reads an
 and reset shadow. Each transfer of the model is held to a commit record, so shadow, ROM and RAM reads, RAM
 writes and the order of the device writes each fail under their own name; only a device read takes the
 recorded byte. READY waits and HOLD time are counted apart, and each RESET starts the model again over the
-same RAM. The tests, on the test top, are `local/rk86/test/test_rk86_lockstep.ml`.
+same RAM. The tests, on `Rk86.Top`, are `local/rk86/test/test_rk86_lockstep.ml`.
 
 ## The signal registry check (`make signals-check`)
 

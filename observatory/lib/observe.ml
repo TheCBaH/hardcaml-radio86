@@ -51,109 +51,91 @@ let bind_check (m : Manifest.t) tr =
 let to_int_opt l = Option.map Bits.to_int_exn (Logic.to_known l)
 let to_bool_opt l = Option.map (fun v -> v <> 0) (to_int_opt l)
 
+let pins (m : Manifest.t) tr net clk =
+  let scope = flat m tr net clk in
+  let probe (s : Manifest.signal) = Bind.signal ~purpose:s.name scope s.name Bind.logic in
+  let pins = List.filter (fun (s : Manifest.signal) -> s.kind = Manifest.Pin) m.signals in
+  let regs = List.filter (fun (s : Manifest.signal) -> s.kind = Manifest.Register) m.signals in
+  let with_valid = List.filter (fun (s : Manifest.signal) -> s.valid <> None) m.signals in
+  let valid_sigs =
+    if with_valid = [] then Sig.const clk []
+    else
+      Sig.all
+        (List.map
+           (fun s -> Bind.signal ~purpose:(valid_name s) scope (valid_name s) Bind.logic)
+           with_valid)
+  in
+  let pin_sigs = Sig.all (List.map probe pins) in
+  let reg_sigs = if regs = [] then Sig.const clk [] else Sig.all (List.map probe regs) in
+  let pin_sigs = Sig.map2 (fun p v -> (p, v)) pin_sigs valid_sigs in
+  Sig.map2
+    (fun (pl, vl) rl ->
+      let tbl = Hashtbl.create 32 in
+      List.iter2 (fun (s : Manifest.signal) l -> Hashtbl.replace tbl s.name l) pins pl;
+      List.iter2 (fun (s : Manifest.signal) l -> Hashtbl.replace tbl s.name l) regs rl;
+      List.iter2 (fun s l -> Hashtbl.replace tbl (valid_name s) l) with_valid vl;
+      let driven n =
+        match Hashtbl.find_opt tbl (n ^ ".valid") with
+        | None -> true
+        | Some l -> to_int_opt l = Some 1
+      in
+      let i n = if driven n then Option.bind (Hashtbl.find_opt tbl n) to_int_opt else None in
+      let b n = Option.bind (Hashtbl.find_opt tbl n) to_bool_opt in
+      let regs_v =
+        if regs = [] then None
+        else
+          Some
+            {
+              Frame.acc = i "acc";
+              bc = i "bc";
+              de = i "de";
+              hl = i "hl";
+              sp = i "sp";
+              pc = i "pc";
+              wz = i "wz";
+              z = i "z";
+              s = i "s";
+              p = i "p";
+              c = i "c";
+              ac = i "ac";
+              swap =
+                (if List.exists (fun (s : Manifest.signal) -> s.name = "xchg") regs then
+                   Frame.Flag (i "xchg")
+                 else Frame.Fixed);
+            }
+      in
+      {
+        Frame.n = 0;
+        time = 0L;
+        a = i "a";
+        dout = i "do";
+        din = i "di";
+        sync = b "sync";
+        dbin = b "dbin";
+        wr_n = b "wr_n";
+        wait = b "wait";
+        hlda = b "hlda";
+        inte = b "inte";
+        ready = b "ready";
+        hold = b "hold";
+        int_ = b "int";
+        reset = b "reset";
+        regs = regs_v;
+      })
+    pin_sigs reg_sigs
+
 let with_events ?(on_frame = ignore) (m : Manifest.t) tr f =
   match bind_check m tr with
   | Error e -> Error e
   | Ok () ->
       let net = Net.create () in
       let (Clock.Any clk) = make_clock m tr net in
-      let scope = flat m tr net clk in
-      let probe (s : Manifest.signal) = Bind.signal ~purpose:s.name scope s.name Bind.logic in
-      let pins = List.filter (fun (s : Manifest.signal) -> s.kind = Manifest.Pin) m.signals in
-      let regs = List.filter (fun (s : Manifest.signal) -> s.kind = Manifest.Register) m.signals in
-      let with_valid = List.filter (fun (s : Manifest.signal) -> s.valid <> None) m.signals in
-      let valid_sigs =
-        if with_valid = [] then Sig.const clk []
-        else
-          Sig.all
-            (List.map
-               (fun s -> Bind.signal ~purpose:(valid_name s) scope (valid_name s) Bind.logic)
-               with_valid)
-      in
-      let pin_sigs = Sig.all (List.map probe pins) in
-      let reg_sigs = if regs = [] then Sig.const clk [] else Sig.all (List.map probe regs) in
-      let pin_sigs = Sig.map2 (fun p v -> (p, v)) pin_sigs valid_sigs in
-      let frame_sig =
-        Sig.map2
-          (fun (pl, vl) rl ->
-            let tbl = Hashtbl.create 32 in
-            List.iter2 (fun (s : Manifest.signal) l -> Hashtbl.replace tbl s.name l) pins pl;
-            List.iter2 (fun (s : Manifest.signal) l -> Hashtbl.replace tbl s.name l) regs rl;
-            List.iter2 (fun s l -> Hashtbl.replace tbl (valid_name s) l) with_valid vl;
-            let driven n =
-              match Hashtbl.find_opt tbl (n ^ ".valid") with
-              | None -> true
-              | Some l -> to_int_opt l = Some 1
-            in
-            let i n = if driven n then Option.bind (Hashtbl.find_opt tbl n) to_int_opt else None in
-            let b n = Option.bind (Hashtbl.find_opt tbl n) to_bool_opt in
-            let regs_v =
-              if regs = [] then None
-              else
-                Some
-                  {
-                    Frame.acc = i "acc";
-                    bc = i "bc";
-                    de = i "de";
-                    hl = i "hl";
-                    sp = i "sp";
-                    pc = i "pc";
-                    wz = i "wz";
-                    z = i "z";
-                    s = i "s";
-                    p = i "p";
-                    c = i "c";
-                    ac = i "ac";
-                    swap =
-                      (if List.exists (fun (s : Manifest.signal) -> s.name = "xchg") regs then
-                         Frame.Flag (i "xchg")
-                       else Frame.Fixed);
-                  }
-            in
-            ( i "a",
-              i "do",
-              i "di",
-              b "sync",
-              b "dbin",
-              b "wr_n",
-              b "wait",
-              b "hlda",
-              b "inte",
-              b "ready",
-              b "hold",
-              b "int",
-              b "reset",
-              regs_v ))
-          pin_sigs reg_sigs
-      in
-      let raw =
-        Ev.when_ (Sig.enabled clk) (Sig.map2 (fun v t -> (v, t)) frame_sig (Sig.time clk))
-      in
+      let sample = Sig.map2 (fun f t -> (f, t)) (pins m tr net clk) (Sig.time clk) in
+      let raw = Ev.when_ (Sig.enabled clk) sample in
       let frames_ev =
         Ev.scan ~init:0
-          (fun n
-               ( (a, dout, din, sync, dbin, wr_n, wait, hlda, inte, ready, hold, int_, reset, regs),
-                 time ) ->
-            ( n + 1,
-              Some
-                {
-                  Frame.n;
-                  time = Ovcd_types.Timestamp.to_int64 time;
-                  a;
-                  dout;
-                  din;
-                  sync;
-                  dbin;
-                  wr_n;
-                  wait;
-                  hlda;
-                  inte;
-                  ready;
-                  hold;
-                  int_;
-                  reset;
-                  regs;
-                } ))
+          (fun n (f, time) ->
+            (n + 1, Some { f with Frame.n; time = Ovcd_types.Timestamp.to_int64 time }))
           raw
       in
       let spec =

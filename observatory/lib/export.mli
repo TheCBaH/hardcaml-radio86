@@ -21,6 +21,15 @@ val write : dir:string -> Manifest.t -> trace:string -> Events.t list -> (unit, 
 (** Writes [dir/manifest.json], a copy of [trace] as [dir/trace.vcd] or [dir/trace.fst] (by content),
     [dir/events.jsonl], [dir/events.txt] and [dir/perfetto.json]. No trace or output is held whole. *)
 
+val copy_trace : dir:string -> trace:string -> (Manifest.trace_ref, string) result
+(** A copy of [trace] as [dir/trace.vcd] or [dir/trace.fst] (by content), made if [dir] is not
+    there, and what a manifest records of it. *)
+
+val check_trace : dir:string -> Manifest.trace_ref -> (string * string, string) result
+(** The path of the recorded trace and the format of its content, once its SHA-256 agrees. *)
+
+val same_bytes : string -> string -> bool
+
 type replayed = {
   differs : string list;  (** The files whose bytes differ; empty: a byte-exact replay. *)
   legacy : bool;

@@ -20,6 +20,14 @@ tests of each part; `observe-test`, `lockstep-test` (third-party) and `rtl-test`
 simulators. The common tests use their own synthetic bench (`observatory/test/reference.json`), not either
 core's manifest.
 
+## Radio-86RK
+
+The whole machine is being built around the core, in `local/rk86` (so far `Roms`, the monitor and the font,
+and `Glyph`, a character cell as the 8275 shows it) with its analysis in `observatory/rk86` (so far the
+monitor's symbols and the [trace profile](observatory/README.md#the-rk-trace-profile-rk861) with its bus
+commit stream). The build reads them from two submodules, `git submodule update --init`;
+[PROVENANCE.md](PROVENANCE.md) records where the bytes come from and which outputs hold them.
+
 ## The observatory
 
 `i8080_trace` (library) and `i8080_observe` (command):
@@ -90,10 +98,14 @@ make rtl-lockstep-test   # Rivet's seeded programs on the core, in lockstep with
   [devcontainer.retrocpu-tools](https://github.com/TheCBaH/devcontainer.retrocpu-tools) release named in
   `scripts/retrocpu.pin`, by tag and SHA-256 (`scripts/retrocpu-fetch.sh` refuses anything else). No
   simulator or assembler is built here; Icarus Verilog and Verilator are the image's Debian packages.
+- yosys, nextpnr and fpga-as in the image are the prebuilt static musl tools of a
+  [devcontainer.openxc7](https://github.com/TheCBaH/devcontainer.openxc7) release, pinned by tag and
+  SHA-256 in `.devcontainer/Dockerfile`.
 
 ## Tests
 
-`make ci`: format check, build, unit tests (ppx_expect, no simulator needed; they include every input of
+`make ci`: format check, build, `signals-check` (every
+[signal registry](observatory/README.md#the-signal-registry-check-make-signals-check) against a waveform of its producer), unit tests (ppx_expect, no simulator needed; they include every input of
 the core's ALU against Rivet's model and all 256 opcodes of the core, from three starting states, replayed in Rivet's model), `observe-test` (the
 MVI/STA/HLT fixtures against the K4 hand traces and the committed events, a manifest that names a missing
 path, `8080PRE` in lockstep with planted model bugs, byte-exact replay) and `lockstep-test` (24 seeded
@@ -109,6 +121,16 @@ T-states, the count of Rivet's model and of `vm80a_sim`.
 
 `observatory/lockstep-known.txt` lists the differences between the core and the model that were investigated;
 anything else stops the run.
+
+## What CI publishes
+
+The workflows upload `out/upload/` and `out/rk86/summary/*.json`, nothing else. `make stage-uploads`
+(`local/scripts/stage-uploads.sh`) fills `out/upload/` from an allowlist of the CPU artifacts, never from
+`out/rk86/`, and leaves it empty unless `rom-scan.sh` passes every file: a backstop that knows eight-byte
+pieces of the RK86 monitor and font, raw or as hex, and the monitor's strings. A summary has one shape,
+`Rk86_summary` (`observatory/rk86/summary`): a case name, address ranges, a match flag and counts.
+`summary-check.sh` rewrites each through that type's codec, refusing unknown or repeated members, and runs
+`rom-scan.sh` on the result; the workflows upload summaries only if it succeeds.
 
 ## Licence
 

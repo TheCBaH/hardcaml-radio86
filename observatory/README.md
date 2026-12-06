@@ -7,10 +7,46 @@ locally generated one ([`../local`](../local)) each bring a manifest and use thi
 | Path | What it is |
 | --- | --- |
 | `lib/` | `i8080_trace`: `Manifest`, `Observe`, `Discover`, `Bus`, `Instr`, `Regs`, `Trail`, `Lockstep`, `Events`, `Perfetto`, `Export` and the K4 pin-trace format (see the top-level README). |
-| `bin/` | `i8080_observe`, the command over the library. |
+| `bin/` | `i8080_observe`, the command over the library, and `rk86_observe`. |
+| `rk86/` | `rk86_observe`: the Radio-86RK monitor's symbols and the RK trace profile (below). |
+| `rk86/summary/` | `rk86_summary`: the summary an RK86 run publishes (names and numbers only), its writer, and the check `local/scripts/summary-check.sh` runs before upload. |
 | `docs/manifest.md` | The manifest format. |
 | `lockstep-known.txt` | Differences between Rivet's model and the hardware that were investigated (XTHL's write order); `lockstep --known` takes it, anything else stops a run. |
 | `testing/` | `i8080_trace_testing`, support shared by every test directory: the hand-written K4 traces, a synthetic waveform writer (`Synth`) and programs run in Rivet's model (`Model_trace`). |
-| `test/` | Unit tests that need neither RTL; they use `reference.json`, the manifest of the synthetic bench. |
+| `test/` | Unit tests that need neither RTL; they use `reference.json`, the manifest of the synthetic bench, and for the RK profile `rk86_fixture.ml`, a table of signal values played by a small circuit. |
 
 `make test-observatory` runs them.
+
+## The RK trace profile (`rk86/1`)
+
+In the whole machine several 8080 pins are internal and there is a master clock faster than the CPU.
+`Roles` lists the signals the profile needs: the master clock, the CPU tick enable, RESET, the CPU pins
+and registers of `local/manifest.json`, and the commit record (`bus_commit` and `bus_write`, `bus_addr`,
+`bus_data`, `bus_owner`). Each waveform producer has a binding in `Bindings`, an OCaml value naming the
+path of every role and the sampling edge, so a new role does not compile until every binding names it.
+
+Two samplers read the trace: CPU frames where the tick is high, fed to the i8080 models, and every master
+clock, fed to `Commits` (a RESET between two ticks also reaches the next CPU frame). Every event carries
+its master cycle. `Commits.Mem_fold` folds the write commits over a baseline image.
+
+```sh
+rk86_observe bindings
+rk86_observe observe --binding fixture --trace run.vcd --print --export out/rk86/private/run
+rk86_observe replay  out/rk86/private/run
+```
+
+An export holds `manifest.json` (`rk86-manifest/1`: the profile's roles and widths, the binding as it was
+run, the trace's SHA-256), the trace, `events.jsonl` and `events.txt`; `replay` reads the binding from it.
+`--manifest FILE` binds a producer that is not compiled in, with a file of the same format.
+
+## The signal registry check (`make signals-check`)
+
+A signal registry is what binds a producer's signals: `local/manifest.json`, `thirdparty/vm80a/manifest.json`
+and the entries of `Bindings.registry`. A change that adds, renames or removes a signal changes the
+registry in the same commit. `make signals-check` (part of `make ci`) compares each with a waveform its
+producer writes then, and fails on a registered path that is missing or has another width, with the
+candidates it finds (for a binding, as OCaml lines to paste). For a top of this repository it also fails on
+a port that is neither bound nor listed as unobserved with a reason: in `Bindings.registry` for the RK
+producers, in `local/trace/cpu_registry.ml` for the core. vm80a is not ours, so only its paths are
+checked. It only suggests; it rewrites nothing. A new binding needs its waveform in
+`local/scripts/signals-check.sh`.

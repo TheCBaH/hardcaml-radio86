@@ -1,0 +1,8 @@
+[submodule "thirdparty/emu80v4"]
+	path = thirdparty/emu80v4
+	url = https://github.com/vpyk/emu80v4
+	shallow = true
+[submodule "thirdparty/rk86-monitor"]
+	path = thirdparty/rk86-monitor
+	url = https://github.com/begoon/rk86-monitor
+	shallow = true

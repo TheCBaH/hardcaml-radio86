@@ -43,61 +43,57 @@ let header (m : Manifest.t) =
          ("format", J.Str "i8080-events/1"); ("manifest", J.Str m.id); ("profile", J.Str m.profile);
        ])
 
-let to_json = function
+let to_value = function
   | End { tstates; first_t1 } ->
       Some
-        (render
-           (J.Obj
-              [
-                ("ev", J.Str "end");
-                ("tstates", J.Int tstates);
-                ("first_t1", match first_t1 with Some n -> J.Int n | None -> J.Null);
-              ]))
+        (J.Obj
+           [
+             ("ev", J.Str "end");
+             ("tstates", J.Int tstates);
+             ("first_t1", match first_t1 with Some n -> J.Int n | None -> J.Null);
+           ])
   | Bus (Bus.Start _) -> None
   | Bus (Bus.Reset { epoch; at }) ->
-      Some (render (J.Obj [ ("ev", J.Str "reset"); ("epoch", J.Int epoch); ("at", J.Int at) ]))
-  | Bus (Bus.Done c) -> Some (render (J.Obj (("ev", J.Str "transfer") :: cycle_fields c)))
+      Some (J.Obj [ ("ev", J.Str "reset"); ("epoch", J.Int epoch); ("at", J.Int at) ])
+  | Bus (Bus.Done c) -> Some (J.Obj (("ev", J.Str "transfer") :: cycle_fields c))
   | Bus (Bus.Abandoned { cycle; why }) ->
-      Some
-        (render
-           (J.Obj ((("ev", J.Str "abandoned") :: cycle_fields cycle) @ [ ("why", J.Str why) ])))
+      Some (J.Obj ((("ev", J.Str "abandoned") :: cycle_fields cycle) @ [ ("why", J.Str why) ]))
   | Bus (Bus.Note { at; msg }) | Instr (Instr.Note { at; msg }) ->
-      Some (render (J.Obj [ ("ev", J.Str "note"); ("at", J.Int at); ("msg", J.Str msg) ]))
+      Some (J.Obj [ ("ev", J.Str "note"); ("at", J.Int at); ("msg", J.Str msg) ])
   | Instr (Instr.Halt_evidence { first; samples }) ->
       Some
-        (render
-           (J.Obj
-              [
-                ("ev", J.Str "halt_evidence");
-                ("first", J.Int first);
-                ( "samples",
-                  J.List
-                    (List.map
-                       (fun (n, a, pc) ->
-                         J.Obj [ ("n", J.Int n); ("a", hex 4 a); ("pc", hex 4 pc) ])
-                       samples) );
-              ]))
+        (J.Obj
+           [
+             ("ev", J.Str "halt_evidence");
+             ("first", J.Int first);
+             ( "samples",
+               J.List
+                 (List.map
+                    (fun (n, a, pc) -> J.Obj [ ("n", J.Int n); ("a", hex 4 a); ("pc", hex 4 pc) ])
+                    samples) );
+           ])
   | Instr (Instr.Instruction i) ->
       Some
-        (render
-           (J.Obj
-              [
-                ("ev", J.Str "instr");
-                ("idx", J.Int i.idx);
-                ("epoch", J.Int i.epoch);
-                ("pc", hex 4 i.pc);
-                ("bytes", J.Str (bytes_text i.bytes));
-                ("text", match i.text with Some t -> J.Str t | None -> J.Null);
-                ("first", J.Int i.first);
-                ("last", J.Int i.last);
-                ("tstates", J.Int i.tstates);
-                ("transfers", J.List (List.map (fun (c : Bus.cycle) -> J.Int c.seq) i.accesses));
-                ("before", regs_json i.before);
-                ("after", regs_json i.after);
-                ("changes", changes_json i);
-                ("complete", J.Bool i.complete);
-                ("why", if i.complete then J.Null else J.Str i.why);
-              ]))
+        (J.Obj
+           [
+             ("ev", J.Str "instr");
+             ("idx", J.Int i.idx);
+             ("epoch", J.Int i.epoch);
+             ("pc", hex 4 i.pc);
+             ("bytes", J.Str (bytes_text i.bytes));
+             ("text", match i.text with Some t -> J.Str t | None -> J.Null);
+             ("first", J.Int i.first);
+             ("last", J.Int i.last);
+             ("tstates", J.Int i.tstates);
+             ("transfers", J.List (List.map (fun (c : Bus.cycle) -> J.Int c.seq) i.accesses));
+             ("before", regs_json i.before);
+             ("after", regs_json i.after);
+             ("changes", changes_json i);
+             ("complete", J.Bool i.complete);
+             ("why", if i.complete then J.Null else J.Str i.why);
+           ])
+
+let to_json e = Option.map render (to_value e)
 
 let to_text = function
   | End { tstates; first_t1 } ->

@@ -1,0 +1,11 @@
+(library
+ (name rk86)
+ (public_name hardcaml-radio86.rk86))
+
+(rule
+ (with-stdout-to
+  rk86_rom_data.ml
+  (run
+   gen/gen_roms.exe
+   %{dep:../../thirdparty/emu80v4/dist/rk86/rk86.rom}
+   %{dep:../../thirdparty/emu80v4/dist/rk86/sgr.bin})))

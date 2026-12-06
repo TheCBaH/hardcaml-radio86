@@ -10,6 +10,9 @@ type t =
 val header : Manifest.t -> string
 (** The first line of a JSONL stream: format and the manifest's identity. *)
 
+val to_value : t -> Hwfrp_sinks.Json.t option
+(** The object of {!to_json}, for a stream that adds members to it. *)
+
 val to_json : t -> string option
 (** One JSON object on one line; [None] for the events that are only inputs of other models
     ({!Bus.Start}). *)

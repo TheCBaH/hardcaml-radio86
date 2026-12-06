@@ -44,6 +44,13 @@ let find sigs p =
 let check m sigs = List.map (fun p -> (p, find sigs p)) (probes m)
 let dotted = String.concat "."
 
+let nearest sigs p =
+  List.filter
+    (fun (s : Ovcd_signals.t) ->
+      let l = normal (leaf s.parts) and w = normal (leaf p.path) in
+      l <> "" && w <> "" && (String.starts_with ~prefix:w l || String.starts_with ~prefix:l w))
+    sigs
+
 let hint sigs p =
   match find sigs p with
   | Present -> None
@@ -52,13 +59,7 @@ let hint sigs p =
         (Printf.sprintf "%s: declared as %s" p.name
            (String.concat ", " (List.map (fun (s : Ovcd_signals.t) -> s.path) l)))
   | Missing ->
-      let like =
-        List.filter
-          (fun (s : Ovcd_signals.t) ->
-            let l = normal (leaf s.parts) and w = normal (leaf p.path) in
-            l <> "" && w <> "" && (String.starts_with ~prefix:w l || String.starts_with ~prefix:l w))
-          sigs
-      in
+      let like = nearest sigs p in
       if like = [] then None
       else
         Some

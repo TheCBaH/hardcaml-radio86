@@ -48,6 +48,8 @@ type t = {
           export made before there were versions. *)
 }
 
+val rule_jsont : rule Jsont.t
+val trace_ref_jsont : trace_ref Jsont.t
 val format : string
 val profile : string
 

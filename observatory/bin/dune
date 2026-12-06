@@ -2,4 +2,12 @@
  (name i8080_observe)
  (public_name i8080_observe)
  (package hardcaml-radio86)
+ (modules i8080_observe probe)
  (libraries i8080_trace cmdliner))
+
+(executable
+ (name rk86_observe)
+ (public_name rk86_observe)
+ (package hardcaml-radio86)
+ (modules rk86_observe)
+ (libraries rk86_observe hwfrp.native cmdliner))

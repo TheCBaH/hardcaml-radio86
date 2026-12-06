@@ -1,0 +1,312 @@
+(* The RK trace profile on the fixture's waveforms. *)
+open Rk86_observe
+module F = Rk86_fixture
+
+let fixture = Bindings.fixture
+let ( // ) = Filename.concat
+let read f = In_channel.with_open_bin f In_channel.input_all
+let write f s = Out_channel.with_open_bin f (fun oc -> Out_channel.output_string oc s)
+let ok = function Ok x -> x | Error l -> failwith (String.concat "\n" l)
+let observe ?(binding = fixture) vcd = ok (Observe.run binding (Hwfrp_native.open_file vcd))
+let print e = Option.iter print_endline (Events.to_text e)
+
+let commits (r : Observe.capture) =
+  List.filter_map (function Events.Bus o -> Some o | Events.Cpu _ -> None) r.events
+
+let fold ?baseline outs =
+  List.fold_left Commits.Mem_fold.step (Commits.Mem_fold.create ?baseline ()) outs
+
+let byte m a =
+  match Commits.Mem_fold.byte m a with Some v -> Printf.sprintf "%02x" v | None -> "~~"
+
+let%expect_test "fixture_binding" =
+  let r =
+    observe
+      (F.vcd (F.reset @ F.fetch ~pc:0 0x77 @ F.write ~pc:1 ~addr:0x2000 0x2a @ F.fetch ~pc:1 0x00))
+  in
+  (match I8080_trace.Manifest.validate (Profile.cpu_manifest fixture) with
+  | Ok () -> print_endline "the CPU part is a valid i8080 manifest"
+  | Error l -> List.iter print_endline l);
+  Printf.printf "%d master cycles, %d T-states\n" r.stats.cycles r.stats.tstates;
+  List.iter print r.events;
+  [%expect
+    {|
+    the CPU part is a valid i8080 manifest
+    48 master cycles, 12 T-states
+    @0 bus-reset epoch=0
+    @3 reset epoch=0 at=0
+    @11 commit r a=0000 d=77 cpu epoch=0
+    @7-15 xfer fetch       a=0000 d=77 T1-3 waits=0
+    @31 commit w a=2000 d=2a cpu epoch=0
+    @23-31 xfer mem_write   a=2000 d=2a T5-7 waits=0
+    @39 commit r a=0001 d=00 cpu epoch=0
+    @35-43 xfer fetch       a=0001 d=00 T8-10 waits=0
+    @7-31 instr #0 0000: mov m, a [77] T1-7 7T pc:0000->0001
+    @35-43 instr #1 0001: nop [00] T8-10 3T regs=unobserved INCOMPLETE: end of the capture
+    @47 end tstates=12 first_t1=1
+    |}]
+
+(* the write at 2001 waits in TW; RESET is one master clock between two ticks *)
+let reset_rows =
+  let driven = { F.idle with pc = 2; a = 0x2001; dout = 0x55; dout_en = true } in
+  let tw = F.tstate { driven with wr_n = false; wait = true } in
+  let cleared k r = if k > 1 then { F.idle with tick = r.F.tick } else r in
+  F.reset @ F.fetch ~pc:0 0x77 @ F.write ~pc:1 ~addr:0x2000 0x2a @ F.fetch ~pc:1 0x77
+  @ F.tstate { driven with dout = 0x00; sync = true }
+  @ F.tstate driven
+  @ List.mapi cleared (F.at 1 (fun r -> { r with reset = true }) tw)
+  @ F.fetch ~pc:0 0x77
+
+let%expect_test "reset_between_ticks" =
+  let r = observe (F.vcd reset_rows) in
+  let off_tick =
+    List.exists (fun (c, (f : I8080_trace.Frame.t)) -> c mod F.period <> F.period - 1) r.frames
+  in
+  Printf.printf "a frame off the tick: %b\n" off_tick;
+  List.iter
+    (fun e ->
+      match e with
+      | Events.Bus _ -> print e
+      | Cpu { ev = I8080_trace.Events.Bus (Reset _ | Abandoned _); _ } -> print e
+      | Cpu _ -> ())
+    r.events;
+  let m = fold ~baseline:(String.make 0x4000 '\000') (commits r) in
+  Printf.printf "image: 2000=%s 2001=%s\n" (byte m 0x2000) (byte m 0x2001);
+  [%expect
+    {|
+    a frame off the tick: false
+    @0 bus-reset epoch=0
+    @3 reset epoch=0 at=0
+    @11 commit r a=0000 d=77 cpu epoch=0
+    @31 commit w a=2000 d=2a cpu epoch=0
+    @39 commit r a=0001 d=77 cpu epoch=0
+    @57 discarded w a=2001 since @56 epoch=0: reset
+    @57 bus-reset epoch=1
+    @59 reset epoch=1 at=14
+    @51-51 abandoned mem_write   a=2001 d=~ T12-12 waits=0: reset
+    @67 commit r a=0000 d=77 cpu epoch=1
+    image: 2000=2a 2001=00
+    |}]
+
+(* the master cycles at which the CPU sampled T-states, and those of the commits *)
+let coordinates rows =
+  let r = observe (F.vcd rows) in
+  List.iter
+    (function
+      | Events.Bus (Commits.Commit c) as e ->
+          let before =
+            List.fold_left
+              (fun acc (cycle, (f : I8080_trace.Frame.t)) ->
+                if cycle <= c.cycle then Some (cycle, f.n) else acc)
+              None r.frames
+          in
+          (match before with
+          | Some (cycle, n) ->
+              Printf.printf "T-state %d sampled at @%d, commit %d later: " n cycle (c.cycle - cycle)
+          | None -> print_string "before the first T-state: ");
+          print e
+      | _ -> ())
+    r.events
+
+(* a DMA commit one master clock after the sample of a held T-state *)
+let%expect_test "event_between_ticks" =
+  let held = F.tstate { F.idle with hlda = true } in
+  let dma = { F.write = false; addr = 0x76d0; data = 0x41; dma = true } in
+  coordinates (F.reset @ held @ F.at 0 (fun r -> { r with commit = Some dma }) held);
+  [%expect {| T-state 1 sampled at @7, commit 1 later: @8 commit r a=76d0 d=41 dma epoch=0 |}]
+
+(* the CPU's read-latch edge: the commit and the sample of T2 are the same master clock *)
+let%expect_test "event_on_tick" =
+  coordinates (F.reset @ F.fetch ~pc:0 0x77);
+  [%expect {| T-state 2 sampled at @11, commit 0 later: @11 commit r a=0000 d=77 cpu epoch=0 |}]
+
+let%expect_test "pending_at_end" =
+  let rows = F.reset @ F.write ~pc:1 ~addr:0x2000 0x2a in
+  (* cut before the commit of the write's T3 *)
+  let rows = List.filteri (fun i _ -> i < List.length rows - 1) rows in
+  let r = observe (F.vcd rows) in
+  List.iter print (List.map (fun o -> Events.Bus o) (commits r));
+  Printf.printf "2000=%s\n" (byte (fold (commits r)) 0x2000);
+  [%expect
+    {|
+    @0 bus-reset epoch=0
+    @14 discarded w a=2000 since @12 epoch=0: end of the capture
+    2000=~~
+    |}]
+
+(* a read that never commits, and a write whose commit shares its sample with RESET *)
+let%expect_test "commit_edges" =
+  let uncommitted = List.map (fun r -> { r with F.commit = None }) (F.fetch ~pc:0 0x77) in
+  let both =
+    List.map
+      (fun r -> if r.F.commit = None then r else { r with reset = true })
+      (F.write ~pc:1 ~addr:0x2000 0x2a)
+  in
+  let r = observe (F.vcd (F.reset @ uncommitted @ both @ F.tstate F.idle)) in
+  List.iter print (List.map (fun o -> Events.Bus o) (commits r));
+  [%expect
+    {|
+    @0 bus-reset epoch=0
+    @12 discarded r a=0000 since @8 epoch=0: the strobe ended without a commit
+    @31 commit w a=2000 d=2a cpu epoch=0
+    @31 bus-reset epoch=1
+    |}]
+
+(* T-states of different lengths: the master cycles of the CPU events are those of their frames *)
+let%expect_test "uneven_ticks" =
+  let rows = F.reset @ F.fetch ~pc:0 0x77 @ F.write ~pc:1 ~addr:0x2000 0x2a @ F.fetch ~pc:1 0x00 in
+  let rec stretch i = function
+    | a :: b :: c :: d :: rest ->
+        List.init (i * i mod 5) (fun _ -> a) @ (a :: b :: c :: d :: stretch (i + 1) rest)
+    | rest -> rest
+  in
+  let r = observe (F.vcd (stretch 0 rows)) in
+  let cycles = List.map fst r.frames in
+  print_endline (String.concat " " (List.map string_of_int cycles));
+  let at = List.nth cycles in
+  List.iter
+    (function
+      | Events.Cpu { first = Some first; cycle; ev = I8080_trace.Events.Bus (Done c) } ->
+          Printf.printf "T%d-%d @%d-%d %b\n" c.first c.last first cycle
+            (first = at c.first && cycle = at c.last)
+      | _ -> ())
+    r.events;
+  [%expect
+    {|
+    3 8 16 24 29 33 38 46 54 59 63 68
+    T1-3 @8-24 true
+    T5-7 @33-46 true
+    T8-10 @54-63 true
+    |}]
+
+let%expect_test "mem_fold_unknown" =
+  let commit ?addr ?data write =
+    Commits.Commit { cycle = 0; epoch = 0; write; addr; data; owner = Some Cpu }
+  in
+  let m = fold ~baseline:"\001\002\003" [ commit ~addr:1 ~data:9 (Some true) ] in
+  Printf.printf "%s %s %s %s\n" (byte m 0) (byte m 1) (byte m 2) (byte m 3);
+  let step = Commits.Mem_fold.step in
+  let m = step m (commit ~addr:0 ~data:7 None) in
+  Printf.printf "a transfer of unknown direction: %s %s\n" (byte m 0) (byte m 1);
+  let m = step (step m (commit ~data:7 (Some true))) (commit ~addr:2 ~data:4 (Some true)) in
+  Printf.printf "after a write to an unknown address: %s %s %s\n" (byte m 0) (byte m 1) (byte m 2);
+  [%expect
+    {|
+    01 09 03 ~~
+    a transfer of unknown direction: ~~ 09
+    after a write to an unknown address: ~~ ~~ 04
+    |}]
+
+let%expect_test "binding_missing_path" =
+  let paths = { fixture.paths with bus_addr = "outputs.bus_adr"; hold = "outputs.hold" } in
+  let vcd = F.vcd F.reset in
+  (match Observe.run { fixture with paths } (Hwfrp_native.open_file vcd) with
+  | Ok _ -> print_endline "accepted"
+  | Error l -> List.iter print_endline l);
+  [%expect
+    {|
+    binding fixture, role hold: no signal outputs.hold of width 1
+    binding fixture, role bus_addr: no signal outputs.bus_adr of width 16
+    |}]
+
+let%expect_test "rk86_export_replay" =
+  let vcd = F.vcd reset_rows in
+  let dir = Filename.temp_dir "rk86" ".export" in
+  (match Export.observe ~export:dir fixture ~trace:vcd with
+  | Ok s -> Printf.printf "%d master cycles, %d T-states\n" s.cycles s.tstates
+  | Error e -> print_endline e);
+  print_endline (String.concat " " (List.sort compare (Array.to_list (Sys.readdir dir))));
+  let load () =
+    match Binding_file.load (dir // "manifest.json") with Ok m -> m | Error e -> failwith e
+  in
+  let m = load () in
+  Printf.printf "binding %s recorded: %b, trace copied: %b\n" m.binding.name (m.binding = fixture)
+    (read (dir // (Option.get m.trace).file) = read vcd);
+  let replay () =
+    match Export.replay ~dir with
+    | Ok [] -> print_endline "replay: byte exact"
+    | Ok differs -> Printf.printf "replay differs: %s\n" (String.concat " " differs)
+    | Error e -> Printf.printf "replay: %s\n" e
+  in
+  replay ();
+  String.split_on_char '\n' (read (dir // "events.jsonl"))
+  |> List.filteri (fun i _ -> i < 4)
+  |> List.iter print_endline;
+  (* replay reads the binding of the bundle, not the compiled one *)
+  let record paths =
+    write (dir // "manifest.json")
+      (Binding_file.to_string { m with binding = { fixture with paths } })
+  in
+  record { fixture.paths with bus_data = "outputs.dout" };
+  replay ();
+  record { fixture.paths with bus_data = "outputs.bus_dat" };
+  replay ();
+  record fixture.paths;
+  write (dir // "events.txt") (read (dir // "events.txt") ^ "more\n");
+  replay ();
+  [%expect
+    {|
+    76 master cycles, 19 T-states
+    events.jsonl events.txt manifest.json trace.vcd
+    binding fixture recorded: true, trace copied: true
+    replay: byte exact
+    {"format":"rk86-events/1","binding":"fixture","profile":"rk86/1"}
+    {"ev":"bus_reset","cycle":0,"epoch":0}
+    {"ev":"reset","cycle":3,"epoch":0,"at":0}
+    {"ev":"commit","cycle":11,"epoch":0,"write":false,"addr":"0x0000","data":"0x77","owner":"cpu"}
+    replay differs: events.jsonl events.txt
+    replay: binding fixture, role bus_data: no signal outputs.bus_dat of width 8
+    replay differs: events.txt
+    |}]
+
+let%expect_test "binding_file_profile" =
+  let json = Binding_file.to_string { binding = fixture; trace = None } in
+  (match Binding_file.of_string json with
+  | Ok m -> Printf.printf "round trip: %b\n" (m.binding = fixture && m.trace = None)
+  | Error e -> print_endline e);
+  (* a file of another profile: one role gone, one of another width, one extra *)
+  let edit members =
+    List.filter_map
+      (fun (((name, _) as n), v) ->
+        match name with
+        | "bus_owner" -> None
+        | "bus_data" ->
+            Some
+              ( n,
+                Jsont.Json.(
+                  object'
+                    [
+                      mem (name "path") (list [ string "outputs"; string "bus_data" ]);
+                      mem (name "width") (int 16);
+                    ]) )
+        | _ -> Some (n, v))
+      members
+    @ [
+        Jsont.Json.(
+          mem (name "ppi_pa") (object' [ mem (name "path") (list []); mem (name "width") (int 8) ]));
+      ]
+  in
+  let changed =
+    match Jsont_bytesrw.decode_string Jsont.json json with
+    | Ok (Jsont.Object (members, meta)) ->
+        Jsont.Object
+          ( List.map
+              (fun (((name, _) as n), v) ->
+                match (name, v) with
+                | "roles", Jsont.Object (roles, m) -> (n, Jsont.Object (edit roles, m))
+                | _ -> (n, v))
+              members,
+            meta )
+    | _ -> failwith "not an object"
+  in
+  (match Jsont_bytesrw.encode_string Jsont.json changed with
+  | Ok s -> (
+      match Binding_file.of_string ~file:"old.json" s with
+      | Ok _ -> print_endline "accepted"
+      | Error e -> print_endline e)
+  | Error e -> print_endline e);
+  [%expect
+    {|
+    round trip: true
+    old.json: role bus_data: width 16, the profile has 8; role bus_owner is missing; unknown role ppi_pa
+    |}]

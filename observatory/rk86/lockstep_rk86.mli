@@ -48,3 +48,15 @@ val run :
   report
 (** [rom] is the 2 KiB monitor the machine runs, [ram] what its RAM held when the capture began
     (zeros without it and after it). *)
+
+val run_trace :
+  ?plant:I8080_trace.Lockstep.plant ->
+  ?all:bool ->
+  rom:string ->
+  ?ram:string ->
+  Profile.binding ->
+  Hwfrp.Trace.t ->
+  (report, string list) result
+(** {!run} on a waveform as {!Observe.with_events} reads it, with the same report. Nothing of the
+    capture is held: what stays in memory is the instruction being compared and the T-states, bus
+    records and events from it on to the next instruction. *)

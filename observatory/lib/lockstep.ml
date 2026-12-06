@@ -122,7 +122,7 @@ module Model (V : Rivet_compute.VALUE with type t = int) (M : MEMORY) = struct
       rpc = st.pc;
     }
 
-  let run ~all ~held mem setup ~time_of (instrs : Instr.t list) =
+  let run ~all ~held mem setup ~time_of (instrs : Instr.t Seq.t) =
     List.iter (fun (a, s) -> M.poke mem a s) setup.memory;
     let st = C.create ~env:{ C.input = M.input mem; output = M.output mem } mem in
     st.C.pc <- setup.pc;
@@ -157,7 +157,6 @@ module Model (V : Rivet_compute.VALUE with type t = int) (M : MEMORY) = struct
         | C.Out (a, v) -> accesses := Out (a, v) :: !accesses);
     let skipped = ref 0 and compared = ref 0 and partial = ref 0 and tail = ref 0 in
     let all_waits = ref 0 and all_held = ref 0 in
-    let total = List.length instrs in
     let div = ref None and finished = ref false and found = ref [] and classified = ref [] in
     let diverge (i : Instr.t) what detail =
       let d =
@@ -223,125 +222,131 @@ module Model (V : Rivet_compute.VALUE with type t = int) (M : MEMORY) = struct
           | _ -> None)
         rest
     in
-    List.iteri
-      (fun pos (i : Instr.t) ->
-        if (not (stop ())) && not !finished then
-          if (not !started) && i.pc <> Some setup.pc then incr skipped
+    let each ~last (i : Instr.t) =
+      if (not (stop ())) && not !finished then
+        if (not !started) && i.pc <> Some setup.pc then incr skipped
+        else begin
+          started := true;
+          let complete = i.complete in
+          (if !compared = 0 then
+             match i.before with
+             | Some ob -> (
+                 let mb = regs st in
+                 let m =
+                   Regs.of_ints ~a:mb.Rivet_i8080_sem.ra ~b:mb.rb ~c:mb.rc ~d:mb.rd ~e:mb.re
+                     ~h:mb.rh ~l:mb.rl ~f:mb.flags ~sp:mb.rsp ~pc:mb.rpc
+                 in
+                 match List.find_opt (fun n -> Regs.get ob n <> Regs.get m n) Regs.names with
+                 | Some n ->
+                     let show = function Some v -> Printf.sprintf "%x" v | None -> "unknown" in
+                     diverge i "initial state"
+                       (Printf.sprintf "register %s: observed %s, model %s" n
+                          (show (Regs.get ob n))
+                          (show (Regs.get m n)))
+                 | None -> ())
+             | None -> ());
+          let partial_ok =
+            (not complete) && i.why = "end of the capture"
+            && match i.expected_len with Some l -> List.length i.bytes = l | None -> false
+          in
+          if stop () then ()
+          else if cut_tail ~last i then incr tail
+          else if (not complete) && not partial_ok then
+            diverge i "capture" ("the observed instruction is incomplete: " ^ i.why)
           else begin
-            started := true;
-            let complete = i.complete in
-            (if !compared = 0 then
-               match i.before with
-               | Some ob -> (
-                   let mb = regs st in
-                   let m =
-                     Regs.of_ints ~a:mb.Rivet_i8080_sem.ra ~b:mb.rb ~c:mb.rc ~d:mb.rd ~e:mb.re
-                       ~h:mb.rh ~l:mb.rl ~f:mb.flags ~sp:mb.rsp ~pc:mb.rpc
-                   in
-                   match List.find_opt (fun n -> Regs.get ob n <> Regs.get m n) Regs.names with
-                   | Some n ->
-                       let show = function Some v -> Printf.sprintf "%x" v | None -> "unknown" in
-                       diverge i "initial state"
-                         (Printf.sprintf "register %s: observed %s, model %s" n
-                            (show (Regs.get ob n))
-                            (show (Regs.get m n)))
-                   | None -> ())
-               | None -> ());
-            let partial_ok =
-              (not complete) && i.why = "end of the capture"
-              && match i.expected_len with Some l -> List.length i.bytes = l | None -> false
+            let before = regs st in
+            fetched := [];
+            accesses := [];
+            M.start mem i;
+            let t0 = st.C.tstates in
+            C.step st;
+            let seen = M.verdict mem in
+            let after = regs st in
+            let mfetched = List.rev !fetched and maccess = List.rev !accesses in
+            let mregs =
+              Regs.of_ints ~a:after.Rivet_i8080_sem.ra ~b:after.rb ~c:after.rc ~d:after.rd
+                ~e:after.re ~h:after.rh ~l:after.rl ~f:after.flags ~sp:after.rsp ~pc:after.rpc
             in
-            if stop () then ()
-            else if cut_tail ~last:(pos = total - 1) i then incr tail
-            else if (not complete) && not partial_ok then
-              diverge i "capture" ("the observed instruction is incomplete: " ^ i.why)
-            else begin
-              let before = regs st in
-              fetched := [];
-              accesses := [];
-              M.start mem i;
-              let t0 = st.C.tstates in
-              C.step st;
-              let seen = M.verdict mem in
-              let after = regs st in
-              let mfetched = List.rev !fetched and maccess = List.rev !accesses in
-              let mregs =
-                Regs.of_ints ~a:after.Rivet_i8080_sem.ra ~b:after.rb ~c:after.rc ~d:after.rd
-                  ~e:after.re ~h:after.rh ~l:after.rl ~f:after.flags ~sp:after.rsp ~pc:after.rpc
-              in
-              (if i.pc <> Some before.Rivet_i8080_sem.rpc then
-                 diverge i "pc"
-                   (Printf.sprintf "observed %s, model %04x"
-                      (match i.pc with Some p -> Printf.sprintf "%04x" p | None -> "unknown")
-                      before.rpc)
-               else if Result.is_error seen then
-                 Result.iter_error (fun (what, detail) -> diverge i what detail) seen
-               else if i.bytes <> mfetched then
-                 diverge i "bytes"
-                   (Printf.sprintf "observed %s, model %s"
-                      (String.concat " " (List.map (Printf.sprintf "%02x") i.bytes))
-                      (String.concat " " (List.map (Printf.sprintf "%02x") mfetched)))
-               else
-                 let obs = observed_accesses i in
-                 if List.exists Result.is_error obs then
-                   diverge i "unobserved" "an address or data byte of a bus transfer is unknown"
-                 else begin
-                   let obs = List.map Result.get_ok obs in
-                   let continue_ =
-                     if obs = maccess then true
-                     else if List.sort compare obs = List.sort compare maccess then
-                       issue i "access order"
-                         (Printf.sprintf "observed [%s], model [%s]" (show_accesses obs)
-                            (show_accesses maccess))
-                     else begin
-                       diverge i "accesses"
-                         (Printf.sprintf "observed [%s], model [%s]" (show_accesses obs)
-                            (show_accesses maccess));
-                       false
-                     end
-                   in
-                   if not continue_ then ()
-                   else if partial_ok then incr partial
-                   else
-                     match i.after with
-                     | None ->
-                         diverge i "unobserved"
-                           "the registers after the instruction are not observed"
-                     | Some oa -> (
-                         match
-                           List.find_opt (fun n -> Regs.get oa n <> Regs.get mregs n) Regs.names
-                         with
-                         | Some n ->
-                             let show = function
-                               | Some v -> Printf.sprintf "%x" v
-                               | None -> "unknown"
-                             in
-                             diverge i ("reg " ^ n)
-                               (Printf.sprintf "observed %s, model %s"
-                                  (show (Regs.get oa n))
-                                  (show (Regs.get mregs n)))
-                         | None ->
-                             let waits =
-                               List.fold_left (fun a (c : Bus.cycle) -> a + c.waits) 0 i.accesses
-                             in
-                             let model_t = st.C.tstates - t0 in
-                             let held = held i ~model:model_t in
-                             if i.tstates - waits - held <> model_t then
-                               diverge i "tstates"
-                                 (Printf.sprintf "observed %d (%d waits%s), model %d" i.tstates
-                                    waits
-                                    (if held = 0 then "" else Printf.sprintf ", %d held" held)
-                                    model_t)
-                             else begin
-                               all_waits := !all_waits + waits;
-                               all_held := !all_held + held;
-                               incr compared
-                             end)
-                 end);
-              if st.C.halted then finished := true
-            end
-          end)
-      instrs;
+            (if i.pc <> Some before.Rivet_i8080_sem.rpc then
+               diverge i "pc"
+                 (Printf.sprintf "observed %s, model %04x"
+                    (match i.pc with Some p -> Printf.sprintf "%04x" p | None -> "unknown")
+                    before.rpc)
+             else if Result.is_error seen then
+               Result.iter_error (fun (what, detail) -> diverge i what detail) seen
+             else if i.bytes <> mfetched then
+               diverge i "bytes"
+                 (Printf.sprintf "observed %s, model %s"
+                    (String.concat " " (List.map (Printf.sprintf "%02x") i.bytes))
+                    (String.concat " " (List.map (Printf.sprintf "%02x") mfetched)))
+             else
+               let obs = observed_accesses i in
+               if List.exists Result.is_error obs then
+                 diverge i "unobserved" "an address or data byte of a bus transfer is unknown"
+               else begin
+                 let obs = List.map Result.get_ok obs in
+                 let continue_ =
+                   if obs = maccess then true
+                   else if List.sort compare obs = List.sort compare maccess then
+                     issue i "access order"
+                       (Printf.sprintf "observed [%s], model [%s]" (show_accesses obs)
+                          (show_accesses maccess))
+                   else begin
+                     diverge i "accesses"
+                       (Printf.sprintf "observed [%s], model [%s]" (show_accesses obs)
+                          (show_accesses maccess));
+                     false
+                   end
+                 in
+                 if not continue_ then ()
+                 else if partial_ok then incr partial
+                 else
+                   match i.after with
+                   | None ->
+                       diverge i "unobserved" "the registers after the instruction are not observed"
+                   | Some oa -> (
+                       match
+                         List.find_opt (fun n -> Regs.get oa n <> Regs.get mregs n) Regs.names
+                       with
+                       | Some n ->
+                           let show = function
+                             | Some v -> Printf.sprintf "%x" v
+                             | None -> "unknown"
+                           in
+                           diverge i ("reg " ^ n)
+                             (Printf.sprintf "observed %s, model %s"
+                                (show (Regs.get oa n))
+                                (show (Regs.get mregs n)))
+                       | None ->
+                           let waits =
+                             List.fold_left (fun a (c : Bus.cycle) -> a + c.waits) 0 i.accesses
+                           in
+                           let model_t = st.C.tstates - t0 in
+                           let held = held i ~model:model_t in
+                           if i.tstates - waits - held <> model_t then
+                             diverge i "tstates"
+                               (Printf.sprintf "observed %d (%d waits%s), model %d" i.tstates waits
+                                  (if held = 0 then "" else Printf.sprintf ", %d held" held)
+                                  model_t)
+                           else begin
+                             all_waits := !all_waits + waits;
+                             all_held := !all_held + held;
+                             incr compared
+                           end)
+               end);
+            if st.C.halted then finished := true
+          end
+        end
+    in
+    let rec iterate seq =
+      match seq () with
+      | Seq.Nil -> ()
+      | Cons (i, rest) ->
+          let next = rest () in
+          each ~last:(match next with Nil -> true | Cons _ -> false) i;
+          if not (stop () || !finished) then iterate (fun () -> next)
+    in
+    iterate instrs;
     if not !started then (
       let d =
         {
@@ -396,13 +401,16 @@ module Make (M : MEMORY) = struct
   module Aux = Model (Aux_values) (M)
   module Carry = Model (Carry_values) (M)
 
-  let run ?(plant = No_plant) ?(all = false) ?(held = fun _ ~model:_ -> 0) mem setup ~time_of instrs
-      =
+  let run_seq ?(plant = No_plant) ?(all = false) ?(held = fun _ ~model:_ -> 0) mem setup ~time_of
+      instrs =
     match plant with
     | No_plant -> Real.run ~all ~held mem setup ~time_of instrs
     | Ult -> Ult.run ~all ~held mem setup ~time_of instrs
     | Aux -> Aux.run ~all ~held mem setup ~time_of instrs
     | Carry -> Carry.run ~all ~held mem setup ~time_of instrs
+
+  let run ?plant ?all ?held mem setup ~time_of instrs =
+    run_seq ?plant ?all ?held mem setup ~time_of (List.to_seq instrs)
 end
 
 module On_flat = Make (Flat)

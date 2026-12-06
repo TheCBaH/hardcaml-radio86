@@ -88,6 +88,17 @@ module Make (M : MEMORY) : sig
     report
   (** [held] gives the T-states of an instruction the CPU stood in HOLD, apart from its waits; [model]
       is the model's count for it. None by default. *)
+
+  val run_seq :
+    ?plant:plant ->
+    ?all:bool ->
+    ?held:(Instr.t -> model:int -> int) ->
+    M.t ->
+    setup ->
+    time_of:(int -> int64 option) ->
+    Instr.t Seq.t ->
+    report
+  (** {!run} on instructions as they come: each is held until the next has come, to tell the last. *)
 end
 
 val run :

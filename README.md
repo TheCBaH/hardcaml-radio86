@@ -116,7 +116,7 @@ core's fixtures, then `io-console`, the interrupt fixtures, a HOLD schedule and 
 same OUTs, T-states, bus transfers and instructions, and for HOLD and INT the same control pins in every T-state), `rk86-test` (the RK86
 chips and the machine) and `rk86-verilog-test` (the machine's emitted Verilog under Verilator: the boot to two
 settled frames of the monitor prompt, a preloaded RAM across a RESET and a stalled status read, observed as in
-Cyclesim and compared), `verilog-test` (the emitted Verilog under Icarus Verilog: the generated testbench replays the
+Cyclesim and compared), `rk86-long-test` (the `boot` and `go_break` cases for 150 fields in Verilator, from their RAM images and typed keys, the last field the screen of Cyclesim's run), `verilog-test` (the emitted Verilog under Icarus Verilog: the generated testbench replays the
 inputs of Cyclesim's runs and compares every output in every clock cycle) and `rtl-lockstep-test` (the same seeded programs on the Hardcaml core).
 
 `make exerciser-test` is not part of `make ci` (about half an hour of one core; the `exerciser` workflow runs

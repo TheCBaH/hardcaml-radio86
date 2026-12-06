@@ -87,6 +87,14 @@ writes and the order of the device writes each fail under their own name; only a
 recorded byte. READY waits and HOLD time are counted apart, and each RESET starts the model again over the
 same RAM. The tests, on `Rk86.Top`, are `local/rk86/test/test_rk86_lockstep.ml`.
 
+`Lockstep_rk86.run` takes a capture; `run_trace` (`rk86_observe lockstep`) reads the waveform as it goes and
+holds only the instruction being compared, the T-states and records up to the next instruction, and the
+instructions a RESET may have cut short, so a run of any length takes the memory of a short one. The
+tests hold the two to the same report. Measured on the waveform of 35 fields of `go_break` under Verilator
+(11.2 million master clocks, 1.24 million T-states, 379 MB): 1430 MB for `run` over its capture, 35 MB for
+`run_trace`; `make rk86-bounded-test` prints the peaks of the observation, export, replay, models and
+lockstep of 30 fields and holds them under 100 MB.
+
 ## The signal registry check (`make signals-check`)
 
 A signal registry is what binds a producer's signals: `local/manifest.json`, `thirdparty/vm80a/manifest.json`

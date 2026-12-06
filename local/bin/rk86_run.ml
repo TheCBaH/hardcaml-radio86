@@ -88,6 +88,18 @@ let verilog top output =
     | `Ram ->
         let module C = Hardcaml.Circuit.With_interface (Ram.I) (Ram.O) in
         C.create_exn ~name:"rk86_ram" (Ram.create ?loader:None)
+    | (`Monitor | `Font) as rom ->
+        let name, contents =
+          match rom with
+          | `Monitor -> ("rk86_monitor_rom", Roms.monitor)
+          | `Font -> ("rk86_font_rom", Roms.font)
+        in
+        let open Hardcaml.Signal in
+        let clock = input "clock" 1 and rd = input "rd" 1 in
+        let addr =
+          input "addr" (Hardcaml.Signal.num_bits_to_represent (String.length contents - 1))
+        in
+        Hardcaml.Circuit.create_exn ~name [ output "rdata" (Rom.create ~clock ~contents ~rd ~addr) ]
   in
   match output with
   | None -> Hardcaml.Rtl.print Verilog circuit
@@ -102,12 +114,22 @@ let verilog_cmd =
       const verilog
       $ Arg.(
           value
-          & opt (enum [ ("top", `Top); ("synthesis", `Synthesis); ("ram", `Ram) ]) `Top
+          & opt
+              (enum
+                 [
+                   ("top", `Top);
+                   ("synthesis", `Synthesis);
+                   ("ram", `Ram);
+                   ("monitor", `Monitor);
+                   ("font", `Font);
+                 ])
+              `Top
           & info [ "top" ] ~docv:"TOP"
               ~doc:
                 "$(b,top) (the simulation build of the machine, with the RAM loader and the \
                  bench's inputs), $(b,synthesis) (the machine alone) or $(b,ram) (the RAM alone, \
-                 the loader tied off).")
+                 the loader tied off), or $(b,monitor) or $(b,font) (the ROM alone, as the machine \
+                 reads it).")
       $ file_opt "output" "Default: standard output.")
 
 let rec mkdir_p dir =
@@ -145,6 +167,27 @@ let mame_plan_cmd =
     (Cmd.info "mame-plan" ~doc:"Write the plan and the RAM image of a case for the MAME driver.")
     Term.(
       const mame_plan
+      $ Arg.(required & pos 0 (some file) None & info [] ~docv:"CASE")
+      $ Arg.(required & opt (some dir) None & info [ "out" ] ~docv:"DIR" ~doc:"The directory."))
+
+let bench_plan case out =
+  let name = Filename.remove_extension (Filename.basename case) in
+  match Case.parse (read_file case) with
+  | Error e -> die "%s: %s" case e
+  | Ok c -> (
+      match Bench_plan.keys c with
+      | Error e -> die "%s: %s" case e
+      | Ok keys ->
+          let file ext = Filename.concat out (name ^ ext) in
+          Out_channel.with_open_bin (file ".ram") (fun oc -> output_string oc (Case.image c));
+          Out_channel.with_open_bin (file ".keys") (fun oc -> output_string oc keys))
+
+let bench_plan_cmd =
+  Cmd.v
+    (Cmd.info "bench-plan"
+       ~doc:"Write the RAM image and the key script of a case for the Verilator bench of long runs.")
+    Term.(
+      const bench_plan
       $ Arg.(required & pos 0 (some file) None & info [] ~docv:"CASE")
       $ Arg.(required & opt (some dir) None & info [ "out" ] ~docv:"DIR" ~doc:"The directory."))
 
@@ -198,4 +241,12 @@ let () =
   exit
     (Cmd.eval
        (Cmd.group (Cmd.info "rk86_run")
-          [ run_cmd; verilog_cmd; roms_cmd; mame_plan_cmd; mame_check_cmd; reference_cmd ]))
+          [
+            run_cmd;
+            verilog_cmd;
+            roms_cmd;
+            mame_plan_cmd;
+            mame_check_cmd;
+            reference_cmd;
+            bench_plan_cmd;
+          ]))

@@ -431,3 +431,35 @@ let%expect_test "records_checked_by_region" =
     a record twice: ram write: a record the model did not make: write 2000=4c
     swapped: device write order: recorded [write c001=22; write c000=11], model [write c000=11; write c001=22]
     |}]
+
+(* the run on a waveform as it is read gives the report of the run on its capture *)
+let%expect_test "lockstep_streams" =
+  let same ?plant ?(ram = pattern) ~rom drive =
+    let file = Filename.temp_file "rk86" ".vcd" in
+    Fun.protect
+      ~finally:(fun () -> Sys.remove file)
+      (fun () ->
+        Out_channel.with_open_bin file (fun vcd -> drive (Rk86.Sim.create ~rom ~vcd ~ram ()));
+        let binding = Rk86_observe.Bindings.top in
+        let trace () = Hwfrp_native.open_file file in
+        let ok = function Ok x -> x | Error l -> failwith (String.concat "\n" l) in
+        let capture = ok (Rk86_observe.Observe.run binding (trace ())) in
+        Lockstep_rk86.run ?plant ~rom ~ram capture
+        = ok (Lockstep_rk86.run_trace ?plant ~rom ~ram binding (trace ())))
+  in
+  Printf.printf "RESET between two epochs: %b\n"
+    (same ~rom:shadow_program (fun t ->
+         ticks t 120;
+         reset t 3;
+         ticks t 120));
+  Printf.printf "a divergence: %b\n" (same ~plant:Carry ~rom:carry (fun t -> ticks t 60));
+  Printf.printf "the boot of the monitor: %b\n"
+    (same ~rom:Rk86.Roms.monitor ~ram:"" (fun t ->
+         Rk86.Scenario.boot ~passes:0 t;
+         ticks t 40));
+  [%expect
+    {|
+    RESET between two epochs: true
+    a divergence: true
+    the boot of the monitor: true
+    |}]

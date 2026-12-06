@@ -59,7 +59,7 @@ let ram_arg =
 
 let models_dir = "out/rk86/private/observe"
 
-let observe binding trace jsonl text export show ram out =
+let observe binding trace jsonl text export show ram out () =
   let stats = function
     | Ok (s : Rk86_observe.Observe.stats) ->
         Printf.eprintf "%d master cycles, %d T-states\n" s.cycles s.tstates
@@ -93,7 +93,8 @@ let observe_cmd =
           (Printf.sprintf
              "Write the models' records there as models.jsonl, models.txt and perfetto.json. With \
               $(b,--ram) alone: %s."
-             models_dir))
+             models_dir)
+      $ Observe_cli.Rss.arg)
 
 let at_conv =
   let parse s =
@@ -151,7 +152,7 @@ let check_cmd =
     (Cmd.info "check" ~doc:"Check that every role of the binding resolves in the trace.")
     Term.(const check $ binding_arg $ trace_arg)
 
-let replay dir =
+let replay dir () =
   match Rk86_observe.Export.replay ~dir with
   | Ok [] -> Printf.printf "%s: replay is byte exact\n" dir
   | Ok differs ->
@@ -162,7 +163,10 @@ let replay dir =
 let replay_cmd =
   Cmd.v
     (Cmd.info "replay" ~doc:"Observe an export's trace again and compare the events.")
-    Term.(const replay $ Arg.(required & pos 0 (some dir) None & info [] ~docv:"DIR"))
+    Term.(
+      const replay
+      $ Arg.(required & pos 0 (some dir) None & info [] ~docv:"DIR")
+      $ Observe_cli.Rss.arg)
 
 (* what two observations of one run must share; nothing printed holds ROM bytes *)
 type side = {
@@ -437,6 +441,41 @@ let compare_cmd =
       $ Arg.(required & opt (some dir) None & info [ "rtl" ] ~docv:"DIR" ~doc:"The RTL's files.")
       $ Arg.(value & opt string "out" & info [ "out" ] ~docv:"OUT" ~doc:"The output directory."))
 
+(* the verdict of a lockstep: counts, and where a divergence is; the monitor's bytes stay out *)
+let lockstep binding trace ram () =
+  let tr = try Hwfrp_native.open_file trace with e -> die "%s: %s" trace (Printexc.to_string e) in
+  let ram = Option.value ~default:"" (image ram) in
+  let r =
+    match Rk86_observe.Lockstep_rk86.run_trace ~rom:Rk86.Roms.monitor ~ram binding tr with
+    | Ok r -> r
+    | Error l -> die "%s" (String.concat "\n" l)
+  in
+  let l = r.lockstep and c = r.counts in
+  Printf.printf "%d agree, %d without registers, %d cut short; %d epoch(s), %d cut by RESET\n"
+    l.compared l.partial l.tail r.epochs r.cut;
+  Printf.printf "READY waits %d, HOLD %d\n" l.waits l.held;
+  Printf.printf "reads: shadow %d, rom %d, ram %d, device %d, open %d\n" c.shadow_reads c.rom_reads
+    c.ram_reads c.device_reads c.open_reads;
+  Printf.printf "writes: ram %d, device %d; second master: %d reads, %d writes\n" c.ram_writes
+    c.device_writes c.master_reads c.master_writes;
+  Option.iter
+    (fun (d : I8080_trace.Lockstep.divergence) ->
+      Printf.printf "DIVERGENCE at %04x: %s\n" (Option.value d.pc ~default:0) d.what)
+    l.divergence;
+  (match r.ram_differs with
+  | None -> print_endline "RAM: as the records leave it"
+  | Some (a, _, _) -> Printf.printf "RAM differs at %04x\n" a);
+  if l.divergence <> None || r.ram_differs <> None then exit 1
+
+let lockstep_cmd =
+  Cmd.v
+    (Cmd.info "lockstep"
+       ~doc:
+         "Run Rivet's model of the 8080 on the RK map in lockstep with the instructions of a \
+          waveform: every transfer, register and T-state count must agree. Nothing printed holds \
+          ROM bytes.")
+    Term.(const lockstep $ binding_arg $ trace_arg $ ram_arg $ Observe_cli.Rss.arg)
+
 let bindings () =
   List.iter
     (fun (b : Profile.binding) -> Printf.printf "%s: %s\n" b.name b.description)
@@ -457,5 +496,6 @@ let () =
             parity_cmd;
             preload_cmd;
             compare_cmd;
+            lockstep_cmd;
             bindings_cmd;
           ]))

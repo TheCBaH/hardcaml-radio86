@@ -11,7 +11,7 @@ dir=$(cd "$1" && pwd)
 kind=${2:-bench}
 case $kind in
 bench) main=rk86_bench_main trace="--trace --trace-depth 1" ;;
-frames) main=rk86_frames_main trace= ;;
+frames) main=rk86_frames_main trace="--trace --trace-depth 1" ;;
 *) echo "rk86-verilator-build: no bench $kind" >&2; exit 2 ;;
 esac
 cd "$root"

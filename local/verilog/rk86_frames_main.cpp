@@ -5,8 +5,10 @@
 // each line on, those keys are down. Each field the CRTC finishes scanning is written as one byte per
 // cell, 78 by 30 of them, the character code, FF where the cell was not scanned. A run holds ROM
 // bytes and screens: keep what it writes private.
-//   rk86_frames +image=FILE +frames=N [+keys=FILE] [+dump=FILE] [+screen=FILE]
-// +screen is the last field in the text of rk86_run reference's .rtl.sel files.
+//   rk86_frames +image=FILE +frames=N [+keys=FILE] [+dump=FILE] [+screen=FILE] [+vcd=FILE]
+// +screen is the last field in the text of rk86_run reference's .rtl.sel files. +vcd writes the
+// waveform as rk86_bench does, whose layout the "top-verilator" binding reads: a master clock is
+// dumped twice, before its rising edge with its inputs applied and after it, from the second clock.
 #include <sys/resource.h>
 
 #include <chrono>
@@ -19,6 +21,7 @@
 
 #include "Vrk86_top.h"
 #include "verilated.h"
+#include "verilated_vcd_c.h"
 
 namespace {
 
@@ -67,6 +70,8 @@ int main(int argc, char** argv) {
         if (!dump) die("cannot write the dump");
     }
     const std::string screen_file = argument("screen", false);
+    const std::string vcd_file = argument("vcd", false);
+    if (!vcd_file.empty()) ctx.traceEverOn(true);
 
     Vrk86_top top{&ctx};
     auto edge = [&] {
@@ -91,6 +96,12 @@ int main(int argc, char** argv) {
     top.load_addr = 0;
     top.load_data = 0;
 
+    VerilatedVcdC vcd;
+    if (!vcd_file.empty()) {
+        top.trace(&vcd, 1);
+        vcd.open(vcd_file.c_str());
+        if (!vcd.isOpen()) die("cannot write the waveform");
+    }
     const auto start = std::chrono::steady_clock::now();
     std::vector<unsigned char> current(columns * rows, 0xff), last;
     long field = -1;
@@ -104,6 +115,7 @@ int main(int argc, char** argv) {
     while (done < frames) {
         if (cycles == reset_clocks) top.rst_in = 0;
         settle();
+        if (vcd.isOpen() && cycles > 0) vcd.dump(2 * cycles);
         cycles++;
         if (top.obs_tick && !top.rst_in) {
             tstates++;
@@ -132,7 +144,9 @@ int main(int argc, char** argv) {
             current[top.obs_scan_row * columns + top.obs_scan_column] = top.obs_scan_char;
         }
         edge();
+        if (vcd.isOpen() && cycles > 1) vcd.dump(2 * (cycles - 1) + 1);
     }
+    if (vcd.isOpen()) vcd.close();
     const double seconds =
         std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
 

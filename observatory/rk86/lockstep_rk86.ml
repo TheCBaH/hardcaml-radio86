@@ -63,6 +63,44 @@ let name (region : Rk_mem.region) write =
 let show write addr data =
   Printf.sprintf "%s %04x=%02x" (if write then "write" else "read") addr data
 
+(* The events as they are pulled, the CPU's instructions and the bus records of the machine apart,
+   each in order. What has been pulled and not yet taken is what waits in the queues. *)
+type source = {
+  mutable events : Events.t Seq.t;
+  mutable ended : bool;
+  instrs : Instr.t Queue.t;
+  commits : Commits.out Queue.t;
+}
+
+let source events = { events; ended = false; instrs = Queue.create (); commits = Queue.create () }
+
+let pull s =
+  (not s.ended)
+  &&
+  match s.events () with
+  | Seq.Nil ->
+      s.ended <- true;
+      false
+  | Cons (e, rest) ->
+      s.events <- rest;
+      (match e with
+      | Events.Bus ((Commits.Commit _ | Reset _) as o) -> Queue.add o s.commits
+      | Cpu { ev = I8080_trace.Events.Instr (Instr.Instruction i); _ } -> Queue.add i s.instrs
+      | _ -> ());
+      true
+
+let next_commit s =
+  while Queue.is_empty s.commits && pull s do
+    ()
+  done;
+  Queue.peek_opt s.commits
+
+let next_instr s =
+  while Queue.is_empty s.instrs && pull s do
+    ()
+  done;
+  Queue.peek_opt s.instrs
+
 (* each transfer of the model has its record and each record its transfer, in any order: the pins'
    comparison has the order. The writes above the RAM are held to theirs. *)
 let matched mem (model : Rk_mem.transfer list) (records : Commits.commit list) =
@@ -116,7 +154,8 @@ module Memory = struct
   type t = {
     mem : Rk_mem.t;
     cycle_of : int -> int;  (** the master cycle of a T-state *)
-    mutable stream : Commits.out list;  (** not yet taken *)
+    release : int -> unit;  (** the T-states before this one are not asked for again *)
+    src : source;  (** the records not yet taken *)
     mutable window : Commits.out list;  (** taken up to the end of the instruction, not applied *)
     mutable records : Commits.commit list;  (** the CPU's, of the instruction *)
     mutable first : bool;  (** no instruction of the epoch has run *)
@@ -151,15 +190,15 @@ module Memory = struct
     | Discarded _ | Note _ -> ()
 
   let upto t last =
-    let rec go taken = function
-      | o :: rest when Commits.cycle o <= last ->
+    let rec go taken =
+      match next_commit t.src with
+      | Some o when Commits.cycle o <= last ->
+          ignore (Queue.take t.src.commits : Commits.out);
           t.image <- Commits.Mem_fold.step t.image o;
-          go (o :: taken) rest
-      | rest ->
-          t.stream <- rest;
-          List.rev taken
+          go (o :: taken)
+      | _ -> List.rev taken
     in
-    go [] t.stream
+    go []
 
   let cpu_record = function Commits.Commit ({ owner = Some Cpu; _ } as c) -> Some c | _ -> None
 
@@ -179,6 +218,7 @@ module Memory = struct
         apply t o)
       (upto t (t.cycle_of i.first));
     t.first <- false;
+    t.release i.first;
     t.window <- upto t (t.cycle_of i.last);
     t.records <- List.filter_map cpu_record t.window;
     ignore (Rk_mem.take t.mem : Rk_mem.transfer list);
@@ -266,23 +306,6 @@ let held ~hlda (i : Instr.t) ~model =
       in
       go 0 (fetch :: others)
 
-(* the instructions by RESET epoch *)
-let by_epoch instrs =
-  List.fold_right
-    (fun (i : Instr.t) -> function
-      | ((j : Instr.t) :: _ as epoch) :: rest when j.epoch = i.epoch -> (i :: epoch) :: rest
-      | groups -> [ i ] :: groups)
-    instrs []
-
-(* an epoch without the instructions at its end that a RESET cut short, and their number *)
-let uncut epoch =
-  let rec drop n = function
-    | (i : Instr.t) :: rest when (not i.complete) && String.starts_with ~prefix:"reset" i.why ->
-        drop (n + 1) rest
-    | l -> (List.rev l, n)
-  in
-  drop 0 (List.rev epoch)
-
 let joined (a : Lockstep.report) (b : Lockstep.report) =
   {
     Lockstep.compared = a.compared + b.compared;
@@ -298,21 +321,23 @@ let joined (a : Lockstep.report) (b : Lockstep.report) =
     classified = a.classified @ b.classified;
   }
 
-let run ?plant ?(all = false) ~rom ?(ram = "") (capture : Observe.capture) =
-  let frames = Array.of_list capture.frames in
-  let cycle_of n = fst frames.(n) in
-  let time_of n = if n < Array.length frames then Some (snd frames.(n)).Frame.time else None in
-  let hlda n = (snd frames.(n)).Frame.hlda = Some true in
+type frames = {
+  cycle : int -> int;  (** the master cycle of a T-state *)
+  hlda : int -> bool;
+  time : int -> int64 option;  (** the waveform time of a T-state *)
+  release : int -> unit;  (** the T-states before this one are not asked for again *)
+}
+
+let run_events ?plant ?(all = false) ~rom ?(ram = "") ~frames events =
+  let src = source events in
   let mem = Rk_mem.create ~rom ~ram () in
   let baseline = ram ^ String.make (Rk_mem.ram_size - String.length ram) '\000' in
   let memory =
     {
       Memory.mem;
-      cycle_of;
-      stream =
-        List.filter_map
-          (function Events.Bus ((Commits.Commit _ | Reset _) as o) -> Some o | _ -> None)
-          capture.events;
+      cycle_of = frames.cycle;
+      release = frames.release;
+      src;
       window = [];
       records = [];
       first = true;
@@ -321,26 +346,71 @@ let run ?plant ?(all = false) ~rom ?(ram = "") (capture : Observe.capture) =
       image = Commits.Mem_fold.create ~size:Rk_mem.ram_size ~baseline ();
     }
   in
-  let instrs =
-    List.filter_map
-      (function
-        | Events.Cpu { ev = I8080_trace.Events.Instr (Instr.Instruction i); _ } -> Some i
-        | _ -> None)
-      capture.events
+  let cut = ref 0 in
+  let cut_short (i : Instr.t) = (not i.complete) && String.starts_with ~prefix:"reset" i.why in
+  (* The instructions of the next RESET epoch, without those at its end that a RESET cut short, which
+     are counted. The sequence goes on from where it was left. *)
+  let epoch () =
+    Option.map
+      (fun (first : Instr.t) ->
+        let held = Queue.create () and pending = Queue.create () in
+        let rec next () =
+          match Queue.take_opt held with
+          | Some i -> Seq.Cons (i, next)
+          | None -> (
+              match next_instr src with
+              | Some i when i.epoch = first.epoch ->
+                  ignore (Queue.take src.instrs : Instr.t);
+                  if cut_short i then Queue.add i pending
+                  else begin
+                    Queue.transfer pending held;
+                    Queue.add i held
+                  end;
+                  next ()
+              | _ ->
+                  cut := !cut + Queue.length pending;
+                  Queue.clear pending;
+                  Seq.Nil)
+        in
+        next)
+      (next_instr src)
   in
-  let epochs = List.map uncut (by_epoch instrs) in
-  let cut = List.fold_left (fun a (_, n) -> a + n) 0 epochs in
-  let epochs = List.filter (( <> ) []) (List.map fst epochs) in
+  (* the next epoch that has an instruction left, and that instruction's node *)
+  let rec nonempty () =
+    match epoch () with
+    | None -> None
+    | Some next -> ( match next () with Seq.Nil -> nonempty () | node -> Some (next, node))
+  in
   let setup = { Lockstep.memory = []; pc = 0; sp = 0; known; start_regs = None } in
-  let model epoch =
+  let model (next, node) =
     memory.first <- true;
-    Model.run ?plant ~all ~held:(held ~hlda) memory setup ~time_of epoch
+    let r =
+      Model.run_seq ?plant ~all ~held:(held ~hlda:frames.hlda) memory setup ~time_of:frames.time
+        (fun () -> node)
+    in
+    (* what a run that stopped leaves of its epoch *)
+    Seq.iter (fun _ -> Queue.clear src.commits) next;
+    r
   in
-  let rec go ran (r : Lockstep.report) = function
-    | epoch :: rest when all || r.divergence = None -> go (ran + 1) (joined r (model epoch)) rest
-    | _ -> (ran, r)
+  let rec go ran (r : Lockstep.report) =
+    match if all || r.divergence = None then nonempty () else None with
+    | Some e -> go (ran + 1) (joined r (model e))
+    | None -> (ran, r)
   in
-  let ran, lockstep = match epochs with [] -> (0, model []) | e :: rest -> go 1 (model e) rest in
+  let ran, lockstep =
+    match nonempty () with
+    | None -> (0, Model.run_seq ?plant ~all memory setup ~time_of:frames.time Seq.empty)
+    | Some e -> go 1 (model e)
+  in
+  (* the cuts of the epochs not run *)
+  let rec rest () =
+    match epoch () with
+    | None -> ()
+    | Some next ->
+        Seq.iter (fun _ -> Queue.clear src.commits) next;
+        rest ()
+  in
+  rest ();
   let rec differs a =
     if a = Rk_mem.ram_size then None
     else
@@ -350,8 +420,53 @@ let run ?plant ?(all = false) ~rom ?(ram = "") (capture : Observe.capture) =
   {
     lockstep;
     epochs = ran;
-    cut;
+    cut = !cut;
     counts = memory.counts;
     device_writes = Rk_mem.device_writes mem;
     ram_differs = differs 0;
   }
+
+let run ?plant ?all ~rom ?ram (capture : Observe.capture) =
+  let frames = Array.of_list capture.frames in
+  let frame n =
+    if n < 0 || n >= Array.length frames then invalid_arg "Lockstep_rk86: no such T-state"
+    else frames.(n)
+  in
+  run_events ?plant ?all ~rom ?ram
+    ~frames:
+      {
+        cycle = (fun n -> fst (frame n));
+        hlda = (fun n -> (snd (frame n)).Frame.hlda = Some true);
+        time = (fun n -> if n < Array.length frames then Some (snd frames.(n)).Frame.time else None);
+        release = ignore;
+      }
+    (List.to_seq capture.events)
+
+let run_trace ?plant ?all ~rom ?ram binding trace =
+  let table = Hashtbl.create 256 and order = Queue.create () and count = ref 0 in
+  let on_frame ~cycle f =
+    Hashtbl.replace table !count (cycle, f);
+    Queue.add !count order;
+    incr count
+  in
+  let frame n =
+    match Hashtbl.find_opt table n with
+    | Some f -> f
+    | None -> invalid_arg "Lockstep_rk86: T-state outside the window"
+  in
+  let release n =
+    while match Queue.peek_opt order with Some k -> k < n | None -> false do
+      Hashtbl.remove table (Queue.take order)
+    done
+  in
+  let frames =
+    {
+      cycle = (fun n -> fst (frame n));
+      hlda = (fun n -> (snd (frame n)).Frame.hlda = Some true);
+      time = (fun n -> Option.map (fun (_, f) -> f.Frame.time) (Hashtbl.find_opt table n));
+      release;
+    }
+  in
+  Result.map fst
+    (Observe.with_events ~on_frame binding trace (fun events ->
+         run_events ?plant ?all ~rom ?ram ~frames events))

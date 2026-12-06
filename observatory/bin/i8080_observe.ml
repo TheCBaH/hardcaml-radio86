@@ -35,25 +35,6 @@ let trace_arg =
 
 let out_opt names doc = Arg.(value & opt (some string) None & info names ~docv:"FILE" ~doc)
 
-(* [--report-rss]: the peak resident set of this process, printed as it exits *)
-let report_rss_arg =
-  let report () =
-    let peak =
-      try
-        In_channel.with_open_text "/proc/self/status" In_channel.input_all
-        |> String.split_on_char '\n'
-        |> List.find_map (fun l ->
-            match String.split_on_char ':' l with
-            | [ "VmHWM"; v ] -> Some (String.trim v)
-            | _ -> None)
-      with Sys_error _ -> None
-    in
-    Printf.eprintf "peak rss %s\n%!" (Option.value peak ~default:"unknown")
-  in
-  Term.(
-    const (fun wanted -> if wanted then at_exit report)
-    $ Arg.(value & flag & info [ "report-rss" ] ~doc:"Print the peak resident set on exit."))
-
 let observe manifest trace jsonl text perfetto export show () =
   let m = load_manifest manifest in
   let save =
@@ -77,7 +58,7 @@ let observe_cmd =
       $ out_opt [ "perfetto" ] "Write a Chrome/Perfetto trace."
       $ out_opt [ "export" ] "Write the replayable export directory."
       $ Arg.(value & flag & info [ "print" ] ~doc:"Print the text events.")
-      $ report_rss_arg)
+      $ Observe_cli.Rss.arg)
 
 let check manifest trace =
   let m = load_manifest manifest in
@@ -443,7 +424,9 @@ let replay_cmd =
   Cmd.v
     (Cmd.info "replay" ~doc:"Observe an exported trace again and compare the bytes.")
     Term.(
-      const replay $ Arg.(required & pos 0 (some dir) None & info [] ~docv:"DIR") $ report_rss_arg)
+      const replay
+      $ Arg.(required & pos 0 (some dir) None & info [] ~docv:"DIR")
+      $ Observe_cli.Rss.arg)
 
 let signals_cmd =
   let run trace like =

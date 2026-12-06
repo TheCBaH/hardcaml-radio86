@@ -6,7 +6,7 @@ RIVET_TOOL = scripts/rivet-tool.sh
 SEEDS ?= 24
 UNITS ?= 150
 
-.PHONY: deps versions build test test-observatory test-vm80a test-local test-workloads workloads-vm80a fmt fmt-check fetch observe-test rtl-test verilog-test exerciser-test synth-stat lockstep-test rtl-lockstep-test pin-check signals-check stage-uploads rom-scan rk86-test rk86-verilog-test rk86-long-test rk86-ref-test ci clean
+.PHONY: deps versions build test test-observatory test-vm80a test-local test-workloads workloads-vm80a fmt fmt-check fetch observe-test rtl-test verilog-test exerciser-test synth-stat lockstep-test rtl-lockstep-test pin-check signals-check stage-uploads rom-scan rk86-test rk86-verilog-test rk86-long-test rk86-bounded-test rk86-ref-test ci clean
 
 deps:
 	opam install . --deps-only --with-test -y
@@ -78,6 +78,11 @@ rk86-verilog-test: build
 # fields: the last one must be the screen of Cyclesim's run.
 rk86-long-test: build
 	local/scripts/rk86-verilator.sh
+
+# The peak memory of observing, exporting, replaying and running in lockstep the waveform of a long run:
+# about a gigabyte of scratch space, so not part of ci.
+rk86-bounded-test: build
+	local/scripts/rk86-bounded-test.sh
 
 # MAME's radio86 over the RK86 cases, headless (the image's mame package), and the RTL's runs of the
 # same cases compared with them: a few minutes of every core, so not part of ci.

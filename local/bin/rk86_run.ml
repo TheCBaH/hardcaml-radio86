@@ -88,6 +88,18 @@ let verilog top output =
     | `Ram ->
         let module C = Hardcaml.Circuit.With_interface (Ram.I) (Ram.O) in
         C.create_exn ~name:"rk86_ram" (Ram.create ?loader:None)
+    | (`Monitor | `Font) as rom ->
+        let name, contents =
+          match rom with
+          | `Monitor -> ("rk86_monitor_rom", Roms.monitor)
+          | `Font -> ("rk86_font_rom", Roms.font)
+        in
+        let open Hardcaml.Signal in
+        let clock = input "clock" 1 and rd = input "rd" 1 in
+        let addr =
+          input "addr" (Hardcaml.Signal.num_bits_to_represent (String.length contents - 1))
+        in
+        Hardcaml.Circuit.create_exn ~name [ output "rdata" (Rom.create ~clock ~contents ~rd ~addr) ]
   in
   match output with
   | None -> Hardcaml.Rtl.print Verilog circuit
@@ -102,12 +114,22 @@ let verilog_cmd =
       const verilog
       $ Arg.(
           value
-          & opt (enum [ ("top", `Top); ("synthesis", `Synthesis); ("ram", `Ram) ]) `Top
+          & opt
+              (enum
+                 [
+                   ("top", `Top);
+                   ("synthesis", `Synthesis);
+                   ("ram", `Ram);
+                   ("monitor", `Monitor);
+                   ("font", `Font);
+                 ])
+              `Top
           & info [ "top" ] ~docv:"TOP"
               ~doc:
                 "$(b,top) (the simulation build of the machine, with the RAM loader and the \
                  bench's inputs), $(b,synthesis) (the machine alone) or $(b,ram) (the RAM alone, \
-                 the loader tied off).")
+                 the loader tied off), or $(b,monitor) or $(b,font) (the ROM alone, as the machine \
+                 reads it).")
       $ file_opt "output" "Default: standard output.")
 
 let rec mkdir_p dir =

@@ -538,3 +538,84 @@ let%expect_test "synthetic_screen" =
     29 |ROW 29: FGHIJKLMNOPQRSTUVWXYZ[\]^_!"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKL|
     lines 1-8 show the same, lines 0 and 9 are blank: true
     |}]
+
+(* the lit dots of the field that follows, a line of a cell as one number; the dots of a position
+   come out during the character clock after the one that leaves it *)
+let dots (t : R.t) =
+  let cells = Array.init R.rows (fun _ -> Array.init R.columns (fun _ -> Array.make 10 (-1))) in
+  let at = ref None and taken = ref 0 and bits = ref 0 and highlit = ref 0 and stray = ref 0 in
+  let field, _, _, _ = R.at t in
+  let each (t : R.t) =
+    let v = t.o.video in
+    if flag v.dot_ce then
+      if flag v.active then begin
+        bits := (!bits lsl 1) lor R.get v.dot;
+        incr taken;
+        if flag v.hlgt then incr highlit;
+        match !at with
+        | Some (row, line, column) when !taken = Rk86.Glyph.width ->
+            cells.(row).(column).(line) <- !bits
+        | _ -> ()
+      end
+      else if flag v.dot then incr stray;
+    let s = t.o.crtc.scan in
+    if flag s.strobe then begin
+      at := Some (R.get s.row, R.get s.line, R.get s.column);
+      taken := 0;
+      bits := 0
+    end
+  in
+  R.next_field t ~each;
+  (* the dots of the last position *)
+  R.clocks t 12 ~each;
+  (field, cells, !highlit, !stray)
+
+(* whether every cell shows [render] of its code, the number of cells, and of codes among them *)
+let compare_cells cells ~code ~render =
+  let codes = Hashtbl.create 128 and equal = ref 0 in
+  Array.iteri
+    (fun row ->
+      Array.iteri (fun column lines ->
+          Hashtbl.replace codes (code row column) ();
+          if lines = render row column (code row column) then incr equal))
+    cells;
+  Printf.printf "%d of %d cells as Glyph.render, %d codes\n" !equal (R.rows * R.columns)
+    (Hashtbl.length codes)
+
+(* every code, with the monitor's parameters; the dots are font bytes, so only verdicts are
+   printed *)
+let%expect_test "dots_match_glyph" =
+  let code row column = ((row * R.columns) + column) land 0x7f in
+  let params = (0x4d, 0x1d, 0x99, 0x93) in
+  let t = R.start () in
+  R.load t (fun row column -> Char.chr (code row column));
+  R.entry_video t;
+  R.command t 0x80;
+  R.parameter t 8;
+  R.parameter t 3;
+  R.next_field t;
+  let field, cells, highlit, stray = dots t in
+  Printf.printf "cursor on in this field: %b\n" (not (bit 3 field));
+  compare_cells cells ~code ~render:(fun row column code ->
+      Rk86.Glyph.render ~cursor:(row = 3 && column = 8) ~params code);
+  Printf.printf "highlighted dots %d, lit dots outside the positions %d\n" highlit stray;
+  (* again under an attribute that reverses, underlines and highlights the whole screen: the first
+     position shows the byte behind the attribute *)
+  let stream =
+    String.init
+      ((R.rows * R.columns) + 1)
+      (fun k -> if k = 0 then '\xb1' else Char.chr ((k - 1) land 0x7f))
+  in
+  let t = stream_screen stream in
+  let _, cells, highlit, stray = dots t in
+  compare_cells cells ~code ~render:(fun _ _ code ->
+      Rk86.Glyph.render ~rvv:true ~lten:true ~params code);
+  Printf.printf "highlighted dots %d, lit dots outside the positions %d\n" highlit stray;
+  [%expect
+    {|
+    cursor on in this field: true
+    2340 of 2340 cells as Glyph.render, 128 codes
+    highlighted dots 0, lit dots outside the positions 0
+    2340 of 2340 cells as Glyph.render, 128 codes
+    highlighted dots 140400, lit dots outside the positions 0
+    |}]

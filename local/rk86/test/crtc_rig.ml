@@ -1,9 +1,10 @@
-(* The CRTC on channel 2 of the DMA controller, wired as in the RK86 and clocked from one master
+(* The CRTC on channel 2 of the DMA controller and the video circuit behind it, wired as in the RK86 and clocked from one master
    clock, without a CPU: the bench writes the registers, answers HRQ with HLDA at once unless it holds
    the bus, and serves the memory reads from [ram]. *)
 open Hardcaml
 open Signal
 module Crtc = Rk86.Crtc
+module Video = Rk86.Video
 module Dma = Rk86.Dma
 module Top = Rk86.Top_min
 
@@ -30,6 +31,7 @@ module O = struct
     hrq : 'a;
     addr : 'a; [@bits 16]
     xfer : 'a;  (** a byte for the CRTC *)
+    video : 'a Video.O.t; [@rtlprefix "video_"]
   }
   [@@deriving hardcaml]
 end
@@ -68,7 +70,19 @@ let create (i : _ I.t) =
          hlda = i.hlda;
          ready = vdd;
        });
-  { O.crtc; character; hrq = dma.hrq; addr = dma.addr; xfer }
+  let video =
+    Video.create
+      {
+        Video.I.clock;
+        rst_in;
+        tick = character;
+        scan = crtc.scan;
+        lc = crtc.lc;
+        hrtc = crtc.hrtc;
+        vrtc = crtc.vrtc;
+      }
+  in
+  { O.crtc; character; hrq = dma.hrq; addr = dma.addr; xfer; video }
 
 module Sim = Cyclesim.With_interface (I) (O)
 

@@ -7,6 +7,8 @@ type record =
   | Field_check of Dma_feed.report  (** After its {!Field}, when the field is complete. *)
   | Vram_write of Vram.write
   | Monitor of Monitor.out
+  | Keyboard of Keyboard_model.out
+  | Bus_owner of Bus_owner.out
 
 type t
 

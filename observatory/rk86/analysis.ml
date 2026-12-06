@@ -4,8 +4,17 @@ type record =
   | Field_check of Dma_feed.report
   | Vram_write of Vram.write
   | Monitor of Monitor.out
+  | Keyboard of Keyboard_model.out
+  | Bus_owner of Bus_owner.out
 
-type t = { raster : Raster.t; feed : Dma_feed.t; vram : Vram.t; monitor : Monitor.t }
+type t = {
+  raster : Raster.t;
+  feed : Dma_feed.t;
+  vram : Vram.t;
+  monitor : Monitor.t;
+  keyboard : Keyboard_model.t;
+  bus : Bus_owner.t;
+}
 
 let init ?ram () =
   {
@@ -13,15 +22,21 @@ let init ?ram () =
     feed = Dma_feed.init;
     vram = Vram.init ?ram ();
     monitor = Monitor.init ?ram ();
+    keyboard = Keyboard_model.init;
+    bus = Bus_owner.init;
   }
 
 let rows = List.map (fun r -> Dma_row r)
 let monitored = List.map (fun o -> Monitor o)
+let typed = List.map (fun o -> Keyboard o)
+let owned = List.map (fun o -> Bus_owner o)
 
 let step t e =
   let feed, fed = Dma_feed.step t.feed e in
   let vram, written = Vram.step t.vram e in
   let monitor, did = Monitor.step t.monitor e in
+  let keyboard, keys = Keyboard_model.step t.keyboard e in
+  let bus, held = Bus_owner.step t.bus e in
   let raster, frames = Raster.step t.raster e in
   let feed, fields =
     List.fold_left
@@ -32,13 +47,16 @@ let step t e =
         else (feed, out @ [ Field f ]))
       (feed, []) frames
   in
-  ( { raster; feed; vram; monitor },
-    List.map (fun w -> Vram_write w) written @ monitored did @ rows fed @ fields )
+  ( { raster; feed; vram; monitor; keyboard; bus },
+    List.map (fun w -> Vram_write w) written
+    @ monitored did @ typed keys @ owned held @ rows fed @ fields )
 
 let finish t =
   let feed, fed = Dma_feed.finish t.feed in
   let monitor, did = Monitor.finish t.monitor in
-  ({ t with feed; monitor }, monitored did @ rows fed)
+  let keyboard, keys = Keyboard_model.finish t.keyboard in
+  let bus, held = Bus_owner.finish t.bus in
+  ({ t with feed; monitor; keyboard; bus }, monitored did @ typed keys @ owned held @ rows fed)
 
 let vram t = t.vram
 let monitor t = t.monitor

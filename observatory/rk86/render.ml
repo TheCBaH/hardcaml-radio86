@@ -356,7 +356,109 @@ let monitor_json : Monitor.out -> string = function
   | Cursor c -> line cursor_c { cycle = c.cycle; addr = c.addr; x = c.x; y = c.y }
   | Ruslat r -> line ruslat_c (r.cycle, r.rus)
 
+(* the keyboard model *)
+
+type key = { cycle : int; key : string; since : int option; reads : int option }
+
+let key_c name =
+  Jsont.Object.map ~kind:name (fun () cycle key since reads -> { cycle; key; since; reads })
+  |> always "ev" name
+  |> Jsont.Object.mem "cycle" Jsont.int ~enc:(fun (k : key) -> k.cycle)
+  |> Jsont.Object.mem "key" Jsont.string ~enc:(fun k -> k.key)
+  |> Jsont.Object.opt_mem "since" Jsont.int ~enc:(fun k -> k.since)
+  |> Jsont.Object.opt_mem "reads" Jsont.int ~enc:(fun k -> k.reads)
+  |> Jsont.Object.finish
+
+type scans = { first : int; last : int; reads : int; single : int; held : string list }
+
+let scans_c =
+  Jsont.Object.map ~kind:"scans" (fun () first last reads single held ->
+      { first; last; reads; single; held })
+  |> always "ev" "scans"
+  |> Jsont.Object.mem "first" Jsont.int ~enc:(fun (s : scans) -> s.first)
+  |> Jsont.Object.mem "last" Jsont.int ~enc:(fun s -> s.last)
+  |> Jsont.Object.mem "reads" Jsont.int ~enc:(fun s -> s.reads)
+  |> Jsont.Object.mem "single" Jsont.int ~enc:(fun s -> s.single)
+  |> Jsont.Object.mem "held" (Jsont.list Jsont.string) ~enc:(fun s -> s.held)
+  |> Jsont.Object.finish
+
+let keyboard_json : Keyboard_model.out -> string = function
+  | Down d -> line (key_c "key_down") { cycle = d.cycle; key = d.key; since = None; reads = None }
+  | Up u ->
+      line (key_c "key_up")
+        { cycle = u.cycle; key = u.key; since = Some u.since; reads = Some u.reads }
+  | Scans s ->
+      line scans_c
+        { first = s.first; last = s.last; reads = s.reads; single = s.single; held = s.held }
+
+(* the bus owner model *)
+
+type owner = {
+  field : int option;
+  row : int option;
+  first : int;
+  last : int;
+  rows : int option;
+  owned : int;
+  bursts : int;
+  bytes : int;
+  cpu : int;
+}
+
+let owner_c name =
+  Jsont.Object.map ~kind:name (fun () field row first last rows owned bursts bytes cpu ->
+      { field; row; first; last; rows; owned; bursts; bytes; cpu })
+  |> always "ev" name
+  |> Jsont.Object.mem "field" number ~enc:(fun (o : owner) -> o.field)
+  |> Jsont.Object.opt_mem "row" Jsont.int ~enc:(fun o -> o.row)
+  |> Jsont.Object.mem "first" Jsont.int ~enc:(fun o -> o.first)
+  |> Jsont.Object.mem "last" Jsont.int ~enc:(fun o -> o.last)
+  |> Jsont.Object.opt_mem "rows" Jsont.int ~enc:(fun o -> o.rows)
+  |> Jsont.Object.mem "owned" Jsont.int ~enc:(fun o -> o.owned)
+  |> Jsont.Object.mem "bursts" Jsont.int ~enc:(fun o -> o.bursts)
+  |> Jsont.Object.mem "bytes" Jsont.int ~enc:(fun o -> o.bytes)
+  |> Jsont.Object.mem "cpu" Jsont.int ~enc:(fun o -> o.cpu)
+  |> Jsont.Object.finish
+
+let violation_c =
+  Jsont.Object.map ~kind:"bus_violation" (fun () cycle what -> (cycle, what))
+  |> always "ev" "bus_violation"
+  |> Jsont.Object.mem "cycle" Jsont.int ~enc:fst
+  |> Jsont.Object.mem "what" Jsont.string ~enc:snd
+  |> Jsont.Object.finish
+
+let bus_json : Bus_owner.out -> string = function
+  | Row r ->
+      line (owner_c "bus_row")
+        {
+          field = r.field;
+          row = Some (Option.value r.row ~default:(-1));
+          first = r.first;
+          last = r.last;
+          rows = None;
+          owned = r.owned;
+          bursts = r.bursts;
+          bytes = r.bytes;
+          cpu = r.cpu;
+        }
+  | Field f ->
+      line (owner_c "bus_field")
+        {
+          field = f.field;
+          row = None;
+          first = f.first;
+          last = f.last;
+          rows = Some f.rows;
+          owned = f.owned;
+          bursts = f.bursts;
+          bytes = f.bytes;
+          cpu = f.cpu;
+        }
+  | Violation v -> line violation_c (v.cycle, v.what)
+
 let to_json : Analysis.record -> string = function
+  | Keyboard o -> keyboard_json o
+  | Bus_owner o -> bus_json o
   | Monitor o -> monitor_json o
   | Field f -> line field_c (field_of f)
   | Dma_row r -> line dma_row_c r
@@ -414,7 +516,28 @@ let monitor_text : Monitor.out -> string = function
       Printf.sprintf "@%d ruslat %s" r.cycle
         (match r.rus with None -> "~" | Some true -> "rus" | Some false -> "lat")
 
+let keyboard_text : Keyboard_model.out -> string = function
+  | Down d -> Printf.sprintf "@%d key %s down" d.cycle d.key
+  | Up u ->
+      Printf.sprintf "@%d key %s up, down since @%d, found by %d reads" u.cycle u.key u.since
+        u.reads
+  | Scans s ->
+      Printf.sprintf "@%d-%d port B read %d times, %d with one line selected%s" s.first s.last
+        s.reads s.single
+        (if s.held = [] then "" else ", still down: " ^ String.concat " " s.held)
+
+let bus_text : Bus_owner.out -> string = function
+  | Row r ->
+      Printf.sprintf "@%d-%d bus row %s of field %s: held %d clocks in %d bursts, %d DMA, %d CPU"
+        r.first r.last (dec r.row) (dec r.field) r.owned r.bursts r.bytes r.cpu
+  | Field f ->
+      Printf.sprintf "@%d-%d bus field %s: %d rows, held %d clocks in %d bursts, %d DMA, %d CPU"
+        f.first f.last (dec f.field) f.rows f.owned f.bursts f.bytes f.cpu
+  | Violation v -> Printf.sprintf "@%d bus: %s" v.cycle v.what
+
 let to_text : Analysis.record -> string list = function
+  | Keyboard o -> [ keyboard_text o ]
+  | Bus_owner o -> [ bus_text o ]
   | Monitor o -> [ monitor_text o ]
   | Field f -> Raster.text f
   | Dma_row r ->
@@ -442,11 +565,32 @@ let stamp : Monitor.out -> int = function
   | Cursor c -> c.cycle
   | Ruslat r -> r.cycle
 
-let lanes = [ "monitor"; "routines"; "fields"; "dma rows"; "video RAM"; "checks" ]
+let lanes =
+  [ "monitor"; "routines"; "keyboard"; "bus owner"; "fields"; "dma rows"; "video RAM"; "checks" ]
+
 let instant lane name at = Chrome.Instant { lane; name; at; args = [] }
 
 (* a record on its own; the phases of the monitor span from one to the next, which {!timeline} adds *)
 let events : Analysis.record -> Chrome.event list = function
+  | Keyboard (Down _) -> []
+  | Keyboard (Up u) ->
+      [
+        Chrome.Span { lane = "keyboard"; name = u.key; start = u.since; stop = u.cycle; args = [] };
+      ]
+  | Keyboard (Scans _) -> []
+  | Bus_owner (Row r) ->
+      [
+        Chrome.Span
+          {
+            lane = "bus owner";
+            name = Printf.sprintf "row %s held %d" (dec r.row) r.owned;
+            start = r.first;
+            stop = r.last;
+            args = [ ("bursts", J.Int r.bursts); ("bytes", J.Int r.bytes); ("cpu", J.Int r.cpu) ];
+          };
+      ]
+  | Bus_owner (Field _) -> []
+  | Bus_owner (Violation v) -> [ instant "checks" (bus_text (Violation v)) v.cycle ]
   | Monitor (Routine r) ->
       [
         Chrome.Span { lane = "routines"; name = r.name; start = r.first; stop = r.last; args = [] };

@@ -6,6 +6,8 @@ module Monitor = Rk86_observe.Monitor
 module Raster = Rk86_observe.Raster
 module Dma_feed = Rk86_observe.Dma_feed
 module Vram = Rk86_observe.Vram
+module Keyboard_model = Rk86_observe.Keyboard_model
+module Bus_owner = Rk86_observe.Bus_owner
 
 let case =
   match
@@ -21,6 +23,8 @@ type shown = {
 
 type run = {
   monitor : Monitor.out list;
+  keys : Keyboard_model.out list;
+  violations : int;  (** Of the bus owner model. *)
   fields : int;
   mismatched : int;  (** Rows of any field unlike what was fed for it. *)
   last : shown option;
@@ -53,7 +57,9 @@ let record s (r : Analysis.record) =
         in
         { seen with fields = seen.fields + 1; last = Some { frame; differs }; cursor }
     | Field_check c -> { seen with mismatched = seen.mismatched + List.length c.mismatched }
-    | Dma_row _ | Vram_write _ -> seen
+    | Keyboard o -> { seen with keys = o :: seen.keys }
+    | Bus_owner (Violation _) -> { seen with violations = seen.violations + 1 }
+    | Dma_row _ | Vram_write _ | Bus_owner _ -> seen
   in
   { s with seen }
 
@@ -68,6 +74,8 @@ let run =
      let seen =
        {
          monitor = [];
+         keys = [];
+         violations = 0;
          fields = 0;
          mismatched = 0;
          last = None;
@@ -86,7 +94,12 @@ let run =
          Out_channel.with_open_bin (Filename.concat dir "screen.txt") (fun oc ->
              List.iter (fun s -> output_string oc (s ^ "\n")) (Raster.text l.frame)))
        s.seen.last;
-     { s.seen with monitor = List.rev s.seen.monitor; memory = Analysis.monitor s.models })
+     {
+       s.seen with
+       monitor = List.rev s.seen.monitor;
+       keys = List.rev s.seen.keys;
+       memory = Analysis.monitor s.models;
+     })
 
 (* the monitor's records up to the first line input, and those from it on *)
 let boot_and_after () =

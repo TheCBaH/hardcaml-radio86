@@ -4,6 +4,8 @@ open Rig
 module Raster = Rk86_observe.Raster
 module Dma_feed = Rk86_observe.Dma_feed
 module Vram = Rk86_observe.Vram
+module Bus_owner = Rk86_observe.Bus_owner
+module Render = Rk86_observe.Render
 module Events = Rk86_observe.Events
 
 (* The program, from the ROM at f800 through the reset shadow:
@@ -58,6 +60,7 @@ type run = {
   fields : field list;
   rows : Dma_feed.row list;
   writes : Vram.write list;
+  bus : Bus_owner.out list;
   early : Vram.t;  (** As the first scan of field 1 found it. *)
   unloaded : Vram.t;  (** Without the image, at the end. *)
   last : Vram.t;  (** After the RESET that ends the run. *)
@@ -88,7 +91,8 @@ let record s (r : Analysis.record) =
         { run with fields = List.map add run.fields }
     | Dma_row row -> { run with rows = run.rows @ [ row ] }
     | Vram_write w -> { run with writes = run.writes @ [ w ] }
-    | Monitor _ -> run
+    | Bus_owner o -> { run with bus = run.bus @ [ o ] }
+    | Monitor _ | Keyboard _ -> run
   in
   { s with run }
 
@@ -115,6 +119,14 @@ let drive (t : Sim.t) =
   Sim.set t.i.rst_in 0;
   Rk86.Scenario.ticks t 20
 
+(* the clocks HLDA is high, by the fill target, counted from the bench's pins *)
+let held : (int * int, int) Hashtbl.t = Hashtbl.create 64
+
+let count (t : Sim.t) =
+  if Sim.get t.o.pins.hlda = 1 then
+    let target = (Sim.get t.o.fill.field, Sim.get t.o.fill.row) in
+    Hashtbl.replace held target (1 + Option.value (Hashtbl.find_opt held target) ~default:0)
+
 let run =
   lazy
     (let empty = Vram.init () in
@@ -126,6 +138,7 @@ let run =
              fields = [];
              rows = [];
              writes = [];
+             bus = [];
              early = empty;
              unloaded = empty;
              last = empty;
@@ -135,7 +148,7 @@ let run =
            };
        }
      in
-     let s, _ = observe ~rom:program ~ram:image ~init ~f:step drive in
+     let s, _ = observe ~each:count ~rom:program ~ram:image ~init ~f:step drive in
      let models, records = Analysis.finish s.models in
      let s = List.fold_left record { s with models } records in
      { s.run with last = Analysis.vram s.models })
@@ -254,7 +267,7 @@ let%expect_test "raster_matches_vram_settled" =
       cell 22,11: attr=10 reverse
       cell 22,12: attr=10 reverse
     planted: 27 as fed, mismatched row 3 columns 7
-    records without a JSON line: 0 of 438
+    records without a JSON line: 0 of 567
     |}]
 
 let%expect_test "write_after_prefetch_next_frame" =
@@ -344,4 +357,61 @@ let%expect_test "nonzero_preload_before_first_write" =
       0,0 = 3, written; without the image 3
       15,5 = X, written; without the image X
       1,1 = ", as loaded; without the image ~
+    |}]
+
+let%expect_test "dma_owned_cycles_per_row" =
+  let r = Lazy.force run in
+  let rows = List.filter_map (function Bus_owner.Row r -> Some r | _ -> None) r.bus in
+  let fields = List.filter_map (function Bus_owner.Field f -> Some f | _ -> None) r.bus in
+  let truth (b : Bus_owner.row) =
+    Option.value ~default:0 (Hashtbl.find_opt held (Option.get b.field, Option.get b.row))
+  in
+  let count p l = List.length (List.filter p l) in
+  Printf.printf "%d rows in %d fields; rows whose clocks differ from the pins: %d\n"
+    (List.length rows) (List.length fields)
+    (count (fun (b : Bus_owner.row) -> b.owned <> truth b) rows);
+  let fed (b : Bus_owner.row) =
+    List.find_opt (fun (d : Dma_feed.row) -> d.field = b.field && d.row = b.row) r.rows
+  in
+  Printf.printf "rows whose bytes differ from the DMA feed's: %d\n"
+    (count
+       (fun (b : Bus_owner.row) ->
+         b.bytes <> match fed b with Some d -> List.length d.bytes | None -> 0)
+       rows);
+  let sum_of (f : Bus_owner.field) =
+    List.filter (fun (b : Bus_owner.row) -> b.field = f.field) rows
+    |> List.fold_left
+         (fun (o, y, n) (b : Bus_owner.row) -> (o + b.owned, y + b.bytes, n + 1))
+         (0, 0, 0)
+  in
+  Printf.printf "fields whose totals are those of their rows: %d of %d\n"
+    (count (fun f -> sum_of f = (f.owned, f.bytes, f.rows)) fields)
+    (List.length fields);
+  let held_for n =
+    List.sort_uniq compare
+      (List.filter_map
+         (fun (b : Bus_owner.row) -> if b.bytes = n then Some (b.owned, b.bursts) else None)
+         rows)
+  in
+  List.iter
+    (fun n ->
+      Printf.printf "rows of %d bytes hold the CPU for %s\n" n
+        (String.concat " or "
+           (List.map (fun (o, b) -> Printf.sprintf "%d clocks in %d bursts" o b) (held_for n))))
+    [ 0; 78; 79 ];
+  let f = List.find (fun (f : Bus_owner.field) -> f.field = Some 2) fields in
+  Printf.printf "field 2: %d rows, %d bytes, held %d of %d clocks, the CPU committed %d times\n"
+    f.rows f.bytes f.owned (f.last - f.first) f.cpu;
+  Printf.printf "CPU commits while HLDA is high or DMA commits while it is low: %d\n"
+    (count (function Bus_owner.Violation _ -> true | _ -> false) r.bus);
+  [%expect
+    {|
+    123 rows in 6 fields; rows whose clocks differ from the pins: 0
+    rows whose bytes differ from the DMA feed's: 0
+    fields whose totals are those of their rows: 6 of 6
+    rows of 0 bytes hold the CPU for 0 clocks in 0 bursts or 19 clocks in 1 bursts
+    rows of 78 bytes hold the CPU for 2988 clocks in 10 bursts
+    rows of 79 bytes hold the CPU for 3024 clocks in 10 bursts
+    field 2: 30 rows, 2341 bytes, held 89676 of 319920 clocks, the CPU committed 7739 times
+    CPU commits while HLDA is high or DMA commits while it is low: 0
     |}]

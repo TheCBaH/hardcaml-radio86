@@ -63,7 +63,10 @@ does and puts them beside that field's frame: a row without its bytes must be bl
 given. `Vram` is the video RAM at 76d0-7ff3, a baseline image and the write commits since, so a write
 after a row's fetch is in it a field before it shows. `Monitor` follows the monitor by its symbols: its
 phases from the cold start to a breakpoint's return, routine spans by SP, the line typed and the command
-it parses to, breakpoints planted and put back, the cursor and RUS/LAT. Their tests, on `Rk86.Top`, are
+it parses to, breakpoints planted and put back, the cursor and RUS/LAT. `Keyboard_model` reads the
+scan lines and rows from the PPI strobes into keys down and up, with the modifiers. `Bus_owner` counts
+for each row being filled the master clocks the DMA holds the CPU, its bursts, the bytes it reads and the
+CPU's transfers, and flags a commit that shares a clock with the other owner. Their tests, on `Rk86.Top`, are
 in `local/rk86/analyzer`.
 
 ```sh

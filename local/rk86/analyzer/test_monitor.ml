@@ -2,6 +2,7 @@
    and what was typed; the screen stays private. *)
 module Monitor = Rk86_observe.Monitor
 module Raster = Rk86_observe.Raster
+module Keyboard_model = Rk86_observe.Keyboard_model
 module Render = Rk86_observe.Render
 open Go_break
 
@@ -100,4 +101,47 @@ let%expect_test "monitor_breakpoint" =
     35 fields, rows unlike their feed 0
     the last field shows the video RAM: true, complete true
     the last cursor shown, 6,11, is the monitor's: true
+    |}]
+
+let%expect_test "keyboard_model_seen_keys" =
+  let r = Lazy.force run in
+  Printf.printf "table and modifiers are the machine's: %b\n"
+    (Keyboard_model.matrix = Rk86.Keyboard.matrix
+    && Keyboard_model.modifiers = Rk86.Keyboard.modifiers);
+  let ups =
+    List.filter_map
+      (function
+        | Keyboard_model.Up { cycle; key; since; reads } -> Some (cycle, key, since, reads)
+        | _ -> None)
+      r.keys
+  in
+  let typed = Go_break.case.keys in
+  Printf.printf "typed: %s\n"
+    (String.concat " " (List.map (fun (k : Rk86.Case.key) -> k.name) typed));
+  Printf.printf "seen:  %s\n" (String.concat " " (List.map (fun (_, key, _, _) -> key) ups));
+  List.iter2
+    (fun (cycle, key, since, reads) (k : Rk86.Case.key) ->
+      Printf.printf "%s down %d ms of %d, found by %d reads\n" key
+        ((cycle - since) / 16000)
+        (k.hold * 9 / 16000)
+        reads)
+    ups typed;
+  List.iter
+    (function
+      | Keyboard_model.Scans _ as o -> print_endline (List.hd (Render.to_text (Keyboard o)))
+      | _ -> ())
+    r.keys;
+  Printf.printf "bus violations: %d\n" r.violations;
+  [%expect
+    {|
+    table and modifiers are the machine's: true
+    typed: G 1 , 6 enter
+    seen:  G 1 , 6 enter
+    G down 69 ms of 69, found by 1122 reads
+    1 down 69 ms of 69, found by 990 reads
+    , down 69 ms of 69, found by 1043 reads
+    6 down 69 ms of 69, found by 1027 reads
+    enter down 69 ms of 69, found by 966 reads
+    @433902-11195247 port B read 6871 times, 5887 with one line selected
+    bus violations: 0
     |}]

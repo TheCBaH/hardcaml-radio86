@@ -41,6 +41,7 @@ let instructions (c : Rk86_observe.Observe.capture) =
       | Events.Cpu { ev = I8080_trace.Events.Instr (Instruction i); _ } -> Some i | _ -> None)
     c.events
 
+(* the monitor sets the DMA controller to refill its screen at 76d0-7ff3, from when the CRTC asks *)
 let%expect_test "boot_lockstep" =
   let monitor = Rk86.Roms.monitor and getc = Rk86.Scenario.entry_getc in
   let capture =
@@ -60,38 +61,6 @@ let%expect_test "boot_lockstep" =
   let listed = List.filteri (fun k _ -> k < List.length made) (boot @ pass) in
   Printf.printf "device writes: %d, of which %d to the first fe63; as listed: %b\n"
     (List.length made) (List.length boot) (made = listed);
-  [%expect
-    {|
-    26903 agree, 0 without registers, 1 cut short; 1 epoch(s), 0 cut by RESET
-    READY waits 0, HOLD 0
-    reads: shadow 3, rom 41603, ram 854, device 2580, open 0
-    writes: ram 3288, device 123; second master: 0 reads, 0 writes
-    RAM: as the records leave it
-    the first fe63 compared: true
-    device writes: 123, of which 123 to the first fe63; as listed: true
-    |}]
-
-(* the boot again, with the DMA controller serving a synthetic request from the start; the monitor
-   sets it to refill its screen at 76d0-7ff3 *)
-let%expect_test "boot_lockstep_dma" =
-  let monitor = Rk86.Roms.monitor in
-  let capture =
-    captured ~rom:monitor ~ram:"" (fun t ->
-        let each = Rk86.Scenario.requests () in
-        Rk86.Scenario.boot ~passes:0 ~each t;
-        ticks ~each t 40)
-  in
-  let r = lockstep ~rom:monitor ~ram:"" capture in
-  let c = r.counts and l = r.lockstep in
-  Printf.printf "%d agree, %d cut short, HOLD over a thousand T-states %b\n" l.compared l.tail
-    (l.held > 1000);
-  Printf.printf "second master: over a thousand reads %b, %d writes\n" (c.master_reads > 1000)
-    c.master_writes;
-  Option.iter
-    (fun (d : Lockstep.divergence) ->
-      Printf.printf "DIVERGENCE at %04x: %s\n" (Option.value d.pc ~default:0) d.what)
-    l.divergence;
-  Printf.printf "RAM as the records leave it: %b\n" (r.ram_differs = None);
   (* the transfers go through the screen in order, over again after TC, and from its start after the
      monitor stops the controller to program it *)
   let next = ref 0x76d0 and tc = ref false and dack = ref 0 in
@@ -112,14 +81,18 @@ let%expect_test "boot_lockstep_dma" =
           next := 0x76d0
       | _ -> ())
     capture.events;
-  Printf.printf "stopped %d times; whole screens over two %b; transfers out of order: %d\n" !stops
-    (!wraps > 2) !wrong;
+  Printf.printf "DMA: %d transfers, %d whole screens, stopped %d times, out of order: %d\n"
+    !transfers !wraps !stops !wrong;
   [%expect
     {|
-    24962 agree, 1 cut short, HOLD over a thousand T-states true
-    second master: over a thousand reads true, 0 writes
-    RAM as the records leave it: true
-    stopped 2 times; whole screens over two true; transfers out of order: 0
+    25460 agree, 0 without registers, 1 cut short; 1 epoch(s), 0 cut by RESET
+    READY waits 0, HOLD 48719
+    reads: shadow 3, rom 38717, ram 854, device 2099, open 0
+    writes: ram 3288, device 123; second master: 12090 reads, 0 writes
+    RAM: as the records leave it
+    the first fe63 compared: true
+    device writes: 123, of which 123 to the first fe63; as listed: true
+    DMA: 12090 transfers, 5 whole screens, stopped 2 times, out of order: 0
     |}]
 
 (* under the shadow: a write of a5 to 0040 and a read of it; out of it: 0040 and 0041 read again
@@ -279,7 +252,7 @@ let%expect_test "status_read_ready_grant_lockstep" =
   [%expect
     {|
     17 agree, 0 without registers, 1 cut short; 1 epoch(s), 0 cut by RESET
-    READY waits 33203, HOLD 3
+    READY waits 33232, HOLD 3
     reads: shadow 3, rom 31, ram 0, device 2, open 0
     writes: ram 4, device 7; second master: 1 reads, 1 writes
     RAM: as the records leave it
@@ -451,10 +424,10 @@ let%expect_test "records_checked_by_region" =
     RAM: as the records leave it
     a shadow byte: shadow read: recorded 02, model read 0001=03
     a ROM byte: rom read: recorded 10, model read f804=11
-    a RAM write: ram write: recorded 65, model write 2000=64
+    a RAM write: ram write: recorded 4d, model write 2000=4c
     a device write: device write: recorded 10, model write c000=11
-    a device read: accesses: observed [read c001=64], model [read c001=65]
-    a record lost: ram write: no record of the model's write 2000=64
-    a record twice: ram write: a record the model did not make: write 2000=64
+    a device read: accesses: observed [read c001=4c], model [read c001=4d]
+    a record lost: ram write: no record of the model's write 2000=4c
+    a record twice: ram write: a record the model did not make: write 2000=4c
     swapped: device write order: recorded [write c001=22; write c000=11], model [write c000=11; write c001=22]
     |}]

@@ -9,6 +9,24 @@ type ppi = { read : bool; write : bool; pa : int; pb : int; pc : int }
 
 type dma = { hrq : bool; dack : int; tc : bool }
 
+type crtc = {
+  drq : bool;
+  scan : bool;  (** the scan strobe *)
+  field : int;
+  row : int;
+  line : int;
+  column : int;
+  char : int;
+  attr : int;
+  video : int;  (** VSP, LTEN, RVV, HLGT and the cursor from bit 0 *)
+  fill_buf : bool;
+  fill_field : int;
+  fill_row : int;
+  frame : bool;
+  underrun : bool;
+}
+(** The CRTC's outputs. *)
+
 type row = {
   tick : bool;
   reset : bool;
@@ -25,6 +43,7 @@ type row = {
   commit : commit option;
   ppi : ppi;
   dma : dma;
+  crtc : crtc;
 }
 
 val period : int

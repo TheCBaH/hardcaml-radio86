@@ -11,7 +11,9 @@ let observe ?(binding = fixture) vcd = ok (Observe.run binding (Hwfrp_native.ope
 let print e = Option.iter print_endline (Events.to_text e)
 
 let commits (r : Observe.capture) =
-  List.filter_map (function Events.Bus o -> Some o | Cpu _ | Ppi _ | Dma _ -> None) r.events
+  List.filter_map
+    (function Events.Bus o -> Some o | Cpu _ | Ppi _ | Dma _ | Crtc _ -> None)
+    r.events
 
 let fold ?baseline outs =
   List.fold_left Commits.Mem_fold.step (Commits.Mem_fold.create ?baseline ()) outs
@@ -68,7 +70,7 @@ let%expect_test "reset_between_ticks" =
       match e with
       | Events.Bus _ -> print e
       | Cpu { ev = I8080_trace.Events.Bus (Reset _ | Abandoned _); _ } -> print e
-      | Cpu _ | Ppi _ | Dma _ -> ())
+      | Cpu _ | Ppi _ | Dma _ | Crtc _ -> ())
     r.events;
   let m = fold ~baseline:(String.make 0x4000 '\000') (commits r) in
   Printf.printf "image: 2000=%s 2001=%s\n" (byte m 0x2000) (byte m 0x2001);
@@ -174,14 +176,49 @@ let%expect_test "dma_handshake" =
     r.events;
   [%expect
     {|
-    @4 dma hrq=1 hlda=0 dack=0 tc=0
-    @8 dma hrq=1 hlda=1 dack=0 tc=0
-    @12 dma hrq=1 hlda=1 dack=4 tc=0
-    @16 dma hrq=1 hlda=1 dack=4 tc=1
+    @4 dma drq=0 hrq=1 hlda=0 dack=0 tc=0
+    @8 dma drq=0 hrq=1 hlda=1 dack=0 tc=0
+    @12 dma drq=0 hrq=1 hlda=1 dack=4 tc=0
+    @16 dma drq=0 hrq=1 hlda=1 dack=4 tc=1
     @19 commit r a=7ff3 d=41 dma epoch=0
-    @20 dma hrq=0 hlda=1 dack=0 tc=0
-    @24 dma hrq=0 hlda=0 dack=0 tc=0
-    {"ev":"dma","cycle":16,"hrq":true,"hlda":true,"dack":"0x4","tc":true}
+    @20 dma drq=0 hrq=0 hlda=1 dack=0 tc=0
+    @24 dma drq=0 hrq=0 hlda=0 dack=0 tc=0
+    {"ev":"dma","cycle":16,"drq":false,"hrq":true,"hlda":true,"dack":"0x4","tc":true}
+    |}]
+
+(* a fill target and the CRTC's strobes between two T-state samples and on one, and its request in the
+   handshake *)
+let%expect_test "crtc_events" =
+  let held = F.tstate F.idle in
+  let crtc f r = { r with F.crtc = f r.F.crtc } in
+  let target r = { r with F.drq = true; fill_buf = true; fill_field = 3 } in
+  let scan r = { (target r) with F.scan = true; field = 2; row = 29; line = 9; column = 77 } in
+  let rows =
+    F.reset
+    @ F.at 0 (crtc target) (List.map (crtc target) held)
+    @ F.at 1
+        (crtc (fun r -> { (scan r) with char = 0x41; attr = 0x21; video = 0b10110 }))
+        (List.map (crtc target) held)
+    @ F.at (F.period - 1)
+        (crtc (fun r -> { (target r) with frame = true; underrun = true; field = 2 }))
+        (List.map (crtc target) held)
+  in
+  let r = observe (F.vcd rows) in
+  List.iter (function (Events.Crtc _ | Dma _) as e -> print e | _ -> ()) r.events;
+  List.iter
+    (function Events.Crtc _ as e -> Option.iter print_endline (Events.to_json e) | _ -> ())
+    r.events;
+  [%expect
+    {|
+    @4 dma drq=1 hrq=0 hlda=0 dack=0 tc=0
+    @4 fill buf=1 f=3 r=0
+    @9 scan f=2 r=29 l=9 c=77 ch=41 attr=21 lten rvv cursor
+    @15 frame f=2 ends
+    @15 underrun buf=1 f=3 r=0
+    {"ev":"fill","cycle":4,"buf":1,"field":3,"row":0}
+    {"ev":"scan","cycle":9,"field":2,"row":29,"line":9,"column":77,"char":"0x41","attr":"0x21","vsp":false,"lten":true,"rvv":true,"hlgt":false,"cursor":true}
+    {"ev":"frame","cycle":15,"field":2}
+    {"ev":"underrun","cycle":15,"buf":1,"field":3,"row":0}
     |}]
 
 let%expect_test "pending_at_end" =

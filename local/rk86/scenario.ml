@@ -70,7 +70,7 @@ let grant_on_status ?each (t : Sim.t) =
   until ?each t (fun t -> get t.o.pins.dbin = 1 && get t.o.pins.a = status);
   set t.i.ready 0;
   set t.i.hold 1;
-  until ?each t (fun t -> get t.o.obs_cpu_di land (1 lsl Crtc_min.ir_bit) <> 0);
+  until ?each t (fun t -> get t.o.obs_cpu_di land (1 lsl Crtc.ir_bit) <> 0);
   set t.i.ready 1;
   until ?each t status_read_commits;
   set m.owner_dma 1;
@@ -103,47 +103,4 @@ let status_read_ready_grant =
     drive = grant_on_status;
   }
 
-(** A stand-in for the CRTC's request on [drq], to be given every cycle: bursts of [burst] transfers,
-    [gap] master clocks apart. The request falls with the DACK of a burst's last transfer. *)
-let requests ?(burst = 8) ?(gap = 701) () =
-  let wait = ref gap and acked = ref 0 and ack = ref false in
-  fun (t : Sim.t) ->
-    let was = !ack in
-    ack := get t.o.obs_dack land 4 <> 0;
-    if get t.i.drq = 0 then begin
-      decr wait;
-      if !wait <= 0 then begin
-        set t.i.drq 1;
-        acked := 0
-      end
-    end
-    else if !ack && not was then begin
-      incr acked;
-      if !acked = burst then begin
-        set t.i.drq 0;
-        wait := gap
-      end
-    end
-
-(* the DMA controller's mode set register, and the monitor's last byte for it *)
-let mode_set = 0xe008
-let monitor_mode = 0xa4
-
-(* The monitor boots with requests from the start. From when it first sets the controller going the
-   run goes on for the time of some hundred transfers. *)
-let boot_with_requests ?(each = ignore) (t : Sim.t) =
-  let requests = requests () in
-  let each t =
-    requests t;
-    each t
-  in
-  until ~each t (fun t ->
-      let c = t.o.commit in
-      get c.bus_commit = 1
-      && get c.bus_write = 1
-      && get c.bus_addr = mode_set
-      && get c.bus_data = monitor_mode);
-  clocks ~each t 60_000
-
-let dma_bursts = { name = "dma-bursts"; ram = ""; drive = boot_with_requests }
-let all = [ boot_to_prompt; status_read_ready_grant; dma_bursts ]
+let all = [ boot_to_prompt; status_read_ready_grant ]

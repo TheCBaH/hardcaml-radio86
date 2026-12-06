@@ -10,23 +10,51 @@ type ppi = {
 
 type dma = {
   cycle : int;
+  drq : bool option;
   hrq : bool option;
   hlda : bool option;
   dack : int option;
   tc : bool option;
 }
 
+type scan = {
+  cycle : int;
+  field : int option;
+  row : int option;
+  line : int option;
+  column : int option;
+  char : int option;
+  attr : int option;
+  vsp : bool option;
+  lten : bool option;
+  rvv : bool option;
+  hlgt : bool option;
+  cursor : bool option;
+}
+
+type fill = { cycle : int; buf : int option; field : int option; row : int option }
+
+type crtc =
+  | Scan of scan
+  | Fill of fill
+  | Frame of { cycle : int; field : int option }
+  | Underrun of fill
+
 type t =
   | Cpu of { first : int option; cycle : int; ev : I8080_trace.Events.t }
   | Bus of Commits.out
   | Ppi of ppi
   | Dma of dma
+  | Crtc of crtc
+
+let crtc_cycle = function Scan s -> s.cycle | Fill f | Underrun f -> f.cycle | Frame f -> f.cycle
 
 let cycle = function
   | Cpu c -> c.cycle
   | Bus o -> Commits.cycle o
   | Ppi p -> p.cycle
   | Dma d -> d.cycle
+  | Crtc c -> crtc_cycle c
 
 let port_name = function 0 -> "a" | 1 -> "b" | 2 -> "c" | _ -> "control"
 
@@ -81,21 +109,50 @@ let ppi_value (p : ppi) =
       ("pc", hex 2 p.pc);
     ]
 
-let dma_value d =
+let dma_value (d : dma) =
   J.Obj
     [
       ("ev", J.Str "dma");
       ("cycle", J.Int d.cycle);
+      ("drq", flag d.drq);
       ("hrq", flag d.hrq);
       ("hlda", flag d.hlda);
       ("dack", hex 1 d.dack);
       ("tc", flag d.tc);
     ]
 
+let number = function None -> J.Null | Some n -> J.Int n
+
+let crtc_value c =
+  let ev name rest = J.Obj (("ev", J.Str name) :: ("cycle", J.Int (crtc_cycle c)) :: rest) in
+  let row (f : fill) =
+    [ ("buf", number f.buf); ("field", number f.field); ("row", number f.row) ]
+  in
+  match c with
+  | Scan s ->
+      ev "scan"
+        [
+          ("field", number s.field);
+          ("row", number s.row);
+          ("line", number s.line);
+          ("column", number s.column);
+          ("char", hex 2 s.char);
+          ("attr", hex 2 s.attr);
+          ("vsp", flag s.vsp);
+          ("lten", flag s.lten);
+          ("rvv", flag s.rvv);
+          ("hlgt", flag s.hlgt);
+          ("cursor", flag s.cursor);
+        ]
+  | Fill f -> ev "fill" (row f)
+  | Frame f -> ev "frame" [ ("field", number f.field) ]
+  | Underrun f -> ev "underrun" (row f)
+
 let to_json = function
   | Bus o -> Some (J.to_string (bus_value o))
   | Ppi p -> Some (J.to_string (ppi_value p))
   | Dma d -> Some (J.to_string (dma_value d))
+  | Crtc c -> Some (J.to_string (crtc_value c))
   | Cpu { first; cycle; ev } ->
       let at =
         ("cycle", J.Int cycle)
@@ -130,14 +187,32 @@ let ppi_text (p : ppi) =
 
 let level = function None -> "~" | Some b -> if b then "1" else "0"
 
-let dma_text d =
-  Printf.sprintf "dma hrq=%s hlda=%s dack=%s tc=%s" (level d.hrq) (level d.hlda) (hexs 1 d.dack)
-    (level d.tc)
+let dma_text (d : dma) =
+  Printf.sprintf "dma drq=%s hrq=%s hlda=%s dack=%s tc=%s" (level d.drq) (level d.hrq)
+    (level d.hlda) (hexs 1 d.dack) (level d.tc)
+
+let dec = function None -> "~" | Some v -> string_of_int v
+let fill_text (f : fill) = Printf.sprintf "buf=%s f=%s r=%s" (dec f.buf) (dec f.field) (dec f.row)
+
+let crtc_text = function
+  | Scan s ->
+      let set name = function
+        | Some false -> ""
+        | Some true -> " " ^ name
+        | None -> " " ^ name ^ "=~"
+      in
+      Printf.sprintf "scan f=%s r=%s l=%s c=%s ch=%s attr=%s%s%s%s%s%s" (dec s.field) (dec s.row)
+        (dec s.line) (dec s.column) (hexs 2 s.char) (hexs 2 s.attr) (set "vsp" s.vsp)
+        (set "lten" s.lten) (set "rvv" s.rvv) (set "hlgt" s.hlgt) (set "cursor" s.cursor)
+  | Fill f -> "fill " ^ fill_text f
+  | Frame f -> Printf.sprintf "frame f=%s ends" (dec f.field)
+  | Underrun f -> "underrun " ^ fill_text f
 
 let to_text = function
   | Bus o -> Some (Printf.sprintf "@%d %s" (Commits.cycle o) (bus_text o))
   | Ppi p -> Some (Printf.sprintf "@%d %s" p.cycle (ppi_text p))
   | Dma d -> Some (Printf.sprintf "@%d %s" d.cycle (dma_text d))
+  | Crtc c -> Some (Printf.sprintf "@%d %s" (crtc_cycle c) (crtc_text c))
   | Cpu { first; cycle; ev } ->
       Option.map
         (fun s ->

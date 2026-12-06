@@ -23,14 +23,19 @@ In the whole machine several 8080 pins are internal and there is a master clock 
 `Roles` lists the signals the profile needs: the master clock, the CPU tick enable, RESET, the CPU pins
 and registers of `local/manifest.json`, the commit record (`bus_commit` and `bus_write`, `bus_addr`,
 `bus_data`, `bus_owner`), PPI 1 (the strobes `ppi_read` and `ppi_write`, the pins `ppi_pa`, `ppi_pb` and
-`ppi_pc`) and the DMA controller (`hrq`, `dack` and `tc`; its HLDA is the CPU's). Each waveform producer has
+`ppi_pc`), the DMA controller (`hrq`, `dack` and `tc`; its HLDA is the CPU's) and the CRTC: its request
+`drq`, the displayed positions as it scans them (`scan` and the `scan_` roles), the row buffer it fills
+(`fill_buf`, `fill_field`, `fill_row`) and the strobes `frame` and `underrun`. Each waveform producer has
 a binding in `Bindings`, an OCaml value naming the path of every role and the sampling edge, so a new role
 does not compile until every binding names it.
 
 Two samplers read the trace: CPU frames where the tick is high, fed to the i8080 models, and every master
 clock, fed to `Commits` (a RESET between two ticks also reaches the next CPU frame). A PPI strobe gives a
 `ppi` event: the register, the byte and the pins of that clock, those before a write. A master clock where
-HRQ, HLDA, DACK or TC changes gives a `dma` event with the four. Every event carries its master cycle.
+DRQ, HRQ, HLDA, DACK or TC changes gives a `dma` event with the five. Of the CRTC, `scan` gives a `scan`
+event for each displayed position, a change of the fill target a `fill` event (a DMA commit goes to the
+target that holds on its clock), and the strobes `frame` and `underrun` events of those names. Every event
+carries its master cycle.
 `Commits.Mem_fold` folds the write commits over a baseline image.
 
 ```sh

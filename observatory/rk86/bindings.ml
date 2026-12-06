@@ -48,6 +48,24 @@ let fixture =
         hrq = "outputs.obs_hrq";
         dack = "outputs.obs_dack";
         tc = "outputs.obs_tc";
+        drq = "outputs.obs_drq";
+        scan = "outputs.obs_scan_strobe";
+        scan_field = "outputs.obs_scan_field";
+        scan_row = "outputs.obs_scan_row";
+        scan_line = "outputs.obs_scan_line";
+        scan_column = "outputs.obs_scan_column";
+        scan_char = "outputs.obs_scan_char";
+        scan_attr = "outputs.obs_scan_attr";
+        scan_vsp = "outputs.obs_scan_vsp";
+        scan_lten = "outputs.obs_scan_lten";
+        scan_rvv = "outputs.obs_scan_rvv";
+        scan_hlgt = "outputs.obs_scan_hlgt";
+        scan_cursor = "outputs.obs_scan_cursor";
+        fill_buf = "outputs.obs_fill_buf";
+        fill_field = "outputs.obs_fill_field";
+        fill_row = "outputs.obs_fill_row";
+        frame = "outputs.obs_frame";
+        underrun = "outputs.obs_underrun";
       };
   }
 
@@ -100,6 +118,24 @@ let top_min =
         hrq = "outputs.obs_hrq";
         dack = "outputs.obs_dack";
         tc = "outputs.obs_tc";
+        drq = "outputs.obs_drq";
+        scan = "outputs.obs_scan_strobe";
+        scan_field = "outputs.obs_scan_field";
+        scan_row = "outputs.obs_scan_row";
+        scan_line = "outputs.obs_scan_line";
+        scan_column = "outputs.obs_scan_column";
+        scan_char = "outputs.obs_scan_char";
+        scan_attr = "outputs.obs_scan_attr";
+        scan_vsp = "outputs.obs_scan_vsp";
+        scan_lten = "outputs.obs_scan_lten";
+        scan_rvv = "outputs.obs_scan_rvv";
+        scan_hlgt = "outputs.obs_scan_hlgt";
+        scan_cursor = "outputs.obs_scan_cursor";
+        fill_buf = "outputs.obs_fill_buf";
+        fill_field = "outputs.obs_fill_field";
+        fill_row = "outputs.obs_fill_row";
+        frame = "outputs.obs_frame";
+        underrun = "outputs.obs_underrun";
       };
   }
 
@@ -153,11 +189,29 @@ let top_min_verilator =
         hrq = "TOP.obs_hrq";
         dack = "TOP.obs_dack";
         tc = "TOP.obs_tc";
+        drq = "TOP.obs_drq";
+        scan = "TOP.obs_scan_strobe";
+        scan_field = "TOP.obs_scan_field";
+        scan_row = "TOP.obs_scan_row";
+        scan_line = "TOP.obs_scan_line";
+        scan_column = "TOP.obs_scan_column";
+        scan_char = "TOP.obs_scan_char";
+        scan_attr = "TOP.obs_scan_attr";
+        scan_vsp = "TOP.obs_scan_vsp";
+        scan_lten = "TOP.obs_scan_lten";
+        scan_rvv = "TOP.obs_scan_rvv";
+        scan_hlgt = "TOP.obs_scan_hlgt";
+        scan_cursor = "TOP.obs_scan_cursor";
+        fill_buf = "TOP.obs_fill_buf";
+        fill_field = "TOP.obs_fill_field";
+        fill_row = "TOP.obs_fill_row";
+        frame = "TOP.obs_frame";
+        underrun = "TOP.obs_underrun";
       };
   }
 
 let master = "the bench's second master; its transfers are in the commit record"
-let drq = "the DMA request a bench raises for the CRTC; the controller's answer is bound"
+let drq = "a bench's request of channel 2, beside the CRTC's, which is bound as obs_drq"
 let loader = "the RAM loader of the simulation build, idle in a capture"
 let keyboard = "the keys held down; the program sees them on PPI 1's pins ppi_pb and ppi_pc"
 

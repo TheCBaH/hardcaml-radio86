@@ -1,11 +1,11 @@
 (* The test top of the first Radio-86RK steps: the core, the bus, RAM, ROM, PPI 1 with the keyboard
-   (the tape input is high), the DMA controller and a minimal CRTC, with the CPU's T-state enable,
-   which clocks the controller too, and the character clock divided from one 16 MHz clock. The minimal
-   CRTC requests no transfers: [drq], the request of channel 2, is an input, and the peripheral of the
-   transfers puts ff on the bus. READY (the CPU's; the controller's is tied high), HOLD, a second
-   master and the keys held down are inputs too, so a bench can stretch transfers, take the bus and
-   type. The bench's HOLD and master come before the controller's: HLDA is the controller's only
-   while [hold] is low. The [obs_] outputs and the commit record are what the trace profile binds
+   (the tape input is high), the DMA controller and the CRTC, with the CPU's T-state enable, which
+   clocks the controller too, and the character clock divided from one 16 MHz clock. Channel 2 serves
+   the CRTC; the DMA's peripheral of the other direction puts ff on the bus. READY (the CPU's; the
+   controller's is tied high), HOLD, a second master, a second request of channel 2 and the keys held
+   down are inputs, so a bench can stretch transfers, take the bus, drive the controller and type.
+   The bench's HOLD and master come before the controller's: HLDA is the controller's only while
+   [hold] is low. The [obs_] outputs and the commit record are what the trace profile binds
    (observatory/rk86/bindings.ml). *)
 (* [Hardcaml.Ram] shadows it below *)
 module Memory = Ram
@@ -25,7 +25,7 @@ module I = struct
     rst_in : 'a;
     ready : 'a;
     hold : 'a;
-    drq : 'a;  (** the DMA request of channel 2 *)
+    drq : 'a;  (** a bench's request of channel 2, beside the CRTC's *)
     master : 'a Bus.Master.t;
     keyboard : 'a Keyboard.Keys.t;
   }
@@ -73,6 +73,11 @@ module O = struct
     obs_hrq : 'a;  (** the DMA controller's request, acknowledge and terminal count *)
     obs_dack : 'a; [@bits 4]
     obs_tc : 'a;
+    obs_drq : 'a;  (** the CRTC's request *)
+    scan : 'a Crtc.Scan.t; [@rtlprefix "obs_scan_"]
+    fill : 'a Crtc.Fill.t; [@rtlprefix "obs_fill_"]
+    obs_frame : 'a;
+    obs_underrun : 'a;
     commit : 'a Bus.Commit.t;
     unsupported : 'a;
   }
@@ -94,8 +99,9 @@ let create ?(rom = Roms.monitor) ?loader ?frame_interrupt (i : t I.t) =
   let clock = i.clock and rst_in = i.rst_in in
   let tick = enable ~clock ~rst_in cpu_divide in
   let character = enable ~clock ~rst_in crtc_divide in
-  let di = wire 8 and flagged = wire 1 and ppi_read = wire 1 and ppi_write = wire 1 in
+  let di = wire 8 and read_data = wire 8 and ppi_read = wire 1 and ppi_write = wire 1 in
   let ppi = Ppi.O.Of_signal.wires () and dma = Dma.O.Of_signal.wires () in
+  let crtc = Crtc.O.Of_signal.wires () in
   let hold = i.hold |: dma.hrq in
   let core = Core.create { Core.I.clock; tick; rst_in; ready = i.ready; hold; int_req = gnd; di } in
   let master =
@@ -115,18 +121,21 @@ let create ?(rom = Roms.monitor) ?loader ?frame_interrupt (i : t I.t) =
             }
         in
         let rom = Rom.create ~clock ~contents:rom ~rd:r.mem_read ~addr:r.addr.:[10, 0] in
-        let crtc =
-          Crtc_min.create ?frame_interrupt
-            {
-              Crtc_min.I.clock;
-              rst_in;
-              tick = character;
-              read = r.crtc_read;
-              write = r.crtc_write;
-              a0 = r.addr.:(0);
-              wdata = r.wdata;
-            }
-        in
+        Crtc.O.Of_signal.assign crtc
+          (Crtc.create ?frame_interrupt
+             {
+               Crtc.I.clock;
+               rst_in;
+               tick = character;
+               read = r.crtc_read;
+               write = r.crtc_write;
+               a0 = r.addr.:(0);
+               wdata = r.wdata;
+               dack = dma.dack.:(2);
+               (* the controller's write cycle, which reads the memory *)
+               xfer = dma.xfer &: dma.dack.:(2) &: dma.memw;
+               data = read_data;
+             });
         Dma.O.Of_signal.assign dma
           (Dma.create
              {
@@ -136,11 +145,10 @@ let create ?(rom = Roms.monitor) ?loader ?frame_interrupt (i : t I.t) =
                write = r.dmac_write;
                a = r.addr.:[3, 0];
                wdata = r.wdata;
-               drq = concat_msb [ gnd; i.drq; zero 2 ];
+               drq = concat_msb [ gnd; crtc.drq |: i.drq; zero 2 ];
                hlda = core.pins.hlda &: ~:(i.hold);
                ready = vdd;
              });
-        flagged <== crtc.unsupported;
         ppi_read <== r.ppi_read;
         ppi_write <== r.ppi_write;
         let keyboard = Keyboard.create { Keyboard.I.lines = ppi.pa; keyboard = i.keyboard } in
@@ -160,6 +168,7 @@ let create ?(rom = Roms.monitor) ?loader ?frame_interrupt (i : t I.t) =
         { Bus.Data.ram = ram.rdata; rom; ppi = ppi.rdata; crtc = crtc.rdata })
   in
   di <== bus.cpu_di;
+  read_data <== bus.rdata;
   let d = core.debug in
   {
     O.pins = core.pins;
@@ -192,8 +201,13 @@ let create ?(rom = Roms.monitor) ?loader ?frame_interrupt (i : t I.t) =
     obs_hrq = dma.hrq;
     obs_dack = dma.dack;
     obs_tc = dma.tc;
+    obs_drq = crtc.drq;
+    scan = crtc.scan;
+    fill = crtc.fill;
+    obs_frame = crtc.frame;
+    obs_underrun = crtc.underrun;
     commit = bus.commit;
-    unsupported = bus.unsupported |: flagged |: ppi.unsupported |: dma.unsupported;
+    unsupported = bus.unsupported |: crtc.unsupported |: ppi.unsupported |: dma.unsupported;
   }
 
 let create_loadable ?rom ?frame_interrupt (i : t With_loader.t) =

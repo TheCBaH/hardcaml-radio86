@@ -58,12 +58,13 @@ let find name =
   | None, Some k -> Some (Modifier k)
   | None, None -> None
 
-(* CPU clocks, at 16/9 MHz. The monitor takes a key on the 22nd scan that finds it: on the test top
-   53,000 clocks after the press for D, on scan line 4, and 59,000, 33 ms, for esc, on line 0, the
-   last one scanned. A DMA that takes the bus stretches this. *)
+(* CPU clocks, at 16/9 MHz. The monitor takes a key on the 22nd scan that finds it: on the test top,
+   with the screen's DMA taking the bus, up to 85,800 clocks, 48 ms, after the press for D, on scan
+   line 4, and 93,600, 53 ms, for esc, on line 0, the last one scanned. It repeats a key still held
+   224 scans later. *)
 
-(** How long {!typing} holds a key: 50 ms. *)
-let hold = 88_889
+(** How long {!typing} holds a key: 70 ms. *)
+let hold = 124_444
 
 (** How long it leaves before the next: 40 ms. *)
 let gap = 71_112

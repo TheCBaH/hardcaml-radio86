@@ -64,6 +64,7 @@ let%expect_test "frame_withheld" =
     writes to the DMA: 0
     |}]
 
+(* the first read has DU beside IR: the CRTC asked for a row before the monitor programmed the DMA *)
 let%expect_test "status_read_ready_grant" =
   let scenario = Rk86.Scenario.status_read_ready_grant in
   let ram = scenario.ram in
@@ -120,11 +121,11 @@ let%expect_test "status_read_ready_grant" =
     (replayed ~ram capture 0x2001);
   [%expect
     {|
-    status read commit: 64
+    status read commit: 66
     status read commit: 44
-    decoded read: 64, over a thousand waits true
+    decoded read: 66, over a thousand waits true
     decoded read: 44, over a thousand waits false
-    A after it: 64
+    A after it: 66
     HLDA in the four T-states after the commit: true
     second master, 3 clocks after: r 2000 a7
     second master, 5 clocks after: w 2001 5a
@@ -184,8 +185,8 @@ let%expect_test "boot_to_prompt" =
   Printf.printf "accesses flagged unsupported: %d\n" !flagged;
   [%expect
     {|
-    prompt at @1581744
-    first entry_getc at @1622874
+    prompt at @1902090
+    first entry_getc at @1957449
     polls of the frame flag left: 2
     prompt_loop (f86c) fetched 1 times
     entry_getc (fe63) fetched 5 times

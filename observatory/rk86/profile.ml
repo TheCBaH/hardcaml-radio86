@@ -57,6 +57,24 @@ let[@warning "+9"] cpu_manifest b =
     hrq = _;
     dack = _;
     tc = _;
+    drq = _;
+    scan = _;
+    scan_field = _;
+    scan_row = _;
+    scan_line = _;
+    scan_column = _;
+    scan_char = _;
+    scan_attr = _;
+    scan_vsp = _;
+    scan_lten = _;
+    scan_rvv = _;
+    scan_hlgt = _;
+    scan_cursor = _;
+    fill_buf = _;
+    fill_field = _;
+    fill_row = _;
+    frame = _;
+    underrun = _;
   } =
     b.paths
   in

@@ -106,9 +106,9 @@ let%expect_test "key_script" =
     a key script holds only key statements
     a key script holds only key statements
     key D down @100
-    key D up @88989
-    key enter down @160101
-    key enter up @248990
+    key D up @124544
+    key enter down @195656
+    key enter up @320100
     |}]
 
 let address name = Option.get (Rk86_observe.Labels.address name)
@@ -237,6 +237,6 @@ key D up @%d
   [%expect
     {|
     20 clocks: 0 reads found a key
-    10 ms: scans that found it 8
+    10 ms: scans that found it 6
     typed: line buffer 00 00 00, cell unchanged true, cursor +0
     |}]

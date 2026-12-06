@@ -171,34 +171,112 @@ let to_clock ?each (t : Sim.t) n =
 
 let fetched ?each ?budget t addr = until ?each ?budget t (fun t -> fetch t = Some addr)
 
-let checkpoint ?each t : Case.checkpoint -> unit = function
+(* the checkpoint of a case: the fetch that names it, the events as {!Mame} has them *)
+let reach ~each ~mark t : Case.checkpoint -> unit = function
   | Prompt ->
-      fetched ?each t prompt_loop;
-      fetched ?each t entry_getc
-  | Fetch addr -> fetched ?each t addr
+      fetched ~each t prompt_loop;
+      mark "prompt";
+      fetched ~each t entry_getc;
+      mark "fe63"
+  | Fetch addr ->
+      fetched ~each t addr;
+      mark "entry"
+
+let commit_write (t : Sim.t) =
+  let c = t.o.commit in
+  if get c.bus_commit = 1 && get c.bus_write = 1 then Some (get c.bus_addr, get c.bus_data)
+  else None
+
+(* the stamp program's counter and the cells of its digits, in cases/stamp_boot.case *)
+let stamp_counter = 0x6100
+let stamp_cells = [ 0x7716; 0x7717 ]
 
 (* The case's keys, its checkpoint, then on to the end of the selected field: the first whose row 0
-   is fetched after both the checkpoint and the release of the last key. *)
-let drive_case (c : Case.t) ?each (t : Sim.t) =
+   is fetched after both the checkpoint and the cutoff, the release of the last key or the write the
+   case names. [note] gets the run's events as lines of {!Mame.events}, with the T-states since
+   RESET for their times; [on_checkpoint] runs where the case's RAM is taken. *)
+let drive_case (c : Case.t) ?(each = ignore) ?(note = ignore) ?(on_checkpoint = ignore) (t : Sim.t)
+    =
+  let say fmt = Printf.ksprintf note fmt in
+  let stamped = Case.stamp c <> None in
+  let checkpointed = ref false and late = ref false and getc0 = ref false in
+  let filling = ref (get t.o.fill.field) in
+  let due = ref [] in
+  let at_time ~time line = due := List.sort compare ((time, line) :: !due) in
+  let each t =
+    each t;
+    (match fetch t with
+    | Some 0xf836 -> say "mark f836 %d" t.tstates
+    | Some a when a = entry_getc && not !getc0 ->
+        getc0 := true;
+        say "mark getc0 %d" t.tstates
+    | _ -> ());
+    (match !due with
+    | (time, line) :: rest when time <= t.tstates ->
+        due := rest;
+        say "%s %d" line time
+    | _ -> ());
+    (match commit_write t with
+    | Some (a, d) when stamped && a = stamp_counter -> say "counter %d %d" d t.tstates
+    | Some (a, d) when stamped && List.mem a stamp_cells -> say "cell %d %d %d" a d t.tstates
+    | Some (a, d) when !checkpointed && (not !late) && c.cutoff = Write a ->
+        late := true;
+        say "late %d %d %d" a d t.tstates;
+        say "scanning %d %d" (get t.o.scan.row) (get t.o.scan.field)
+    | _ -> ());
+    if get t.o.fill.field <> !filling then begin
+      filling := get t.o.fill.field;
+      if stamped then say "row0 %d %d" !filling t.tstates
+    end
+  in
+  let checkpoint (t : Sim.t) =
+    reach ~each ~mark:(fun name -> say "mark %s %d" name t.tstates) t c.checkpoint;
+    checkpointed := true;
+    on_checkpoint t
+  in
   (match c.keys with
-  | [] -> checkpoint ?each t c.checkpoint
-  | _ ->
-      boot ~passes:0 ?each t;
+  | [] -> checkpoint t
+  | _ -> (
+      boot ~passes:0 ~each t;
       let presses = Case.presses c ~after:t.tstates in
-      (match Keyboard.Script.parse (Case.script presses) with
-      | Ok s -> Sim.play t s
-      | Error e -> failwith e);
+      let play presses =
+        match Keyboard.Script.parse (Case.script presses) with
+        | Ok s -> Sim.play t s
+        | Error e -> failwith e
+      in
+      play presses;
+      List.iter
+        (fun (p : Case.press) ->
+          at_time ~time:p.down (Printf.sprintf "key down %s" p.key);
+          match p.up with
+          | At up -> at_time ~time:up (Printf.sprintf "key up %s" p.key)
+          | After_stamp _ -> ())
+        presses;
       let last = List.nth presses (List.length presses - 1) in
-      to_clock ?each t last.down;
-      checkpoint ?each t c.checkpoint;
-      to_clock ?each t last.up);
-  let filling = get t.o.fill.field in
-  until ?each t (fun t -> get t.o.fill.field <> filling);
+      to_clock ~each t last.down;
+      checkpoint t;
+      match (c.cutoff, last.up) with
+      | Write _, _ -> until ~each t (fun _ -> !late)
+      | Release, At up -> to_clock ~each t up
+      | Release, After_stamp { count; delay } ->
+          until ~each t (fun t -> commit_write t = Some (stamp_counter, count));
+          let up = t.tstates + delay in
+          play
+            (List.map
+               (fun (p : Case.press) -> if p == last then { p with up = At up } else p)
+               presses);
+          at_time ~time:up (Printf.sprintf "key up %s" last.key);
+          to_clock ~each t up));
+  say "cutoff %d" t.tstates;
+  let filling_now = get t.o.fill.field in
+  until ~each t (fun t -> get t.o.fill.field <> filling_now);
   let selected = get t.o.fill.field in
-  until ?each t (fun t -> get t.o.obs_frame = 1 && get t.o.scan.field = selected);
-  ticks ?each t 4
+  say "selected %d %d" selected t.tstates;
+  until ~each t (fun t -> get t.o.obs_frame = 1 && get t.o.scan.field = selected);
+  ticks ~each t 4;
+  say "done ok"
 
 (** The run of a case, which ends just after the field that shows its screen. *)
-let of_case ~name c = { name; ram = Case.image c; drive = drive_case c }
+let of_case ~name c = { name; ram = Case.image c; drive = (fun ?each t -> drive_case c ?each t) }
 
 let all = [ boot_frames; status_read_ready_grant; preload_survives_reset ]

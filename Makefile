@@ -74,10 +74,12 @@ signals-check: build
 rk86-verilog-test: build
 	local/scripts/rk86-verilog-test.sh
 
-# MAME's radio86 over the RK86 cases, headless (the image's mame package): not part of ci.
+# MAME's radio86 over the RK86 cases, headless (the image's mame package), and the RTL's runs of the
+# same cases compared with them: a few minutes of every core, so not part of ci.
 rk86-ref-test: build
-	local/scripts/rk86-mame.sh
 	local/scripts/rk86-mame-audit-test.sh
+	local/scripts/rk86-mame.sh
+	local/scripts/rk86-compare.sh
 
 # 8080EX1 on the emitted Verilog under Verilator: about half an hour of one core, so not part of ci.
 exerciser-test: build

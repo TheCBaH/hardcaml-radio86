@@ -135,20 +135,18 @@ let image c =
   List.iter (fun (a, s) -> Bytes.blit_string s 0 ram a (String.length s)) c.loads;
   Bytes.to_string ram
 
-type press = { key : string; down : int; up : int }
+type release = At of int | After_stamp of { count : int; delay : int }
+type press = { key : string; down : int; up : release }
 
 (** The CPU clocks, counted from the release of RESET, at which each key goes down and up, the first
-    a gap after [after]. *)
+    a gap after [after]. A key held until a stamp has no time: the run that sees the stamp lets go. *)
 let presses c ~after =
   List.fold_left_map
     (fun at (k : key) ->
-      let hold =
-        match k.hold with
-        | Clocks n -> n
-        | Stamp _ -> invalid_arg "Case.presses: a key held until a stamp has no release time"
-      in
       let down = at + Keyboard.gap in
-      (down + hold, { key = k.name; down; up = down + hold }))
+      match k.hold with
+      | Clocks n -> (down + n, { key = k.name; down; up = At (down + n) })
+      | Stamp { count; delay } -> (down, { key = k.name; down; up = After_stamp { count; delay } }))
     after c.keys
   |> snd
 
@@ -156,5 +154,9 @@ let presses c ~after =
 let script presses =
   String.concat ""
     (List.map
-       (fun p -> Printf.sprintf "key %s down @%d\nkey %s up @%d\n" p.key p.down p.key p.up)
+       (fun p ->
+         Printf.sprintf "key %s down @%d\n%s" p.key p.down
+           (match p.up with
+           | At up -> Printf.sprintf "key %s up @%d\n" p.key up
+           | After_stamp _ -> ""))
        presses)

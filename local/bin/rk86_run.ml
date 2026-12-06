@@ -177,8 +177,25 @@ let mame_check_cmd =
       $ Arg.(required & pos 0 (some file) None & info [] ~docv:"CASE")
       $ Arg.(required & opt (some dir) None & info [ "out" ] ~docv:"DIR" ~doc:"The directory."))
 
+let reference case out =
+  let name = Filename.remove_extension (Filename.basename case) in
+  match Case.parse (read_file case) with
+  | Error e -> die "%s: %s" case e
+  | Ok c -> Capture.write ~dir:out ~name (Capture.run c)
+
+let reference_cmd =
+  Cmd.v
+    (Cmd.info "reference"
+       ~doc:
+         "Run a case in Cyclesim, without a waveform, and write what rk86_observe compare takes of \
+          it: <case>.rtl.{lines,ram,sel,prev}. They hold ROM bytes and screens: keep them private.")
+    Term.(
+      const reference
+      $ Arg.(required & pos 0 (some file) None & info [] ~docv:"CASE")
+      $ Arg.(required & opt (some dir) None & info [ "out" ] ~docv:"DIR" ~doc:"The directory."))
+
 let () =
   exit
     (Cmd.eval
        (Cmd.group (Cmd.info "rk86_run")
-          [ run_cmd; verilog_cmd; roms_cmd; mame_plan_cmd; mame_check_cmd ]))
+          [ run_cmd; verilog_cmd; roms_cmd; mame_plan_cmd; mame_check_cmd; reference_cmd ]))

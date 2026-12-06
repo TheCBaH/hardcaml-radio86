@@ -1,6 +1,7 @@
 name: rk86
-# MAME's radio86 (the image's mame package) driven headless over the RK86 cases. Every output of it
-# holds ROM bytes or screens and stays in out/rk86/private; only out/rk86/summary/*.json is uploaded.
+# The RK86 cases on MAME's radio86 (the image's mame package, headless) and on the RTL, compared. Every
+# output of the runs holds ROM bytes or screens and stays in out/rk86/private; only
+# out/rk86/summary/*.json is uploaded.
 on:
   push:
     paths:
@@ -47,7 +48,7 @@ jobs:
           post-create: 'false'
           variant: '5.4.1'
           platform: linux/arm64
-      - name: MAME reference cases
+      - name: Reference cases on MAME and the RTL
         run: ${{ steps.container.outputs.exec }} make rk86-ref-test
       # CI publishes the checked summaries, nothing else of out/
       - name: Check summaries

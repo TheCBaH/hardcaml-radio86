@@ -376,6 +376,67 @@ let preload_cmd =
           RESET; status 1 if not.")
     Term.(const preload $ binding_arg $ trace_arg $ image)
 
+(* a case's two runs: MAME's files from rk86.lua and the RTL's from rk86_run reference *)
+let compare_case case mame_dir rtl_dir out =
+  let name = Filename.remove_extension (Filename.basename case) in
+  let case =
+    match Rk86.Case.parse (In_channel.with_open_bin case In_channel.input_all) with
+    | Ok c -> c
+    | Error e -> die "%s: %s" case e
+  in
+  let read dir ext =
+    try Some (In_channel.with_open_bin (Filename.concat dir (name ^ ext)) In_channel.input_all)
+    with Sys_error _ -> None
+  in
+  let text dir ext = Option.value ~default:"" (read dir ext) in
+  let mame =
+    Rk86.Compare.mame_side ~lines:(text mame_dir ".lines") ~ram:(text mame_dir ".ram")
+      ~sel:(read mame_dir ".pix.sel") ~prev:(read mame_dir ".pix.prev")
+  and rtl =
+    Rk86.Compare.rtl_side ~lines:(text rtl_dir ".rtl.lines") ~ram:(text rtl_dir ".rtl.ram")
+      ~sel:(read rtl_dir ".rtl.sel") ~prev:(read rtl_dir ".rtl.prev")
+  in
+  let r = Rk86.Compare.run ~case ~mame ~rtl in
+  List.iter
+    (fun (c : Rk86.Mame.check) ->
+      match c.verdict with
+      | Ok () -> Printf.printf "%s: %s ok\n" name c.name
+      | Error e -> Printf.printf "%s: %s FAILED: %s\n" name c.name e)
+    r.checks;
+  let matched = List.for_all (fun (c : Rk86.Mame.check) -> Result.is_ok c.verdict) r.checks in
+  let summary =
+    {
+      Rk86_summary.case = name;
+      counts =
+        [
+          ("cells", Rk86.Grid.columns * Rk86.Grid.rows);
+          ("compared_bytes", r.compared_bytes);
+          ("differing_bytes", r.differing_bytes);
+          ("differing_cells", r.differing_cells);
+          ( "failed_checks",
+            List.length
+              (List.filter (fun (c : Rk86.Mame.check) -> Result.is_error c.verdict) r.checks) );
+        ];
+      matched;
+      ranges = List.map (fun (first, last) -> { Rk86_summary.first; last }) r.differences;
+    }
+  in
+  (match Rk86_summary.write ~out summary with Ok () -> () | Error e -> die "summary: %s" e);
+  if not matched then exit 1
+
+let compare_cmd =
+  Cmd.v
+    (Cmd.info "compare"
+       ~doc:
+         "Compare a case on the RTL (rk86_run reference) and on MAME (rk86-mame.sh) from their \
+          files, and write the sanitized summary under OUT/rk86/summary. Status 1 on a difference.")
+    Term.(
+      const compare_case
+      $ Arg.(required & pos 0 (some file) None & info [] ~docv:"CASE")
+      $ Arg.(required & opt (some dir) None & info [ "mame" ] ~docv:"DIR" ~doc:"MAME's files.")
+      $ Arg.(required & opt (some dir) None & info [ "rtl" ] ~docv:"DIR" ~doc:"The RTL's files.")
+      $ Arg.(value & opt string "out" & info [ "out" ] ~docv:"OUT" ~doc:"The output directory."))
+
 let bindings () =
   List.iter
     (fun (b : Profile.binding) -> Printf.printf "%s: %s\n" b.name b.description)
@@ -388,4 +449,13 @@ let () =
   exit
     (Cmd.eval
        (Cmd.group (Cmd.info "rk86_observe")
-          [ observe_cmd; screen_cmd; check_cmd; replay_cmd; parity_cmd; preload_cmd; bindings_cmd ]))
+          [
+            observe_cmd;
+            screen_cmd;
+            check_cmd;
+            replay_cmd;
+            parity_cmd;
+            preload_cmd;
+            compare_cmd;
+            bindings_cmd;
+          ]))

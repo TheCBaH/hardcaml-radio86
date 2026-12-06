@@ -15,10 +15,14 @@
                                 follows the press of the last key, or, without keys, after RESET
      checkpoint <aaaa>          or at the first fetch there from then on
      expect <aaaa> <hh>...      bytes of RAM there
+     cutoff write <aaaa>        the screen is the first that begins after the first write to <aaaa>
+                                from the checkpoint on, not after the checkpoint and the last key
+     stamp <k>                  the stamp of the screen that shows, where no key is held until one
 
    The first key goes down a gap after the monitor first waits for one. *)
 
 type checkpoint = Prompt | Fetch of int
+type cutoff = Release | Write of int
 type hold = Clocks of int | Stamp of { count : int; delay : int }  (** CPU clocks *)
 type key = { name : string; hold : hold }
 
@@ -30,6 +34,8 @@ type t = {
   keys : key list;
   checkpoint : checkpoint;
   expect : (int * string) list;
+  cutoff : cutoff;
+  stamp : int option;
 }
 
 (* 16 MHz / 9 *)
@@ -73,6 +79,11 @@ let statement c = function
         | _ -> failwith "a key takes a name and a time"
       in
       { c with keys = { name; hold } :: c.keys }
+  | [ "cutoff"; "write"; a ] -> { c with cutoff = Write (hex ~max:(Ram.words - 1) a) }
+  | [ "stamp"; k ] -> (
+      match int_of_string_opt k with
+      | Some k when k >= 2 && k <= 255 -> { c with stamp = Some k }
+      | _ -> failwith "a stamp is 2 to 255")
   | [ "checkpoint"; "prompt" ] -> { c with checkpoint = Prompt }
   | [ "checkpoint"; a ] -> { c with checkpoint = Fetch (hex ~max:0xffff a) }
   | _ -> failwith "not a statement"
@@ -86,6 +97,8 @@ let empty =
     keys = [];
     checkpoint = Prompt;
     expect = [];
+    cutoff = Release;
+    stamp = None;
   }
 
 (* an error names its line *)
@@ -108,6 +121,13 @@ let parse text =
     | _ -> ());
     Ok { c with loads = List.rev c.loads; expect = List.rev c.expect; keys = List.rev c.keys }
   with Failure e -> Error e
+
+(** The stamp the selected screen shows: the one named, or the count of the key held until one. *)
+let stamp c =
+  match (c.stamp, List.rev c.keys) with
+  | Some k, _ -> Some k
+  | None, { hold = Stamp { count; _ }; _ } :: _ -> Some count
+  | None, _ -> None
 
 (** The RAM image the run starts from: the whole RAM, a later load over an earlier one. *)
 let image c =

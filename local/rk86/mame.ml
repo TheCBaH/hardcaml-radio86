@@ -3,6 +3,8 @@
      case <name>
      ram <file>                                       the RAM image the run starts from
      checkpoint prompt | <aaaa>
+     cutoff write <aaaa>                              the screen's cutoff is the first write there
+     stamp <k>                                        the program counts fields: its stamp is shown
      gap <n>                                          the least time between a key's release and the
                                                       next press, in CPU clocks
      press <name> <line> <mask> <down> <hold>         <down> in CPU clocks after the monitor first
@@ -27,8 +29,10 @@ let plan ~name ~ram (c : Case.t) =
     (next, Printf.sprintf "press %s %d %d %d %s\n" k.name line mask down hold)
   in
   let _, presses = List.fold_left_map press 0 c.keys in
-  Printf.sprintf "case %s\nram %s\ngap %d\ncheckpoint %s\n%s" name ram Keyboard.gap
+  Printf.sprintf "case %s\nram %s\ngap %d\ncheckpoint %s\n%s%s%s" name ram Keyboard.gap
     (match c.checkpoint with Prompt -> "prompt" | Fetch a -> Printf.sprintf "%04x" a)
+    (match c.cutoff with Release -> "" | Write a -> Printf.sprintf "cutoff write %04x\n" a)
+    (match Case.stamp c with Some k -> Printf.sprintf "stamp %d\n" k | None -> "")
     (String.concat "" presses)
 
 (* What MAME's run of a case leaves: <case>.lines, from rk86.lua, <case>.ram, the RAM at the
@@ -43,6 +47,10 @@ type event =
   | Key of { down : bool; name : string; at : int }
   | Counter of { value : int; at : int }
   | Cell of cell
+  | Late of cell  (** the write that is the cutoff *)
+  | Odd of int  (** the RTL's: cells of the selected field with attributes or highlight *)
+  | Scanning of { row : int; field : int }  (** the RTL's: the raster at the late write *)
+  | Row0 of { field : int; at : int }  (** the RTL's: the fill of a field's row 0 begins *)
   | Frame of { n : int; at : int; counter : int }
   | Cutoff of int
   | Selected of { n : int; at : int }
@@ -66,6 +74,17 @@ let parse_line line =
       match ints [ addr; data; at ] with
       | [ Some addr; Some data; Some at ] -> Cell { addr; data; at }
       | _ -> Other)
+  | [ "late"; addr; data; at ] -> (
+      match ints [ addr; data; at ] with
+      | [ Some addr; Some data; Some at ] -> Late { addr; data; at }
+      | _ -> Other)
+  | [ "odd"; n ] -> ( match int_of_string_opt n with Some n -> Odd n | None -> Other)
+  | [ "scanning"; row; field ] -> (
+      match ints [ row; field ] with
+      | [ Some row; Some field ] -> Scanning { row; field }
+      | _ -> Other)
+  | [ "row0"; field; at ] -> (
+      match ints [ field; at ] with [ Some field; Some at ] -> Row0 { field; at } | _ -> Other)
   | [ "frame"; n; at; counter ] -> (
       match ints [ n; at; counter ] with
       | [ Some n; Some at; Some counter ] -> Frame { n; at; counter }
@@ -91,6 +110,7 @@ let events text =
     (fun l -> if String.trim l = "" then None else Some (parse_line l))
     (String.split_on_char '\n' text)
 
+let u16 ram a = Char.code ram.[a] lor (Char.code ram.[a + 1] lsl 8)
 let width = 468
 let height = 300
 let columns = 78
@@ -100,18 +120,47 @@ let rows = 30
 let params = (0x4d, 0x1d, 0x99, 0x93)
 let lit pixels ~x ~y = Char.code pixels.[((y * width) + x) * 4] > 0x40
 
+(* the dots of a cell of the bitmap, a scan line to an int *)
+let cell_dots pixels ~column ~row =
+  Array.init 10 (fun line ->
+      let dots = ref 0 in
+      for dot = 0 to Glyph.width - 1 do
+        if lit pixels ~x:((column * Glyph.width) + dot) ~y:((row * 10) + line) then
+          dots := !dots lor (1 lsl (Glyph.width - 1 - dot))
+      done;
+      !dots)
+
 (* the code of the glyph a cell of the bitmap shows, among [codes] *)
 let glyph pixels ~column ~row ~codes =
-  let cell =
-    Array.init 10 (fun line ->
-        let dots = ref 0 in
-        for dot = 0 to Glyph.width - 1 do
-          if lit pixels ~x:((column * Glyph.width) + dot) ~y:((row * 10) + line) then
-            dots := !dots lor (1 lsl (Glyph.width - 1 - dot))
-        done;
-        !dots)
-  in
+  let cell = cell_dots pixels ~column ~row in
   List.find_opt (fun c -> Glyph.render ~params c = cell) codes
+
+(* the line the cursor lights *)
+let underline = (fun (_, _, p3, _) -> p3 lsr 4) params
+
+(** The cell the cursor variables of the monitor, at 7600, give: row and column. *)
+let cursor_cell ram =
+  let k = u16 ram 0x7600 - 0x76d0 in
+  if k < 0 || k >= Grid.columns * Grid.rows then None
+  else Some (k / Grid.columns, k mod Grid.columns)
+
+(** The classes of the glyphs of a bitmap, cell by cell; the cursor's cell is matched without the
+    line the cursor lights, which blinks. *)
+let grid ?cursor pixels =
+  let classes = Glyph.classes ~params in
+  let table = Hashtbl.create 256 in
+  List.iter
+    (fun code -> Hashtbl.replace table (Glyph.render ~params code) classes.(code))
+    (List.init 128 Fun.id);
+  let g = Grid.make Grid.unmatched in
+  for row = 0 to Grid.rows - 1 do
+    for column = 0 to Grid.columns - 1 do
+      let cell = cell_dots pixels ~column ~row in
+      if cursor = Some (row, column) then cell.(underline) <- 0;
+      Grid.set g ~row ~column (Option.value (Hashtbl.find_opt table cell) ~default:Grid.unmatched)
+    done
+  done;
+  g
 
 let hex_digits = List.init 16 (fun i -> Char.code "0123456789ABCDEF".[i])
 
@@ -124,11 +173,10 @@ let stamp pixels =
   match (digit 70, digit 71) with Some h, Some l -> Some ((h * 16) + l) | _ -> None
 
 let clock = 16e6 /. 9.
-let u16 ram a = Char.code ram.[a] lor (Char.code ram.[a + 1] lsl 8)
 
 type check = { name : string; verdict : (unit, string) result }
 
-let check ~(case : Case.t) ~events ~ram ~sel ~prev =
+let check ~(case : Case.t) ~events ~ram ~sel ~prev ~alt =
   let marks name =
     List.filter_map (function Mark (n, at) when n = name -> Some at | _ -> None) events
   in
@@ -215,8 +263,8 @@ let check ~(case : Case.t) ~events ~ram ~sel ~prev =
     | _ -> []
   in
   let stamp_checks =
-    match List.rev case.keys with
-    | { hold = Stamp { count = k; _ }; _ } :: _ ->
+    match Case.stamp case with
+    | Some k ->
         let frame_period =
           List.find_map (function Geometry g -> Some g.frame | _ -> None) events
         in
@@ -286,7 +334,7 @@ let check ~(case : Case.t) ~events ~ram ~sel ~prev =
                     (Ok ()) counted
             | _ -> Error "no geometry");
         ]
-    | _ -> []
+    | None -> []
   in
   let after_cutoff =
     c "after_cutoff"
@@ -315,7 +363,88 @@ let check ~(case : Case.t) ~events ~ram ~sel ~prev =
         ]
     | _ -> []
   in
-  (run :: markers) @ ram_checks @ (geometry :: prompt_row) @ (after_cutoff :: held) @ stamp_checks
+  let cursor = if ram_ok then cursor_cell ram else None in
+  let grids =
+    match sel with
+    | Some pixels when String.length pixels = width * height * 4 ->
+        let g = grid ?cursor pixels in
+        let unmatched =
+          List.filter_map
+            (fun k ->
+              if g.(k) = Grid.unmatched then Some (k / Grid.columns, k mod Grid.columns) else None)
+            (List.init (Grid.columns * Grid.rows) Fun.id)
+        in
+        [
+          c "glyphs_matched"
+            (match unmatched with
+            | [] -> Ok ()
+            | (row, column) :: _ ->
+                Error
+                  (Printf.sprintf "%d cells of no glyph, the first at row %d column %d"
+                     (List.length unmatched) row column));
+        ]
+    | _ -> []
+  in
+  (* the same screen at another phase of the cursor's blink: the grids agree, and the line the cursor
+     lights is lit in one of them only *)
+  let phases =
+    match (stock, sel, alt, cursor) with
+    | true, Some sel, Some alt, Some (row, column)
+      when String.length sel = width * height * 4 && String.length alt = width * height * 4 ->
+        let lit_underline pixels =
+          let any = ref false in
+          for x = column * Glyph.width to ((column + 1) * Glyph.width) - 1 do
+            if lit pixels ~x ~y:((row * 10) + underline) then any := true
+          done;
+          !any
+        in
+        [
+          c "glyph_prompt_both_phases"
+            ( ok (grid ?cursor sel = grid ?cursor alt) "the grids of the two phases differ"
+            >>= fun () ->
+              ok (lit_underline sel <> lit_underline alt) "the cursor shows the same in both" );
+        ]
+    | true, _, None, _ -> [ c "glyph_prompt_both_phases" (Error "no second bitmap") ]
+    | _ -> []
+  in
+  (* the late write of the cutoff: in the field the retrace of which is at a multiple of the frame
+     period, after the first scan line of row 16 and before the field ends, and not shown by the
+     field before the selected one *)
+  let late =
+    match case.cutoff with
+    | Release -> []
+    | Write addr ->
+        let write = List.find_map (function Late l -> Some l | _ -> None) events in
+        let timing =
+          match (write, List.find_map (function Geometry g -> Some g | _ -> None) events) with
+          | Some w, Some g ->
+              let period = g.frame *. clock and line = g.scan *. clock in
+              let lines = Float.rem (float_of_int w.at) period /. line in
+              (* ten lines of vertical blanking come first *)
+              ok
+                (lines -. 10. >= 160. && lines -. 10. < 300.)
+                (Printf.sprintf "the write is at scan line %.0f" (lines -. 10.))
+          | _ -> Error "no late write or no geometry"
+        in
+        let shown =
+          match (write, sel, prev) with
+          | Some w, Some sel, Some prev
+            when String.length sel = width * height * 4 && String.length prev = width * height * 4
+            ->
+              let k = addr - 0x76d0 in
+              let row = k / Grid.columns and column = k mod Grid.columns in
+              let classes = Glyph.classes ~params in
+              let of_ g = Grid.get g ~row ~column in
+              let g_sel = grid ?cursor sel and g_prev = grid ?cursor prev in
+              ok
+                (of_ g_sel = classes.(w.data) && of_ g_prev <> classes.(w.data))
+                "the cell is not in the selected field alone"
+          | _ -> Error "no bitmaps"
+        in
+        [ c "late_write_after_row16" timing; c "late_cell" shown ]
+  in
+  (run :: markers) @ ram_checks @ (geometry :: prompt_row) @ grids @ phases @ (after_cutoff :: held)
+  @ stamp_checks @ late
 
 let check_codec =
   Jsont.Object.map ~kind:"check" (fun name ok detail ->

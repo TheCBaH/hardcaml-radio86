@@ -15,7 +15,7 @@ cd "$root"
     echo "rk86-mame: $MAME is not executable: the image has no mame package" >&2
     exit 1
 }
-[ $# -gt 0 ] || set -- boot modify modify_long stamp_boot stamp_long
+[ $# -gt 0 ] || set -- boot modify modify_long go_break dump_synthetic dump_rom go_prompt stamp_boot stamp_long settle_after_late_write
 
 # RK86_MAME_ROMS: a ROM set laid out elsewhere (the audit test's corrupt one)
 roms=${RK86_MAME_ROMS:-$out/roms}

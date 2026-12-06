@@ -157,7 +157,7 @@ let mame_check case dir =
   let checks =
     Mame.check ~case ~events
       ~ram:(Option.value ~default:"" (read ".ram"))
-      ~sel:(read ".pix.sel") ~prev:(read ".pix.prev")
+      ~sel:(read ".pix.sel") ~prev:(read ".pix.prev") ~alt:(read ".pix.alt")
   in
   Out_channel.with_open_bin (file ".json") (fun oc -> output_string oc (Mame.report ~name checks));
   List.iter

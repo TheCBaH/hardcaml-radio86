@@ -224,7 +224,140 @@ let vram_write_c =
   |> Jsont.Object.mem "owner" (Jsont.option owner_c) ~enc:(fun (w : Vram.write) -> w.owner)
   |> Jsont.Object.finish
 
+(* the monitor model: a phase by its kind, with the letter or the address that goes with it *)
+
+type phase = { cycle : int; kind : string; letter : string option; addr : int option }
+
+let phase_of ~cycle (p : Monitor.phase) =
+  let v ?letter ?addr kind = { cycle; kind; letter; addr } in
+  match p with
+  | Boot -> v "boot"
+  | Prompt -> v "prompt"
+  | Line_input -> v "line_input"
+  | Parse -> v "parse"
+  | Command c -> v ~letter:(String.make 1 c) "command"
+  | User a -> v ~addr:a "user"
+  | Breakpoint_return a -> v ?addr:a "breakpoint_return"
+
+let phase_c =
+  Jsont.Object.map ~kind:"phase" (fun () cycle kind letter addr -> { cycle; kind; letter; addr })
+  |> always "ev" "phase"
+  |> Jsont.Object.mem "cycle" Jsont.int ~enc:(fun (p : phase) -> p.cycle)
+  |> Jsont.Object.mem "phase" Jsont.string ~enc:(fun p -> p.kind)
+  |> Jsont.Object.opt_mem "command" Jsont.string ~enc:(fun p -> p.letter)
+  |> Jsont.Object.opt_mem "addr" Jsont.int ~enc:(fun p -> p.addr)
+  |> Jsont.Object.finish
+
+type routine = { name : string; at : int; first : int; last : int; depth : int; returned : bool }
+
+let routine_c =
+  Jsont.Object.map ~kind:"routine" (fun () name at first last depth returned ->
+      { name; at; first; last; depth; returned })
+  |> always "ev" "routine"
+  |> Jsont.Object.mem "name" Jsont.string ~enc:(fun (r : routine) -> r.name)
+  |> Jsont.Object.mem "addr" Jsont.int ~enc:(fun r -> r.at)
+  |> Jsont.Object.mem "first" Jsont.int ~enc:(fun r -> r.first)
+  |> Jsont.Object.mem "last" Jsont.int ~enc:(fun r -> r.last)
+  |> Jsont.Object.mem "depth" Jsont.int ~enc:(fun r -> r.depth)
+  |> Jsont.Object.mem "returned" Jsont.bool ~enc:(fun r -> r.returned)
+  |> Jsont.Object.finish
+
+let line_c =
+  Jsont.Object.map ~kind:"line" (fun () cycle text ended -> (cycle, text, ended))
+  |> always "ev" "line"
+  |> Jsont.Object.mem "cycle" Jsont.int ~enc:(fun (c, _, _) -> c)
+  |> Jsont.Object.mem "text" Jsont.string ~enc:(fun (_, t, _) -> t)
+  |> Jsont.Object.mem "ended"
+       (Jsont.enum ~kind:"ended" [ ("enter", Monitor.Enter); ("dot", Monitor.Dot) ])
+       ~enc:(fun (_, _, e) -> e)
+  |> Jsont.Object.finish
+
+type command = {
+  cycle : int;
+  letter : string;
+  parameters : int option list option;
+  second : bool option;
+}
+
+let command_c =
+  Jsont.Object.map ~kind:"command" (fun () cycle letter parameters second ->
+      { cycle; letter; parameters; second })
+  |> always "ev" "command"
+  |> Jsont.Object.mem "cycle" Jsont.int ~enc:(fun (c : command) -> c.cycle)
+  |> Jsont.Object.mem "command" Jsont.string ~enc:(fun c -> c.letter)
+  |> Jsont.Object.opt_mem "parameters" (Jsont.list number) ~enc:(fun c -> c.parameters)
+  |> Jsont.Object.mem "second" (Jsont.option Jsont.bool) ~enc:(fun c -> c.second)
+  |> Jsont.Object.finish
+
+let refused_c =
+  Jsont.Object.map ~kind:"refused" (fun () cycle -> cycle)
+  |> always "ev" "refused"
+  |> Jsont.Object.mem "cycle" Jsont.int ~enc:Fun.id
+  |> Jsont.Object.finish
+
+(* a breakpoint planted, or put back *)
+type breakpoint = { cycle : int; addr : int; byte : int option; original : bool option }
+
+let breakpoint_c name =
+  Jsont.Object.map ~kind:name (fun () cycle addr byte original -> { cycle; addr; byte; original })
+  |> always "ev" name
+  |> Jsont.Object.mem "cycle" Jsont.int ~enc:(fun (b : breakpoint) -> b.cycle)
+  |> Jsont.Object.mem "addr" Jsont.int ~enc:(fun b -> b.addr)
+  |> Jsont.Object.mem "byte" number ~enc:(fun b -> b.byte)
+  |> Jsont.Object.opt_mem "original" Jsont.bool ~enc:(fun b -> b.original)
+  |> Jsont.Object.finish
+
+type cursor = { cycle : int; addr : int option; x : int option; y : int option }
+
+let cursor_c =
+  Jsont.Object.map ~kind:"cursor" (fun () cycle addr x y -> { cycle; addr; x; y })
+  |> always "ev" "cursor"
+  |> Jsont.Object.mem "cycle" Jsont.int ~enc:(fun (c : cursor) -> c.cycle)
+  |> Jsont.Object.mem "addr" number ~enc:(fun c -> c.addr)
+  |> Jsont.Object.mem "x" number ~enc:(fun c -> c.x)
+  |> Jsont.Object.mem "y" number ~enc:(fun c -> c.y)
+  |> Jsont.Object.finish
+
+let ruslat_c =
+  Jsont.Object.map ~kind:"ruslat" (fun () cycle rus -> (cycle, rus))
+  |> always "ev" "ruslat"
+  |> Jsont.Object.mem "cycle" Jsont.int ~enc:fst
+  |> Jsont.Object.mem "rus" (Jsont.option Jsont.bool) ~enc:snd
+  |> Jsont.Object.finish
+
+let monitor_json : Monitor.out -> string = function
+  | Phase p -> line phase_c (phase_of ~cycle:p.cycle p.phase)
+  | Routine r ->
+      line routine_c
+        {
+          name = r.name;
+          at = r.addr;
+          first = r.first;
+          last = r.last;
+          depth = r.depth;
+          returned = r.returned;
+        }
+  | Line l -> line line_c (l.cycle, l.text, l.ended)
+  | Command_line c ->
+      line command_c
+        {
+          cycle = c.cycle;
+          letter = String.make 1 c.letter;
+          parameters = Option.map (fun (a, b, c) -> [ a; b; c ]) c.parameters;
+          second = c.second;
+        }
+  | Refused r -> line refused_c r.cycle
+  | Planted p ->
+      line (breakpoint_c "planted")
+        { cycle = p.cycle; addr = p.addr; byte = p.saved; original = None }
+  | Restored r ->
+      line (breakpoint_c "restored")
+        { cycle = r.cycle; addr = r.addr; byte = r.value; original = Some r.original }
+  | Cursor c -> line cursor_c { cycle = c.cycle; addr = c.addr; x = c.x; y = c.y }
+  | Ruslat r -> line ruslat_c (r.cycle, r.rus)
+
 let to_json : Analysis.record -> string = function
+  | Monitor o -> monitor_json o
   | Field f -> line field_c (field_of f)
   | Dma_row r -> line dma_row_c r
   | Field_check r -> line check_c r
@@ -255,7 +388,34 @@ let check_text (r : Dma_feed.report) =
         Printf.sprintf "row %d columns %s" row (String.concat " " (List.map string_of_int columns)))
       r.mismatched
 
+let hex4 = function None -> "~" | Some v -> Printf.sprintf "%04x" v
+
+let monitor_text : Monitor.out -> string = function
+  | Phase p -> Printf.sprintf "@%d monitor: %s" p.cycle (Monitor.phase_name p.phase)
+  | Routine r ->
+      Printf.sprintf "@%d-%d routine %s%s%s" r.first r.last (String.make r.depth ' ') r.name
+        (if r.returned then "" else ", cut off")
+  | Line l ->
+      Printf.sprintf "@%d line %S ended by %s" l.cycle l.text
+        (match l.ended with Enter -> "enter" | Dot -> "a dot")
+  | Command_line c ->
+      Printf.sprintf "@%d command %c%s%s" c.cycle c.letter
+        (match c.parameters with
+        | None -> ""
+        | Some (a, b, c) -> Printf.sprintf " %s %s %s" (hex4 a) (hex4 b) (hex4 c))
+        (if c.second = Some true then ", second typed" else "")
+  | Refused r -> Printf.sprintf "@%d the monitor refuses" r.cycle
+  | Planted p -> Printf.sprintf "@%d breakpoint at %04x over %s" p.cycle p.addr (hex2 p.saved)
+  | Restored r ->
+      Printf.sprintf "@%d breakpoint at %04x gets %s%s" r.cycle r.addr (hex2 r.value)
+        (if r.original then ", its byte" else ", not its byte")
+  | Cursor c -> Printf.sprintf "@%d cursor %s x=%s y=%s" c.cycle (hex4 c.addr) (dec c.x) (dec c.y)
+  | Ruslat r ->
+      Printf.sprintf "@%d ruslat %s" r.cycle
+        (match r.rus with None -> "~" | Some true -> "rus" | Some false -> "lat")
+
 let to_text : Analysis.record -> string list = function
+  | Monitor o -> [ monitor_text o ]
   | Field f -> Raster.text f
   | Dma_row r ->
       [
@@ -271,9 +431,30 @@ let to_text : Analysis.record -> string list = function
 
 (* Perfetto, with hwfrp's writer *)
 
-let lanes = [ "fields"; "dma rows"; "video RAM"; "checks" ]
+let stamp : Monitor.out -> int = function
+  | Phase p -> p.cycle
+  | Routine r -> r.first
+  | Line l -> l.cycle
+  | Command_line c -> c.cycle
+  | Refused r -> r.cycle
+  | Planted p -> p.cycle
+  | Restored r -> r.cycle
+  | Cursor c -> c.cycle
+  | Ruslat r -> r.cycle
 
-let perfetto : Analysis.record -> Chrome.event list = function
+let lanes = [ "monitor"; "routines"; "fields"; "dma rows"; "video RAM"; "checks" ]
+let instant lane name at = Chrome.Instant { lane; name; at; args = [] }
+
+(* a record on its own; the phases of the monitor span from one to the next, which {!timeline} adds *)
+let events : Analysis.record -> Chrome.event list = function
+  | Monitor (Routine r) ->
+      [
+        Chrome.Span { lane = "routines"; name = r.name; start = r.first; stop = r.last; args = [] };
+      ]
+  | Monitor (Phase _) -> []
+  | Monitor (Cursor _ as o) | Monitor (Ruslat _ as o) ->
+      [ instant "video RAM" (monitor_text o) (stamp o) ]
+  | Monitor o -> [ instant "monitor" (monitor_text o) (stamp o) ]
   | Field f ->
       [
         Chrome.Span
@@ -319,6 +500,26 @@ let perfetto : Analysis.record -> Chrome.event list = function
           };
       ]
 
+(* the Perfetto events of the records as they are pulled; a phase of the monitor lasts to the next,
+   the one open at the end to the last cycle any record names *)
+let timeline records =
+  let span ~stop (name, start) =
+    Chrome.Span { lane = "monitor"; name; start; stop = max start stop; args = [] }
+  in
+  let step (open_, last, _) = function
+    | Some (Analysis.Monitor (Phase p)) ->
+        let ended = Option.to_list (Option.map (span ~stop:(p.cycle - 1)) open_) in
+        (Some (Monitor.phase_name p.phase, p.cycle), max last p.cycle, ended)
+    | Some r ->
+        let l = events r in
+        let reach = function Chrome.Span s -> s.stop | Instant i -> i.at | Counter c -> c.at in
+        (open_, List.fold_left (fun m e -> max m (reach e)) last l, l)
+    | None -> (None, last, Option.to_list (Option.map (span ~stop:last) open_))
+  in
+  Seq.append (Seq.map Option.some records) (Seq.return None)
+  |> Seq.scan step (None, 0, [])
+  |> Seq.concat_map (fun (_, _, l) -> List.to_seq l)
+
 (* files *)
 
 let ( // ) = Filename.concat
@@ -354,12 +555,13 @@ let models ?ram (b : Profile.binding) ~trace ~dir =
                         put jsonl (header b);
                         observed ?ram b tr (fun records ->
                             let events =
-                              Seq.concat_map
-                                (fun r ->
-                                  put jsonl (to_json r);
-                                  List.iter (put text) (to_text r);
-                                  List.to_seq (perfetto r))
-                                records
+                              timeline
+                                (Seq.map
+                                   (fun r ->
+                                     put jsonl (to_json r);
+                                     List.iter (put text) (to_text r);
+                                     r)
+                                   records)
                             in
                             Chrome.output chrome
                               [ { Chrome.name = "rk86 " ^ b.name; lanes; events } ])

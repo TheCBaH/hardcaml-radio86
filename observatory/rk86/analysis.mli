@@ -6,6 +6,7 @@ type record =
   | Dma_row of Dma_feed.row
   | Field_check of Dma_feed.report  (** After its {!Field}, when the field is complete. *)
   | Vram_write of Vram.write
+  | Monitor of Monitor.out
 
 type t
 
@@ -15,6 +16,7 @@ val init : ?ram:string -> unit -> t
 val step : t -> Events.t -> t * record list
 val finish : t -> t * record list
 val vram : t -> Vram.t
+val monitor : t -> Monitor.t
 
 val dma_feed : t -> Dma_feed.t
 (** For {!Vram.differences}, which needs its attribute mode. *)

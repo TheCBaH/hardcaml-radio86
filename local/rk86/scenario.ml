@@ -161,4 +161,44 @@ let read_across_reset ?(each = ignore) (t : Sim.t) =
 let preload_survives_reset =
   { name = "preload-survives-reset"; ram = nonzero_image; drive = read_across_reset }
 
+(* the monitor's prompt_loop, its warm start (monitor.sym) *)
+let prompt_loop = 0xf86c
+
+(* until the CPU has run [n] clocks since RESET *)
+let to_clock ?each (t : Sim.t) n =
+  if t.tstates < n then
+    until ?each ~budget:(((n - t.tstates) * 2 * Top.cpu_divide) + 1000) t (fun t -> t.tstates >= n)
+
+let fetched ?each ?budget t addr = until ?each ?budget t (fun t -> fetch t = Some addr)
+
+let checkpoint ?each t : Case.checkpoint -> unit = function
+  | Prompt ->
+      fetched ?each t prompt_loop;
+      fetched ?each t entry_getc
+  | Fetch addr -> fetched ?each t addr
+
+(* The case's keys, its checkpoint, then on to the end of the selected field: the first whose row 0
+   is fetched after both the checkpoint and the release of the last key. *)
+let drive_case (c : Case.t) ?each (t : Sim.t) =
+  (match c.keys with
+  | [] -> checkpoint ?each t c.checkpoint
+  | _ ->
+      boot ~passes:0 ?each t;
+      let presses = Case.presses c ~after:t.tstates in
+      (match Keyboard.Script.parse (Case.script presses) with
+      | Ok s -> Sim.play t s
+      | Error e -> failwith e);
+      let last = List.nth presses (List.length presses - 1) in
+      to_clock ?each t last.down;
+      checkpoint ?each t c.checkpoint;
+      to_clock ?each t last.up);
+  let filling = get t.o.fill.field in
+  until ?each t (fun t -> get t.o.fill.field <> filling);
+  let selected = get t.o.fill.field in
+  until ?each t (fun t -> get t.o.obs_frame = 1 && get t.o.scan.field = selected);
+  ticks ?each t 4
+
+(** The run of a case, which ends just after the field that shows its screen. *)
+let of_case ~name c = { name; ram = Case.image c; drive = drive_case c }
+
 let all = [ boot_frames; status_read_ready_grant; preload_survives_reset ]

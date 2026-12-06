@@ -8,7 +8,10 @@ val to_json : Analysis.record -> string
 (** One object on one line, its kind in ["ev"]. *)
 
 val to_text : Analysis.record -> string list
-val perfetto : Analysis.record -> Hwfrp_sinks.Chrome_trace.event list
+
+val timeline : Analysis.record Seq.t -> Hwfrp_sinks.Chrome_trace.event Seq.t
+(** The Perfetto events of the records as they are pulled, time in master cycles: spans for the
+    monitor's phases and routines, the fields and the DMA rows, instants for the rest. *)
 
 val models :
   ?ram:string -> Profile.binding -> trace:string -> dir:string -> (Observe.stats, string) result

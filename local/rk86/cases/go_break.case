@@ -1,0 +1,19 @@
+# G with a breakpoint. The program at 0001 stores 5a at 0010; the breakpoint at 0006 stops it before
+# it stores a5 at 0011. The monitor plants f7 at 0006, returns through 0030 to its breakpoint
+# handler, puts the byte back and prompts again. Addresses of one digit keep the run short.
+#
+#   0001 mvi a,5a    0003 sta 0010    0006 mvi a,a5    0008 sta 0011    000b jmp 000b
+fill 00
+load 0001 3e 5a 32 10 00 3e a5 32 11 00 c3 0b 00
+entry 0001
+break 0006
+key G
+key 1
+key ,
+key 6
+key enter
+checkpoint prompt
+expect 0001 3e 5a 32 10 00 3e a5 32 11 00 c3 0b 00
+expect 0010 5a 00
+# the monitor's stop address
+expect 7614 06 00

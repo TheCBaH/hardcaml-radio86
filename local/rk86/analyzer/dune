@@ -3,7 +3,8 @@
 
 (library
  (name rk86_analyzer_test)
- (inline_tests)
+ (inline_tests
+  (deps ../cases/go_break.case))
  (preprocess
   (pps ppx_expect))
  (libraries

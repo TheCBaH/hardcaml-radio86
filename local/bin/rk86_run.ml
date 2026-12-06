@@ -15,7 +15,17 @@ let with_out file f =
   | None -> f None
   | Some file -> Out_channel.with_open_bin file (fun oc -> f (Some oc))
 
-let run scenario cycles ram ram_out keys vcd stimulus =
+let run scenario case cycles ram ram_out keys vcd stimulus =
+  let scenario =
+    match (scenario, case) with
+    | _, None -> scenario
+    | None, Some file -> (
+        let name = Filename.remove_extension (Filename.basename file) in
+        match Case.parse (read_file file) with
+        | Ok c -> Some (Scenario.of_case ~name c)
+        | Error e -> die "%s: %s" file e)
+    | Some _, Some _ -> die "--scenario and --case are runs of their own"
+  in
   let keys =
     Option.map
       (fun f ->
@@ -58,6 +68,9 @@ let run_cmd =
           & opt (some (enum (List.map (fun (s : Scenario.t) -> (s.name, s)) Scenario.all))) None
           & info [ "scenario" ] ~docv:"NAME"
               ~doc:"A run that ends by itself, over its own RAM image, instead of --cycles.")
+      $ file_opt "case"
+          "The run of a case file (local/rk86/cases): its image and keys, past its checkpoint to \
+           the field that shows the screen then."
       $ Arg.(value & opt int 100_000 & info [ "cycles" ] ~docv:"N" ~doc:"Master clocks to run.")
       $ file_opt "ram" "The RAM image, from 0000; zeros without it and after it."
       $ file_opt "ram-out" "The whole RAM image the run started from, for the Verilator bench."

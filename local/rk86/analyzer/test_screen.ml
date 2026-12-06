@@ -88,6 +88,7 @@ let record s (r : Analysis.record) =
         { run with fields = List.map add run.fields }
     | Dma_row row -> { run with rows = run.rows @ [ row ] }
     | Vram_write w -> { run with writes = run.writes @ [ w ] }
+    | Monitor _ -> run
   in
   { s with run }
 
@@ -253,7 +254,7 @@ let%expect_test "raster_matches_vram_settled" =
       cell 22,11: attr=10 reverse
       cell 22,12: attr=10 reverse
     planted: 27 as fed, mismatched row 3 columns 7
-    records without a JSON line: 0 of 138
+    records without a JSON line: 0 of 438
     |}]
 
 let%expect_test "write_after_prefetch_next_frame" =

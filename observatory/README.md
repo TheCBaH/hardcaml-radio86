@@ -61,8 +61,10 @@ records. `Raster` gives a frame for each field from the CRTC's scanout, in the c
 `Dma_feed` groups the bytes the DMA reads by the field and row they are fetched for, reads them as the 8275
 does and puts them beside that field's frame: a row without its bytes must be blank, and the reason is
 given. `Vram` is the video RAM at 76d0-7ff3, a baseline image and the write commits since, so a write
-after a row's fetch is in it a field before it shows. Their tests, on `Rk86.Top`, are in
-`local/rk86/analyzer`.
+after a row's fetch is in it a field before it shows. `Monitor` follows the monitor by its symbols: its
+phases from the cold start to a breakpoint's return, routine spans by SP, the line typed and the command
+it parses to, breakpoints planted and put back, the cursor and RUS/LAT. Their tests, on `Rk86.Top`, are
+in `local/rk86/analyzer`.
 
 ```sh
 rk86_observe observe --binding top --trace run.vcd --ram ram.bin   # out/rk86/private/observe

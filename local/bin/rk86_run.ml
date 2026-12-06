@@ -110,4 +110,75 @@ let verilog_cmd =
                  the loader tied off).")
       $ file_opt "output" "Default: standard output.")
 
-let () = exit (Cmd.eval (Cmd.group (Cmd.info "rk86_run") [ run_cmd; verilog_cmd ]))
+let rec mkdir_p dir =
+  if not (Sys.file_exists dir) then (
+    mkdir_p (Filename.dirname dir);
+    Sys.mkdir dir 0o755)
+
+let roms dir =
+  mkdir_p dir;
+  List.iter
+    (fun (name, bytes) ->
+      Out_channel.with_open_bin (Filename.concat dir name) (fun oc -> output_string oc bytes))
+    [ ("bios.rom", Roms.monitor); ("radio86.fnt", Roms.font) ]
+
+let roms_cmd =
+  Cmd.v
+    (Cmd.info "roms"
+       ~doc:"Write the ROM set of MAME's radio86. The files are ROM bytes: keep them private.")
+    Term.(
+      const roms
+      $ Arg.(required & opt (some string) None & info [ "out" ] ~docv:"DIR" ~doc:"The directory."))
+
+let mame_plan case out =
+  let name = Filename.remove_extension (Filename.basename case) in
+  match Case.parse (read_file case) with
+  | Error e -> die "%s: %s" case e
+  | Ok c ->
+      let file ext = Filename.concat out (name ^ ext) in
+      Out_channel.with_open_bin (file ".ram-in") (fun oc -> output_string oc (Case.image c));
+      Out_channel.with_open_bin (file ".plan") (fun oc ->
+          output_string oc (Mame.plan ~name ~ram:(file ".ram-in") c))
+
+let mame_plan_cmd =
+  Cmd.v
+    (Cmd.info "mame-plan" ~doc:"Write the plan and the RAM image of a case for the MAME driver.")
+    Term.(
+      const mame_plan
+      $ Arg.(required & pos 0 (some file) None & info [] ~docv:"CASE")
+      $ Arg.(required & opt (some dir) None & info [ "out" ] ~docv:"DIR" ~doc:"The directory."))
+
+let mame_check case dir =
+  let name = Filename.remove_extension (Filename.basename case) in
+  let case = match Case.parse (read_file case) with Ok c -> c | Error e -> die "%s: %s" case e in
+  let file ext = Filename.concat dir (name ^ ext) in
+  let read ext = try Some (read_file (file ext)) with Sys_error _ -> None in
+  let events = Mame.events (Option.value ~default:"" (read ".lines")) in
+  let checks =
+    Mame.check ~case ~events
+      ~ram:(Option.value ~default:"" (read ".ram"))
+      ~sel:(read ".pix.sel") ~prev:(read ".pix.prev")
+  in
+  Out_channel.with_open_bin (file ".json") (fun oc -> output_string oc (Mame.report ~name checks));
+  List.iter
+    (fun (c : Mame.check) ->
+      match c.verdict with
+      | Ok () -> Printf.printf "%s: %s ok\n" name c.name
+      | Error e -> Printf.printf "%s: %s FAILED: %s\n" name c.name e)
+    checks;
+  if List.exists (fun (c : Mame.check) -> Result.is_error c.verdict) checks then exit 1
+
+let mame_check_cmd =
+  Cmd.v
+    (Cmd.info "mame-check"
+       ~doc:"Check what MAME's run of a case left in DIR and write <case>.json beside it.")
+    Term.(
+      const mame_check
+      $ Arg.(required & pos 0 (some file) None & info [] ~docv:"CASE")
+      $ Arg.(required & opt (some dir) None & info [ "out" ] ~docv:"DIR" ~doc:"The directory."))
+
+let () =
+  exit
+    (Cmd.eval
+       (Cmd.group (Cmd.info "rk86_run")
+          [ run_cmd; verilog_cmd; roms_cmd; mame_plan_cmd; mame_check_cmd ]))

@@ -9,6 +9,8 @@
      key <name> [<ms>]          a key by its name in {!Keyboard}, typed after those above it and held
                                 as long as {!Keyboard.typing} holds one, or for <ms>; as much time
                                 as there passes between one key's release and the next press
+     key <name> stamp <k> <n>   the last key, held until <n> CPU clocks after the program of the stamp
+                                (cases/stamp_*.case) counts its <k>th field, <k> at least 2
      checkpoint prompt          RAM is compared at the first wait for a key after the prompt that
                                 follows the press of the last key, or, without keys, after RESET
      checkpoint <aaaa>          or at the first fetch there from then on
@@ -17,7 +19,8 @@
    The first key goes down a gap after the monitor first waits for one. *)
 
 type checkpoint = Prompt | Fetch of int
-type key = { name : string; hold : int  (** CPU clocks *) }
+type hold = Clocks of int | Stamp of { count : int; delay : int }  (** CPU clocks *)
+type key = { name : string; hold : hold }
 
 type t = {
   fill : int;
@@ -61,8 +64,12 @@ let statement c = function
       if Keyboard.find name = None then failwith (Printf.sprintf "no key %S" name);
       let hold =
         match rest with
-        | [] -> Keyboard.hold
-        | [ ms ] -> milliseconds ms
+        | [] -> Clocks Keyboard.hold
+        | [ "stamp"; k; n ] -> (
+            match (int_of_string_opt k, int_of_string_opt n) with
+            | Some count, Some delay when count >= 2 && delay >= 0 -> Stamp { count; delay }
+            | _ -> failwith "stamp takes a field count of at least 2 and a delay in clocks")
+        | [ ms ] -> Clocks (milliseconds ms)
         | _ -> failwith "a key takes a name and a time"
       in
       { c with keys = { name; hold } :: c.keys }
@@ -94,6 +101,11 @@ let parse text =
   in
   try
     let _, c = List.fold_left read (1, empty) (String.split_on_char '\n' text) in
+    (match c.keys with
+    | _ :: earlier
+      when List.exists (fun k -> match k.hold with Stamp _ -> true | Clocks _ -> false) earlier ->
+        failwith "only the last key is held until a stamp"
+    | _ -> ());
     Ok { c with loads = List.rev c.loads; expect = List.rev c.expect; keys = List.rev c.keys }
   with Failure e -> Error e
 
@@ -110,8 +122,13 @@ type press = { key : string; down : int; up : int }
 let presses c ~after =
   List.fold_left_map
     (fun at (k : key) ->
+      let hold =
+        match k.hold with
+        | Clocks n -> n
+        | Stamp _ -> invalid_arg "Case.presses: a key held until a stamp has no release time"
+      in
       let down = at + Keyboard.gap in
-      (down + k.hold, { key = k.name; down; up = down + k.hold }))
+      (down + hold, { key = k.name; down; up = down + hold }))
     after c.keys
   |> snd
 

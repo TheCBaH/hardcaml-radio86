@@ -1,0 +1,63 @@
+name: rk86
+# MAME's radio86 (the image's mame package) driven headless over the RK86 cases. Every output of it
+# holds ROM bytes or screens and stays in out/rk86/private; only out/rk86/summary/*.json is uploaded.
+on:
+  push:
+    paths:
+      - 'local/**'
+      - 'observatory/**'
+      - 'Makefile'
+      - 'dune-project'
+      - '*.opam'
+      - 'scripts/**'
+      - '.devcontainer/**'
+      - '.gitmodules'
+      - 'thirdparty/**'
+      - '.github/workflows/rk86.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  packages: read
+concurrency:
+  group: rk86-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  rk86:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    steps:
+      - name: Free runner disk space
+        run: |
+          df -h / | tail -1
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          df -h / | tail -1
+      - uses: actions/checkout@v7
+        with:
+          submodules: true
+          persist-credentials: false
+      - name: Authenticate image cache
+        run: echo '${{ secrets.GITHUB_TOKEN }}' | docker login ghcr.io -u '${{ github.actor }}' --password-stdin
+      - name: Development container
+        uses: TheCBaH/devcontainer-action/devcontainer@v1
+        id: container
+        env:
+          OCAML_VERSION: '5.4.1'
+        with:
+          cli-version: '0.88.0'
+          post-create: 'false'
+          variant: '5.4.1'
+          platform: linux/arm64
+      - name: MAME reference cases
+        run: ${{ steps.container.outputs.exec }} make rk86-ref-test
+      # CI publishes the checked summaries, nothing else of out/
+      - name: Check summaries
+        id: summaries
+        if: always() && steps.container.outcome == 'success'
+        run: ${{ steps.container.outputs.exec }} local/scripts/summary-check.sh
+      - name: Summaries
+        if: always() && steps.summaries.outcome == 'success'
+        uses: actions/upload-artifact@v5
+        with:
+          name: rk86-summary
+          path: out/rk86/summary/*.json
+          if-no-files-found: ignore

@@ -6,7 +6,7 @@ RIVET_TOOL = scripts/rivet-tool.sh
 SEEDS ?= 24
 UNITS ?= 150
 
-.PHONY: deps versions build test test-observatory test-vm80a test-local test-workloads workloads-vm80a fmt fmt-check fetch observe-test rtl-test verilog-test exerciser-test synth-stat lockstep-test rtl-lockstep-test pin-check signals-check stage-uploads rom-scan rk86-test rk86-verilog-test ci clean
+.PHONY: deps versions build test test-observatory test-vm80a test-local test-workloads workloads-vm80a fmt fmt-check fetch observe-test rtl-test verilog-test exerciser-test synth-stat lockstep-test rtl-lockstep-test pin-check signals-check stage-uploads rom-scan rk86-test rk86-verilog-test rk86-ref-test ci clean
 
 deps:
 	opam install . --deps-only --with-test -y
@@ -73,6 +73,11 @@ signals-check: build
 # The emitted Verilog of the RK86 under Verilator against Cyclesim.
 rk86-verilog-test: build
 	local/scripts/rk86-verilog-test.sh
+
+# MAME's radio86 over the RK86 cases, headless (the image's mame package): not part of ci.
+rk86-ref-test: build
+	local/scripts/rk86-mame.sh
+	local/scripts/rk86-mame-audit-test.sh
 
 # 8080EX1 on the emitted Verilog under Verilator: about half an hour of one core, so not part of ci.
 exerciser-test: build

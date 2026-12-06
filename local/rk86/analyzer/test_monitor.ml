@@ -123,7 +123,7 @@ let%expect_test "keyboard_model_seen_keys" =
     (fun (cycle, key, since, reads) (k : Rk86.Case.key) ->
       Printf.printf "%s down %d ms of %d, found by %d reads\n" key
         ((cycle - since) / 16000)
-        (k.hold * 9 / 16000)
+        ((match k.hold with Clocks n -> n | Stamp _ -> 0) * 9 / 16000)
         reads)
     ups typed;
   List.iter

@@ -1,0 +1,5 @@
+; The engines that run the machine and the sample stream they produce, for the console.
+
+(library
+ (name rk86_engine)
+ (libraries rk86 rk86_observe hardcaml unix))

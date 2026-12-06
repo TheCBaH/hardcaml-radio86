@@ -75,16 +75,11 @@ let cycle t =
   end;
   t.on_cycle t
 
-(** The bench after the load, RESET released, READY and the tape input high. [stimulus] gets the lines of the inputs as
-    they are applied; {!finish} writes the last. {!ram_byte} reads the RAM of a bench without [vcd]:
-    Hardcaml's waveform writer cannot take a traced memory. [on_cycle] sees every cycle recorded,
-    from the first under RESET. *)
-let create ?rom ?frame_interrupt ?vcd ?stimulus ?(ram = "") ?(on_cycle = ignore) () =
-  let traced s = vcd = None && List.mem Memory.name (Signal.names s) in
-  let config = { Cyclesim.Config.default with is_internal_port = Some traced } in
-  let sim = S.create ~config (Top.create_simulation ?rom ?frame_interrupt) in
-  let words = Cyclesim.lookup_mem_by_name sim Memory.name in
-  Cyclesim.reset sim;
+(** The RAM image [ram] goes into [sim], whose inputs are left as the bench starts them: RESET and
+    the loader's enable off, READY and the tape input high. Unrecorded, under RESET. A new simulator
+    needs no [reset], which hardcaml_verilator's cannot do under Verilator 5. *)
+let load ?(reset = true) (sim : (Bits.t ref Top.Simulation.t, _) Cyclesim.t) ram =
+  if reset then Cyclesim.reset sim;
   let l = Cyclesim.inputs sim in
   set l.sys.rst_in 1;
   set l.sys.tape_in 1;
@@ -98,7 +93,21 @@ let create ?rom ?frame_interrupt ?vcd ?stimulus ?(ram = "") ?(on_cycle = ignore)
     (image ram);
   set l.load.load_en 0;
   set l.load.load_addr 0;
-  set l.load.load_data 0;
+  set l.load.load_data 0
+
+(** The bench after the load, RESET released, READY and the tape input high. [stimulus] gets the
+    lines of the inputs as they are applied; {!finish} writes the last. {!ram_byte} reads the RAM of
+    a bench without [vcd] (Hardcaml's waveform writer cannot take a traced memory) and with
+    [ram_read]: without it the RAM is not looked up, for a backend that cannot. [on_cycle] sees
+    every cycle recorded, from the first under RESET. *)
+let create ?rom ?frame_interrupt ?vcd ?stimulus ?(ram = "") ?(ram_read = true) ?(on_cycle = ignore)
+    () =
+  let traced s = ram_read && vcd = None && List.mem Memory.name (Signal.names s) in
+  let config = { Cyclesim.Config.default with is_internal_port = Some traced } in
+  let sim = S.create ~config (Top.create_simulation ?rom ?frame_interrupt) in
+  let words = if ram_read then Cyclesim.lookup_mem_by_name sim Memory.name else None in
+  load sim ram;
+  let l = Cyclesim.inputs sim in
   let sim = match vcd with Some oc -> Vcd.wrap oc sim | None -> sim in
   let t =
     {
@@ -126,4 +135,6 @@ let finish t = Option.iter (fun emit -> emit (Printf.sprintf "%d end 0" t.cycles
 let ram_byte t a =
   match t.ram with
   | Some words -> Cyclesim.Memory.to_int words ~address:a
-  | None -> invalid_arg "Sim.ram_byte: this bench writes a waveform"
+  | None ->
+      invalid_arg
+        "Sim.ram_byte: this bench has no RAM read (it writes a waveform or has ~ram_read:false)"

@@ -2,8 +2,9 @@
 // waveform of the run. As in Cyclesim, the RAM image first goes in through the loader under RESET,
 // unrecorded. A master clock is dumped twice: before its rising edge, with its inputs applied (the
 // sample), and after it. The waveform starts at the second clock: Vcd.wrap's starts with the clock
-// high, so an observation of it has no sample of the first.
-//   rk86_bench +stim=FILE +vcd=FILE +image=FILE
+// high, so an observation of it has no sample of the first. With +clock0 it starts at the first, the
+// first under RESET, as a producer of a sample stream (rk86_engine) does.
+//   rk86_bench +stim=FILE +vcd=FILE +image=FILE [+clock0]
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
@@ -96,6 +97,7 @@ int main(int argc, char** argv) {
     top.load_addr = 0;
     top.load_data = 0;
 
+    const bool clock0 = !std::string(ctx.commandArgsPlusMatch("clock0")).empty();
     VerilatedVcdC vcd;
     top.trace(&vcd, 1);
     vcd.open(argument("vcd").c_str());
@@ -104,9 +106,9 @@ int main(int argc, char** argv) {
     for (unsigned long k = 0; k < cycles; k++) {
         for (; next != changes.end() && next->cycle == k; ++next) apply(top, *next);
         settle();
-        if (k > 0) vcd.dump(2 * k);
+        if (k > 0 || clock0) vcd.dump(2 * k);
         edge();
-        if (k > 0) vcd.dump(2 * k + 1);
+        if (k > 0 || clock0) vcd.dump(2 * k + 1);
     }
     vcd.close();
     top.final();

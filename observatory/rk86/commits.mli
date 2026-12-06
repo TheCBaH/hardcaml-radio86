@@ -51,8 +51,9 @@ type t
 val init : t
 val step : t -> sample -> t * out list
 
-val finish : t -> out list
-(** End of the capture: a pending transfer is discarded. *)
+val finish : last:int -> t -> out list
+(** End of the capture: a pending transfer is discarded, at the cycle [last] of the last clock run,
+    which a sparse stream may not have sampled. *)
 
 val cycle : out -> int
 val owner_name : owner -> string

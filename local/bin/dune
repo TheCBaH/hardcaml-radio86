@@ -18,3 +18,10 @@
  (package hardcaml-radio86)
  (modules rk86_run)
  (libraries rk86 cmdliner hardcaml))
+
+(executable
+ (name rk86_console)
+ (public_name rk86_console)
+ (package hardcaml-radio86)
+ (modules rk86_console)
+ (libraries rk86_engine rk86_live cmdliner))

@@ -6,7 +6,7 @@ RIVET_TOOL = scripts/rivet-tool.sh
 SEEDS ?= 24
 UNITS ?= 150
 
-.PHONY: deps versions build test test-observatory test-vm80a test-local test-workloads workloads-vm80a fmt fmt-check fetch observe-test rtl-test verilog-test exerciser-test synth-stat lockstep-test rtl-lockstep-test pin-check signals-check stage-uploads rom-scan rk86-test rk86-verilog-test rk86-long-test rk86-bounded-test rk86-ref-test ci clean
+.PHONY: deps versions build test test-observatory test-vm80a test-local test-workloads workloads-vm80a fmt fmt-check fetch observe-test rtl-test verilog-test exerciser-test synth-stat lockstep-test rtl-lockstep-test pin-check signals-check stage-uploads rom-scan rk86-test rk86-verilog-test rk86-long-test rk86-bounded-test rk86-ref-test rk86-engine-test ci clean
 
 deps:
 	opam install . --deps-only --with-test -y
@@ -90,6 +90,16 @@ rk86-ref-test: build
 	local/scripts/rk86-mame-audit-test.sh
 	local/scripts/rk86-mame.sh
 	local/scripts/rk86-compare.sh
+
+RK86_ROOT := $(abspath $(or $(RK86_OUT),out))
+
+# The native engines (hardcaml_c, hardcaml_verilator) build and fail under the private output tree: TMPDIR must
+# be there before dune starts, and the tests find the same root.
+rk86-engine-test: export RK86_OUT = $(RK86_ROOT)
+rk86-engine-test: export TMPDIR = $(RK86_ROOT)/rk86/private/tmp
+rk86-engine-test:
+	mkdir -p $(TMPDIR)
+	$(DUNE) build @local/rk86/engine/slow/rk86_engine_slow
 
 # 8080EX1 on the emitted Verilog under Verilator: about half an hour of one core, so not part of ci.
 exerciser-test: build

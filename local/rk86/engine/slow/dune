@@ -1,0 +1,24 @@
+; The tests that start a native backend, and the engines' benchmark. Each builds C or C++ from the machine
+; and takes a while, so they are an alias of their own, outside runtest: make rk86-engine-test.
+
+(executable
+ (name engine_slow)
+ (libraries
+  rk86
+  rk86_observe
+  rk86_engine
+  rk86_engine_c
+  rk86_engine_verilator
+  rk86_live
+  hardcaml
+  unix))
+
+(rule
+ (alias rk86_engine_slow)
+ (deps
+  (universe)
+  %{project_root}/local/scripts/rom-scan.sh
+  %{project_root}/thirdparty/emu80v4/dist/rk86/rk86.rom
+  %{project_root}/thirdparty/emu80v4/dist/rk86/sgr.bin)
+ (action
+  (run ./engine_slow.exe --rom-scan %{dep:../../../scripts/rom-scan.sh})))

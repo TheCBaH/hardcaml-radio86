@@ -12,7 +12,9 @@ let print e = Option.iter print_endline (Events.to_text e)
 
 let commits (r : Observe.capture) =
   List.filter_map
-    (function Events.Bus o -> Some o | Cpu _ | Ppi _ | Dma _ | Crtc _ -> None)
+    (function
+      | Events.Bus o -> Some o
+      | Cpu _ | Ppi _ | Dma _ | Crtc _ | Fetch _ | Reset_release _ | Action _ -> None)
     r.events
 
 let fold ?baseline outs =
@@ -70,7 +72,7 @@ let%expect_test "reset_between_ticks" =
       match e with
       | Events.Bus _ -> print e
       | Cpu { ev = I8080_trace.Events.Bus (Reset _ | Abandoned _); _ } -> print e
-      | Cpu _ | Ppi _ | Dma _ | Crtc _ -> ())
+      | Cpu _ | Ppi _ | Dma _ | Crtc _ | Fetch _ | Reset_release _ | Action _ -> ())
     r.events;
   let m = fold ~baseline:(String.make 0x4000 '\000') (commits r) in
   Printf.printf "image: 2000=%s 2001=%s\n" (byte m 0x2000) (byte m 0x2001);

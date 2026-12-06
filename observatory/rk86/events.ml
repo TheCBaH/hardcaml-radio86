@@ -46,6 +46,9 @@ type t =
   | Ppi of ppi
   | Dma of dma
   | Crtc of crtc
+  | Fetch of { cycle : int; addr : int }
+  | Reset_release of { cycle : int }
+  | Action of { cycle : int; marker : Samples.marker }
 
 let crtc_cycle = function Scan s -> s.cycle | Fill f | Underrun f -> f.cycle | Frame f -> f.cycle
 
@@ -55,6 +58,9 @@ let cycle = function
   | Ppi p -> p.cycle
   | Dma d -> d.cycle
   | Crtc c -> crtc_cycle c
+  | Fetch f -> f.cycle
+  | Reset_release r -> r.cycle
+  | Action a -> a.cycle
 
 let port_name = function 0 -> "a" | 1 -> "b" | 2 -> "c" | _ -> "control"
 
@@ -153,6 +159,13 @@ let to_json = function
   | Ppi p -> Some (J.to_string (ppi_value p))
   | Dma d -> Some (J.to_string (dma_value d))
   | Crtc c -> Some (J.to_string (crtc_value c))
+  | Fetch f ->
+      Some
+        (J.to_string
+           (J.Obj [ ("ev", J.Str "fetch"); ("cycle", J.Int f.cycle); ("addr", hex 4 (Some f.addr)) ]))
+  | Reset_release r ->
+      Some (J.to_string (J.Obj [ ("ev", J.Str "reset_release"); ("cycle", J.Int r.cycle) ]))
+  | Action _ -> None
   | Cpu { first; cycle; ev } ->
       let at =
         ("cycle", J.Int cycle)
@@ -208,11 +221,20 @@ let crtc_text = function
   | Frame f -> Printf.sprintf "frame f=%s ends" (dec f.field)
   | Underrun f -> "underrun " ^ fill_text f
 
+let action_text : Samples.marker -> string = function
+  | Keys k -> Printf.sprintf "keys applied=%d keys=%016Lx modifiers=%x" k.applied k.keys k.modifiers
+  | Reset -> "reset"
+  | Load_start l -> "load-start " ^ l.sha256
+  | Load_done l -> "load-done " ^ l.sha256
+
 let to_text = function
   | Bus o -> Some (Printf.sprintf "@%d %s" (Commits.cycle o) (bus_text o))
   | Ppi p -> Some (Printf.sprintf "@%d %s" p.cycle (ppi_text p))
   | Dma d -> Some (Printf.sprintf "@%d %s" d.cycle (dma_text d))
   | Crtc c -> Some (Printf.sprintf "@%d %s" (crtc_cycle c) (crtc_text c))
+  | Fetch f -> Some (Printf.sprintf "@%d fetch %04x" f.cycle f.addr)
+  | Reset_release r -> Some (Printf.sprintf "@%d reset-release" r.cycle)
+  | Action a -> Some (Printf.sprintf "@%d action %s" a.cycle (action_text a.marker))
   | Cpu { first; cycle; ev } ->
       Option.map
         (fun s ->

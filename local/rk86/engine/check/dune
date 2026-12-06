@@ -1,0 +1,5 @@
+; The Cyclesim engine's stream against a Verilator waveform of the same run.
+
+(executable
+ (name stream_check)
+ (libraries rk86 rk86_observe rk86_engine hwfrp.native))

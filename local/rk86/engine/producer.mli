@@ -1,0 +1,30 @@
+(** Turns the machine's clocks into a sample stream: decides which of them a tier sends, tags them,
+    and writes the batches. Producers that are not Cyclesim-API engines can feed it the same dense
+    values. *)
+
+type t
+
+val create : ?start:int -> Rk86_observe.Samples.header -> t
+(** The first batch begins at clock [start] (default 0). *)
+
+val header : t -> Rk86_observe.Samples.header
+val header_bytes : t -> string
+
+val observe : t -> cycle:int -> int array -> unit
+(** The values of every role ({!Rk86_observe.Samples.roles} [Full]) of the master clock [cycle]
+    before its rising edge, with its inputs applied; clocks follow one another. The first clock is
+    always sent, and both edges of RESET, and then:
+    - [Full]: every clock where a role changes or a strobe (scan, frame, underrun, PPI, bus commit)
+      is high;
+    - [Console]: the clocks with a scan, frame or underrun strobe, a change of the fill target, a
+      PPI strobe or a watched fetch.
+
+    A watched fetch is tagged from the real CPU tick, whether or not the tier sends it. *)
+
+val marker : t -> cycle:int -> Rk86_observe.Samples.marker -> unit
+
+val stopped : t -> Stop.t -> bool
+(** Whether the last clock observed carries an event of the set. *)
+
+val finish : t -> end_:int -> string
+(** The batch of what was observed and marked since the last, ending before the clock [end_]. *)

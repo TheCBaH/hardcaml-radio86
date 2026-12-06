@@ -8,6 +8,7 @@ RUN set -eux;\
   gcc\
   git\
   iverilog\
+  libffi-dev\
   libgmp-dev\
   make\
   mame\

@@ -68,6 +68,7 @@ type state = {
   cpu : Pipeline.t;
   ticks : Ticks.t;
   reset_seen : bool;  (** since the last T-state *)
+  in_reset : bool;  (** as of the last clock *)
   handshake : Events.dma;  (** as of its last change *)
   target : Events.fill;  (** of the CRTC's fill, as of its last change *)
   last : int;
@@ -147,8 +148,27 @@ let crtc_events ~cycle ~(last : Events.fill) (v : video) =
     @ strobe v.frame (Frame { cycle; field = v.at.field })
     @ strobe v.underrun (Underrun fill) )
 
-let step ~(tick : Trace.tick) st ((f : Frame.t), (m : master), (v : video)) =
-  let cycle = tick.index in
+let fetch ~tick ~sync ~dout ~a = if tick && sync && dout = 0xa2 then Some a else None
+
+module Watch = struct
+  let label ?(offset = 0) name =
+    match Labels.address name with
+    | Some a -> a + offset
+    | None -> failwith ("Rk86 Observe.Watch: no label " ^ name)
+
+  (* FE6A follows entry_getc's wait loop (FE63-FE67), F9AA the check of F4 in check_press_f4 *)
+  let monitor =
+    [
+      label "ENTRY_GETC";
+      label ~offset:7 "ENTRY_GETC";
+      label "PROCESS_RUSLAT";
+      label ~offset:6 "CHECK_PRESS_F4";
+      label "ENTRY_PUTC";
+    ]
+end
+
+(* [fetched]: the address of a watched fetch in this clock; [watching]: a watch set was given *)
+let step_with ~watching ~fetched ~cycle ~tick ~time st ((f : Frame.t), (m : master), (v : video)) =
   let commits, bouts =
     Commits.step st.commits
       {
@@ -176,26 +196,220 @@ let step ~(tick : Trace.tick) st ((f : Frame.t), (m : master), (v : video)) =
       @ (if changed then [ Events.Dma now ] else [])
       @ crtc)
   in
+  let release =
+    if watching && st.in_reset && f.reset = Some false then
+      [ Event (Events.Reset_release { cycle }) ]
+    else []
+  in
+  let fetched =
+    match fetched with Some addr -> [ Event (Events.Fetch { cycle; addr }) ] | None -> []
+  in
+  let bouts = bouts @ release @ fetched in
   let reset_seen = st.reset_seen || f.reset = Some true in
-  let st = { st with commits; reset_seen; handshake; target; last = cycle } in
-  if not tick.enabled then (st, bouts)
+  let st =
+    { st with commits; reset_seen; in_reset = f.reset = Some true; handshake; target; last = cycle }
+  in
+  if not tick then (st, bouts)
   else
     let frame =
-      {
-        f with
-        n = st.ticks.count;
-        time = Ovcd_types.Timestamp.to_int64 tick.time;
-        reset = (if reset_seen then Some true else f.reset);
-      }
+      { f with n = st.ticks.count; time; reset = (if reset_seen then Some true else f.reset) }
     in
     let ticks = Ticks.add st.ticks cycle in
     let cpu, evs = Pipeline.step st.cpu frame in
     let evs = List.map (fun e -> Event (at_cycles ticks ~last:cycle e)) evs in
     ({ st with cpu; ticks; reset_seen = false }, bouts @ (Sample (cycle, frame) :: evs))
 
-let finish st =
-  List.map (fun o -> Event (Events.Bus o)) (Commits.finish st.commits)
-  @ List.map (fun e -> Event (at_cycles st.ticks ~last:st.last e)) (Pipeline.finish st.cpu)
+let step ?watch ~cycle ~tick ~time st (((f : Frame.t), _, _) as input) =
+  let fetched =
+    match (watch, f.sync, f.dout, f.a) with
+    | Some watch, Some sync, Some dout, Some a -> (
+        match fetch ~tick ~sync ~dout ~a with Some a when List.mem a watch -> Some a | _ -> None)
+    | _ -> None
+  in
+  step_with ~watching:(Option.is_some watch) ~fetched ~cycle ~tick ~time st input
+
+let finish ~last st =
+  List.map (fun o -> Event (Events.Bus o)) (Commits.finish ~last st.commits)
+  @ List.map (fun e -> Event (at_cycles st.ticks ~last e)) (Pipeline.finish st.cpu)
+
+let init snapshot =
+  {
+    commits = Commits.init;
+    cpu = Pipeline.init snapshot;
+    ticks = Ticks.empty;
+    reset_seen = false;
+    in_reset = false;
+    handshake = released;
+    target = no_fill;
+    last = 0;
+  }
+
+(* the frame and the roles of a record; a role the tier does not send takes the value of an idle
+   machine, so it reports nothing *)
+let of_record (h : Samples.header) =
+  let num name default =
+    match List.find_index (fun (n, _) -> n = name) h.roles with
+    | Some i -> fun (r : Samples.record) -> r.values.(i)
+    | None -> fun _ -> default
+  in
+  let some name default =
+    let v = num name default in
+    fun r -> Some (v r)
+  in
+  let flag name default =
+    let v = num name default in
+    fun r -> Some (v r <> 0)
+  in
+  let a = some "a" 0 and di = some "di" 0 and dout = num "dout" 0 and dout_en = num "dout_en" 0 in
+  let sync = flag "sync" 0 and dbin = flag "dbin" 0 and wr_n = flag "wr_n" 1 in
+  let wait = flag "wait" 0 and hlda = flag "hlda" 0 and inte = flag "inte" 0 in
+  let ready = flag "ready" 1 and hold = flag "hold" 0 and int_ = flag "int_req" 0 in
+  let reset = flag "rst_in" 0 and tick = num "tick" 0 in
+  let acc = some "acc" 0 and bc = some "bc" 0 and de = some "de" 0 and hl = some "hl" 0 in
+  let sp = some "sp" 0 and pc = some "pc" 0 and wz = some "wz" 0 in
+  let z = some "z" 0 and s = some "s" 0 and p = some "p" 0 and c = some "c" 0 in
+  let ac = some "ac" 0 in
+  let commit = flag "bus_commit" 0 and write = flag "bus_write" 0 in
+  let addr = some "bus_addr" 0 and data = some "bus_data" 0 and owner = some "bus_owner" 0 in
+  let ppi_read = flag "ppi_read" 0 and ppi_write = flag "ppi_write" 0 in
+  let ppi_pa = some "ppi_pa" 0 and ppi_pb = some "ppi_pb" 0 and ppi_pc = some "ppi_pc" 0 in
+  let hrq = flag "hrq" 0 and dack = some "dack" 0 and tc = flag "tc" 0 and drq = flag "drq" 0 in
+  let strobe = flag "scan" 0 and field = some "scan_field" 0 and row = some "scan_row" 0 in
+  let line = some "scan_line" 0 and column = some "scan_column" 0 in
+  let char = some "scan_char" 0 and attr = some "scan_attr" 0 in
+  let vsp = flag "scan_vsp" 0 and lten = flag "scan_lten" 0 and rvv = flag "scan_rvv" 0 in
+  let hlgt = flag "scan_hlgt" 0 and cursor = flag "scan_cursor" 0 in
+  let buf = some "fill_buf" 0 and fill_field = some "fill_field" 0 in
+  let fill_row = some "fill_row" 0 and frame = flag "frame" 0 and underrun = flag "underrun" 0 in
+  fun (r : Samples.record) ->
+    let regs =
+      {
+        Frame.acc = acc r;
+        bc = bc r;
+        de = de r;
+        hl = hl r;
+        sp = sp r;
+        pc = pc r;
+        wz = wz r;
+        z = z r;
+        s = s r;
+        p = p r;
+        c = c r;
+        ac = ac r;
+        swap = Frame.Fixed;
+      }
+    in
+    let f =
+      {
+        Frame.n = 0;
+        time = 0L;
+        a = a r;
+        dout = (if dout_en r <> 0 then Some (dout r) else None);
+        din = di r;
+        sync = sync r;
+        dbin = dbin r;
+        wr_n = wr_n r;
+        wait = wait r;
+        hlda = hlda r;
+        inte = inte r;
+        ready = ready r;
+        hold = hold r;
+        int_ = int_ r;
+        reset = reset r;
+        regs = Some regs;
+      }
+    in
+    let m =
+      {
+        commit = commit r;
+        write = write r;
+        addr = addr r;
+        data = data r;
+        owner = owner r;
+        ppi_read = ppi_read r;
+        ppi_write = ppi_write r;
+        ppi_pa = ppi_pa r;
+        ppi_pb = ppi_pb r;
+        ppi_pc = ppi_pc r;
+        hrq = hrq r;
+        dack = dack r;
+        tc = tc r;
+      }
+    in
+    let v =
+      {
+        drq = drq r;
+        strobe = strobe r;
+        at =
+          {
+            Events.cycle = 0;
+            field = field r;
+            row = row r;
+            line = line r;
+            column = column r;
+            char = char r;
+            attr = attr r;
+            vsp = vsp r;
+            lten = lten r;
+            rvv = rvv r;
+            hlgt = hlgt r;
+            cursor = cursor r;
+          };
+        fill = { Events.cycle = 0; buf = buf r; field = fill_field r; row = fill_row r };
+        frame = frame r;
+        underrun = underrun r;
+      }
+    in
+    (f, m, v, tick r <> 0)
+
+type decoder = {
+  header : Samples.header;
+  decode : Samples.record -> Frame.t * master * video * bool;
+  on_frame : cycle:int -> Frame.t -> unit;
+  mutable state : state;
+  mutable next : int;  (** the clock the next batch begins at *)
+}
+
+let of_samples ?(on_frame = fun ~cycle:_ _ -> ()) b header =
+  {
+    header;
+    decode = of_record header;
+    on_frame;
+    state = init (Profile.cpu_manifest b).snapshot;
+    next = 0;
+  }
+
+let events outs d =
+  List.filter_map
+    (function
+      | Event e -> Some e
+      | Sample (cycle, f) ->
+          d.on_frame ~cycle f;
+          None)
+    outs
+
+let decode d ?pos batch =
+  let out = ref [] in
+  let entry = function
+    | Samples.Marker { cycle; marker } -> out := Events.Action { cycle; marker } :: !out
+    | Samples.Record r ->
+        let f, m, v, tick = d.decode r in
+        let st, outs =
+          step_with ~watching:true ~fetched:r.fetch ~cycle:r.cycle ~tick
+            ~time:(Int64.of_int r.cycle) d.state (f, m, v)
+        in
+        d.state <- st;
+        out := List.rev_append (events outs d) !out
+  in
+  match Samples.Reader.batch d.header ?pos batch ~f:entry with
+  | Error _ as e -> e
+  | Ok b when b.start <> d.next ->
+      Error (Printf.sprintf "the batch begins at clock %d, expected %d" b.start d.next)
+  | Ok b ->
+      d.next <- b.end_;
+      Ok (List.rev !out, b.next)
+
+let close d = events (finish ~last:(max 0 (d.next - 1)) d.state) d
 
 (* the values of [roles] (a name, a path and a width each), [None] where unknown *)
 let values tr net clk ~model roles =
@@ -336,7 +550,7 @@ let video_signals (b : Profile.binding) tr net clk =
       | _ -> assert false)
     (values tr net clk ~model:"rk86-crtc" roles)
 
-let with_events ?(on_frame = fun ~cycle:_ _ -> ()) (b : Profile.binding) tr use =
+let with_events ?watch ?(on_frame = fun ~cycle:_ _ -> ()) (b : Profile.binding) tr use =
   Result.map
     (fun () ->
       let m = Profile.cpu_manifest b in
@@ -359,18 +573,12 @@ let with_events ?(on_frame = fun ~cycle:_ _ -> ()) (b : Profile.binding) tr use 
       let spec =
         {
           Machine.name = "rk86_observe";
-          init =
-            {
-              commits = Commits.init;
-              cpu = Pipeline.init m.snapshot;
-              ticks = Ticks.empty;
-              reset_seen = false;
-              handshake = released;
-              target = no_fill;
-              last = 0;
-            };
-          step;
-          finish;
+          init = init m.snapshot;
+          step =
+            (fun ~(tick : Trace.tick) ->
+              step ?watch ~cycle:tick.index ~tick:tick.enabled
+                ~time:(Ovcd_types.Timestamp.to_int64 tick.time));
+          finish = (fun st -> finish ~last:st.last st);
           every_tick = true;
         }
       in
@@ -410,11 +618,11 @@ let with_events ?(on_frame = fun ~cycle:_ _ -> ()) (b : Profile.binding) tr use 
         } ))
     (bind_check b tr)
 
-let fold ?on_frame ~init ~f b tr = with_events ?on_frame b tr (Seq.fold_left f init)
+let fold ?watch ?on_frame ~init ~f b tr = with_events ?watch ?on_frame b tr (Seq.fold_left f init)
 
-let run b tr =
+let run ?watch b tr =
   let frames = ref [] in
   let on_frame ~cycle f = frames := (cycle, f) :: !frames in
   Result.map
     (fun (events, stats) -> { events = List.rev events; frames = List.rev !frames; stats })
-    (fold ~on_frame ~init:[] ~f:(fun acc e -> e :: acc) b tr)
+    (fold ?watch ~on_frame ~init:[] ~f:(fun acc e -> e :: acc) b tr)

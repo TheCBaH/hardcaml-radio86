@@ -5,9 +5,11 @@
 # second master takes the bus. Cyclesim records the inputs it applied and the Verilator bench replays
 # them over the same RAM image. Both waveforms are observed through their bindings, exported and
 # replayed, and their events, commit streams, monitor reads, DMA bytes by row, displayed fields,
-# status reads and CPU registers must be identical. The analyzer's models and screens of the boot must
-# show the displayed field as fed and as the video RAM holds it. Everything written holds ROM bytes: it stays
-# under out/rk86/private, and only counts and verdicts are printed.
+# status reads and CPU registers must be identical. The console's Cyclesim engine runs the first of
+# them too, and its sample stream must give the events of the Verilator waveform. The analyzer's
+# models and screens of the boot must show the displayed field as fed and as the video RAM holds it.
+# Everything written holds ROM bytes: it stays under out/rk86/private, and only counts and verdicts
+# are printed.
 # usage: rk86-verilog-test.sh
 set -eu
 root=$(cd "$(dirname "$0")/../.." && pwd)
@@ -45,6 +47,19 @@ for scenario in boot-frames preload-survives-reset status-read-ready-grant; do
     case $scenario in
     boot-frames)
         parity "$d" --settled 2
+        # a waveform that starts at the first clock, as the engine's stream does
+        "$bench" "+stim=$d/stim.txt" "+image=$d/ram.bin" "+vcd=$d/verilator0.vcd" +clock0
+        $run ./local/rk86/engine/check/stream_check.exe --stim "$d/stim.txt" --image "$d/ram.bin" \
+            --vcd "$d/verilator0.vcd"
+        # and it does fail: a run that ends sooner
+        { grep -v ' end 0$' "$d/stim.txt"; echo "1000000 end 0"; } > "$d/short.txt"
+        if $run ./local/rk86/engine/check/stream_check.exe --stim "$d/short.txt" \
+            --image "$d/ram.bin" --vcd "$d/verilator0.vcd" > "$d/short.out"; then
+            echo "rk86-verilog-test: a shorter engine run was accepted" >&2
+            exit 1
+        fi
+        grep -q 'which differ from event' "$d/short.out"
+        rm "$d/verilator0.vcd"
         # the commands of the analyzer on a waveform file; their output holds screens
         $run rk86_observe observe --binding top --trace "$d/cyclesim.vcd" --ram "$d/ram.bin" \
             --out "$d/models"

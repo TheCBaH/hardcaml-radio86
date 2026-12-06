@@ -1,0 +1,5 @@
+; The machine under Verilator, through hardcaml_verilator, in the process.
+
+(library
+ (name rk86_engine_verilator)
+ (libraries rk86 rk86_engine hardcaml hardcaml_verilator unix))

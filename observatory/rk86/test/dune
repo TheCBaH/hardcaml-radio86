@@ -3,4 +3,4 @@
  (inline_tests)
  (preprocess
   (pps ppx_expect))
- (libraries rk86_observe rk86_summary))
+ (libraries qcheck-core rk86_observe rk86_summary))

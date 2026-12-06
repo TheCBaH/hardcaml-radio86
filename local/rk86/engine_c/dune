@@ -1,0 +1,5 @@
+; The machine compiled to C by hardcaml_c, in the process.
+
+(library
+ (name rk86_engine_c)
+ (libraries rk86 rk86_engine hardcaml hardcaml_c))

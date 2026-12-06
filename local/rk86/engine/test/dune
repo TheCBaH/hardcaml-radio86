@@ -1,0 +1,15 @@
+; The engines against the waveform path. The runs are long, so they are apart from the unit tests.
+
+(library
+ (name rk86_engine_test)
+ (inline_tests)
+ (preprocess
+  (pps ppx_expect))
+ (libraries rk86 rk86_observe rk86_engine rk86_live hardcaml))
+
+; The launcher: where TMPDIR goes, for each way of naming the output root. No native build runs here.
+
+(cram
+ (deps
+  %{project_root}/local/scripts/rk86-console.sh
+  %{project_root}/local/bin/rk86_console.exe))

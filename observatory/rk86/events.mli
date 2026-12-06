@@ -61,6 +61,14 @@ type t =
   | Ppi of ppi
   | Dma of dma
   | Crtc of crtc
+  | Fetch of { cycle : int; addr : int }
+      (** The CPU fetches the instruction at [addr], an address of the watch set: the T-state of its
+          first machine cycle ends at [cycle], without the instruction pipeline. *)
+  | Reset_release of { cycle : int }
+      (** RESET falls at [cycle]: the first master clock without it. Only an observation given a
+          watch set reports it. *)
+  | Action of { cycle : int; marker : Samples.marker }
+      (** A session action of a sample stream, at its place in cycle order. It has no JSON. *)
 
 val header : Profile.binding -> string
 (** The first line of a JSONL stream: format, binding and profile. *)

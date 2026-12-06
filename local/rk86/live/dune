@@ -1,0 +1,6 @@
+; A Cyclesim run of the machine as a trace in memory, the analyzer over it, and the private output
+; directory; shared by the analyzer's tests and the console.
+
+(library
+ (name rk86_live)
+ (libraries rk86 rk86_observe hardcaml hwfrp ovcd ovcd.vcd_types))

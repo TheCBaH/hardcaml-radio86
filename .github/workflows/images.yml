@@ -60,4 +60,4 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       - name: Check cached build dependencies
-        run: ${{ steps.container.outputs.exec }} bash -ec 'test "$(opam exec -- ocamlc -version)" = "${{ matrix.ocaml_version }}"; opam exec -- ocamlfind query hwfrp rivet.i8080_text rivet.i8080_sem jsont'
+        run: ${{ steps.container.outputs.exec }} bash -ec 'test "$(opam exec -- ocamlc -version)" = "${{ matrix.ocaml_version }}"; opam exec -- ocamlfind query core core_unix ctypes ctypes.foreign hardcaml_c hardcaml_verilator hwfrp jsont rivet.i8080_sem rivet.i8080_text; for p in hardcaml_c hardcaml_verilator; do test "$(opam var $p:version)" = v0.17.0; done'

@@ -98,9 +98,9 @@ let step t (s : sample) =
   in
   ({ epoch; last = Some s.cycle; in_reset = reset; strobe }, List.rev !outs)
 
-let finish t =
+let finish ~last t =
   match (t.strobe, t.last) with
-  | Pending access, Some cycle -> [ discarded ~cycle ~epoch:t.epoch access "end of the capture" ]
+  | Pending access, Some _ -> [ discarded ~cycle:last ~epoch:t.epoch access "end of the capture" ]
   | _ -> []
 
 let cycle = function

@@ -21,12 +21,21 @@
  (depends
   (ocaml
    (>= 4.14))
-  hwfrp
-  hardcaml
-  ppx_hardcaml
-  rivet
-  jsont
   bytesrw
   cmdliner
+  core
+  core_unix
+  ctypes
+  ctypes-foreign
+  hardcaml
+  (hardcaml_c
+   (= v0.17.0))
+  (hardcaml_verilator
+   (= v0.17.0))
+  hwfrp
+  jsont
+  ppx_hardcaml
+  ppx_jane
+  rivet
   (ppx_expect :with-test)
   (qcheck-core :with-test)))

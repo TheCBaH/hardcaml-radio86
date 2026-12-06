@@ -10,6 +10,7 @@
  (libraries
   rk86
   rk86_observe
+  rk86_live
   i8080_trace
   hardcaml
   hwfrp

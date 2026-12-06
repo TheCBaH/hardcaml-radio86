@@ -148,6 +148,27 @@ let mame_plan_cmd =
       $ Arg.(required & pos 0 (some file) None & info [] ~docv:"CASE")
       $ Arg.(required & opt (some dir) None & info [ "out" ] ~docv:"DIR" ~doc:"The directory."))
 
+let bench_plan case out =
+  let name = Filename.remove_extension (Filename.basename case) in
+  match Case.parse (read_file case) with
+  | Error e -> die "%s: %s" case e
+  | Ok c -> (
+      match Bench_plan.keys c with
+      | Error e -> die "%s: %s" case e
+      | Ok keys ->
+          let file ext = Filename.concat out (name ^ ext) in
+          Out_channel.with_open_bin (file ".ram") (fun oc -> output_string oc (Case.image c));
+          Out_channel.with_open_bin (file ".keys") (fun oc -> output_string oc keys))
+
+let bench_plan_cmd =
+  Cmd.v
+    (Cmd.info "bench-plan"
+       ~doc:"Write the RAM image and the key script of a case for the Verilator bench of long runs.")
+    Term.(
+      const bench_plan
+      $ Arg.(required & pos 0 (some file) None & info [] ~docv:"CASE")
+      $ Arg.(required & opt (some dir) None & info [ "out" ] ~docv:"DIR" ~doc:"The directory."))
+
 let mame_check case dir =
   let name = Filename.remove_extension (Filename.basename case) in
   let case = match Case.parse (read_file case) with Ok c -> c | Error e -> die "%s: %s" case e in
@@ -198,4 +219,12 @@ let () =
   exit
     (Cmd.eval
        (Cmd.group (Cmd.info "rk86_run")
-          [ run_cmd; verilog_cmd; roms_cmd; mame_plan_cmd; mame_check_cmd; reference_cmd ]))
+          [
+            run_cmd;
+            verilog_cmd;
+            roms_cmd;
+            mame_plan_cmd;
+            mame_check_cmd;
+            reference_cmd;
+            bench_plan_cmd;
+          ]))

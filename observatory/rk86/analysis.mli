@@ -16,6 +16,12 @@ val init : ?ram:string -> unit -> t
 (** [ram] is the image from 0000 the run started from; without it a byte is unknown until written. *)
 
 val step : t -> Events.t -> t * record list
+
+val rebase : t -> ram:string -> t
+(** [t] with its video RAM and monitor models started afresh from [ram], the image a load put in the
+    RAM under RESET, outside the observed bus. The raster, the DMA feed, the keyboard and the bus
+    owner carry on, and so does the session clock. *)
+
 val finish : t -> t * record list
 val vram : t -> Vram.t
 val monitor : t -> Monitor.t

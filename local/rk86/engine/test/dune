@@ -5,7 +5,14 @@
  (inline_tests)
  (preprocess
   (pps ppx_expect))
- (libraries rk86 rk86_observe rk86_engine rk86_live hardcaml))
+ (libraries
+  qcheck-core
+  rk86
+  rk86_observe
+  rk86_engine
+  rk86_engine_fixture
+  rk86_live
+  hardcaml))
 
 ; The launcher: where TMPDIR goes, for each way of naming the output root. No native build runs here.
 

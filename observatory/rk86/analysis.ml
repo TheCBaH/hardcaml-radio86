@@ -70,3 +70,5 @@ let records ?ram events =
     (init ?ram (), [])
     ending
   |> Seq.concat_map (fun (_, l) -> List.to_seq l)
+
+let rebase t ~ram = { t with vram = Vram.init ~ram (); monitor = Monitor.init ~ram () }

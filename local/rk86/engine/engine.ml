@@ -1,27 +1,36 @@
-(** What a console action does to an engine; {!Session} takes the others in. *)
-type action = Keys of { keys : int64; modifiers : int }
-
 module type S = sig
   type t
 
-  val create : tier:Rk86_observe.Samples.tier -> ?watch:int list -> image:string -> unit -> t
+  val create :
+    tier:Rk86_observe.Samples.tier ->
+    ?watch:int list ->
+    ?images:(sha256:string -> string) ->
+    image:string ->
+    unit ->
+    t
   (** The machine under RESET, with [image] (from 0000, zeros after it) in the RAM. [watch] is the
       set of fetch addresses to tag, default {!Rk86_observe.Observe.Watch.monitor}. Clock 0 is the
-      first under RESET, which falls at {!Rk86.Sim.reset_clocks}. *)
+      first under RESET, which falls at {!Session.reset_clocks}. [images] gives the image of the
+      digest a [Load] names, default none. *)
 
   val header : t -> Rk86_observe.Samples.header
 
   val header_bytes : t -> string
   (** The encoded header, to write once before the first batch. *)
 
-  val apply : t -> action -> unit
+  val apply : t -> Session.action -> unit
   (** Schedules [action] from the next clock to run, {!cycle}, and marks it in the stream. The
-      machine does not step. *)
+      machine does not step. A [Reset] or [Load] zeroes the keyboard from its first clock, which
+      marks [Keys] with no keys, before the clock's record; a [Load] marks [Load_start] there and
+      [Load_done] on its release clock. [Stop] and [Checkpoint] are for the log and do nothing.
+      Raises [Invalid_argument] for an action {!Session.Schedule.admit} refuses, and for a [Load]
+      whose image is missing or does not have its digest. *)
 
   val run : t -> clocks:int -> ?stop:Stop.t -> unit -> string
   (** Steps and observes up to [clocks] (at least 1) master clocks, fewer when a [stop] event ends
       the run: the batch ends right after the first clock that carries it. The batch is encoded as
-      {!Rk86_observe.Samples.Writer.finish} gives it. *)
+      {!Rk86_observe.Samples.Writer.finish} gives it. A run may end inside a load, and the next one
+      goes on with it. *)
 
   val cycle : t -> int
   (** The next master clock to run: the exclusive end of the last batch. *)
@@ -31,3 +40,18 @@ module type S = sig
 
   val close : t -> unit
 end
+
+let no_images ~sha256 = invalid_arg ("no image " ^ sha256)
+
+(* the image of a load as the machine takes it: of its digest, zero-filled *)
+let load_image ~images ~sha256 =
+  let image = images ~sha256 in
+  if Session.digest image <> sha256 then
+    invalid_arg
+      (Printf.sprintf "image %s: the contents have the digest %s" sha256 (Session.digest image));
+  Rk86.Sim.image image
+
+let admit schedule ~at action =
+  match Session.Schedule.admit schedule ~at action with
+  | Ok s -> s
+  | Error m -> invalid_arg ("Rk86_engine.apply: " ^ m)

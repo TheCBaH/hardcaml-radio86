@@ -81,6 +81,7 @@ let build ~cache =
 type lib = {
   roles : unit -> string;
   create : int -> int ptr -> int -> Unsigned.uint16 ptr -> int -> char ptr -> unit ptr;
+  stage : unit ptr -> char ptr -> string -> int;
   action : unit ptr -> int64 -> int -> int64 -> int64 -> int;
   run : unit ptr -> int64 -> int -> int64;
   batch : unit ptr -> char ptr;
@@ -97,6 +98,7 @@ let bind path =
     create =
       f "rk86_create"
         (int @-> ptr int @-> int @-> ptr uint16_t @-> int @-> ptr char @-> returning (ptr void));
+    stage = f "rk86_stage" (ptr void @-> ptr char @-> string @-> returning int);
     action = f "rk86_action" (ptr void @-> int64_t @-> int @-> int64_t @-> int64_t @-> returning int);
     run = f "rk86_run" (ptr void @-> int64_t @-> int @-> returning int64_t);
     batch = f "rk86_batch" (ptr void @-> returning (ptr char));
@@ -124,11 +126,14 @@ struct
     h : unit ptr;
     header : Samples.header;
     header_bytes : string;
+    images : sha256:string -> string;
+    mutable schedule : Rk86_engine.Session.Schedule.t;
     mutable cycle : int;
     mutable closed : bool;
   }
 
-  let create ~tier ?(watch = Rk86_observe.Observe.Watch.monitor) ~image () =
+  let create ~tier ?(watch = Rk86_observe.Observe.Watch.monitor)
+      ?(images = Rk86_engine.Engine.no_images) ~image () =
     let header = Samples.header ~tier ~watch in
     let lib =
       Private.with_captured_output ~log:(Private.log "engine-batched") (fun () ->
@@ -157,6 +162,8 @@ struct
         h;
         header;
         header_bytes = Producer.header_bytes (Producer.create header);
+        images;
+        schedule = Rk86_engine.Session.Schedule.initial;
         cycle = 0;
         closed = false;
       }
@@ -170,9 +177,25 @@ struct
   let header t = t.header
   let header_bytes t = t.header_bytes
 
-  let apply t (Rk86_engine.Engine.Keys { keys; modifiers }) =
-    if t.lib.action t.h (Int64.of_int t.cycle) 0 keys (Int64.of_int modifiers) <> 0 then
+  let queue t kind a b =
+    if t.lib.action t.h (Int64.of_int t.cycle) kind a b <> 0 then
       invalid_arg "Rk86_engine_batched.apply"
+
+  let apply t (action : Rk86_engine.Session.action) =
+    match action with
+    | Stop | Checkpoint _ -> ()
+    | Keys { keys; modifiers } ->
+        t.schedule <- Rk86_engine.Engine.admit t.schedule ~at:t.cycle action;
+        queue t 0 keys (Int64.of_int modifiers)
+    | Reset ->
+        t.schedule <- Rk86_engine.Engine.admit t.schedule ~at:t.cycle action;
+        queue t 1 0L 0L
+    | Load { sha256; _ } ->
+        let image = Rk86_engine.Engine.load_image ~images:t.images ~sha256 in
+        t.schedule <- Rk86_engine.Engine.admit t.schedule ~at:t.cycle action;
+        let bytes = CArray.make char (String.length image) in
+        String.iteri (CArray.set bytes) image;
+        queue t 2 (Int64.of_int (t.lib.stage t.h (CArray.start bytes) sha256)) 0L
 
   let run t ~clocks ?(stop = Stop.none) () =
     if clocks < 1 then invalid_arg "Rk86_engine.run: clocks must be at least 1";

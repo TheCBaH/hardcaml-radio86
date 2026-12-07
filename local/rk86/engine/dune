@@ -2,4 +2,4 @@
 
 (library
  (name rk86_engine)
- (libraries rk86 rk86_observe rk86_summary hardcaml unix))
+ (libraries rk86 rk86_observe rk86_summary i8080_trace hardcaml unix))

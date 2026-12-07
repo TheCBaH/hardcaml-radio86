@@ -1,0 +1,5 @@
+; A program of our own and the session that loads and starts it, for the tests of the engines' actions.
+
+(library
+ (name rk86_engine_fixture)
+ (libraries rk86 rk86_observe rk86_engine))

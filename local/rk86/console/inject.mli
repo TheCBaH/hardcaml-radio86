@@ -1,0 +1,101 @@
+(** The key injector: a pure state machine that turns requests for keys into {!Rk86_engine.Session}
+    key actions, from what the guest does. Events come from {!Rk86_engine.Decode} (the watch set
+    {!Rk86_observe.Observe.Watch.monitor} at least). All times are master clocks.
+
+    The loop runs the engine to {!stop}, never past {!next_deadline}, decodes the batch and calls
+    {!step} with [now] the exclusive end of the batch, the clock at which the actions it gives are
+    applied. At one boundary the events come first, then the deadlines that have expired, then the
+    requests. *)
+
+type key = { key : Rk86.Keyboard.key; shift : bool; ctrl : bool }
+
+val key : ?shift:bool -> ?ctrl:bool -> string -> key
+(** A key by its name in {!Rk86.Keyboard}; [shift] and [ctrl] are pressed with it. *)
+
+val name : key -> string
+
+type policy =
+  | Monitor
+      (** One key at a time, pressed at a fresh wait for a key and released when the monitor has it
+          (design 7.3). A release is of no use to it. *)
+  | Game
+      (** Presses and releases pass through, several keys at a time. A release that comes before
+          the key's first qualifying read waits for it; a [Tap] is held for a window after that
+          read, a repeated one extends it; a key never read is released after a bound. *)
+
+type request =
+  | Tap of key  (** A key typed with no release of its own: legacy input. *)
+  | Press of key
+  | Release of key
+  | Reset
+  | Load of { sha256 : string; entry : int }
+  | Policy of policy
+      (** The other policy, from this boundary: whatever is held or queued is released and dropped. *)
+
+type config = {
+  boot : int;  (** The boot deadline, from the release of RESET. *)
+  admit : int;  (** T_admit: the wait of a key at the head of the queue for a fresh poll. *)
+  mon : int;  (** T_mon: each of the down and up waits of a key. *)
+  drain : int;  (** T_drain: a drain that goes unended this long is reported. *)
+  scans : int;  (** M: scans that must not see a released key before the next press. *)
+  fallback : int;  (** The game policy's T: a key not read in this time is released. *)
+  hold : int;  (** The game policy's hold window for a [Tap]. *)
+}
+
+val ms : int -> int
+(** Emulated milliseconds, in master clocks. *)
+
+val default : config
+
+type wait = Down | Up
+
+type what =
+  | Accepted of { key : string; by : int }  (** The guest took the key; [by] is the address. *)
+  | Late of { key : string; by : int }  (** The completion of a key already released. *)
+  | Timeout of { key : string; wait : wait }
+  | Dropped of { key : string; why : string }
+  | Boot_failed of { dropped : int }
+  | Stalled of { key : string }  (** A drain with no watched fetch. *)
+  | Refused of string
+
+type note = { cycle : int; what : what }
+
+val note_to_string : note -> string
+
+type out = { actions : Rk86_engine.Session.action list; notes : note list }
+type t
+
+val create : ?config:config -> unit -> t
+(** The cold boot: RESET from clock 0, released at {!Rk86_engine.Session.reset_clocks}. *)
+
+val with_config : t -> config -> t
+(** New constants from now on; the deadlines already set stand. *)
+
+val step :
+  ?final:bool ->
+  t ->
+  now:int ->
+  events:Rk86_observe.Events.t list ->
+  requests:request list ->
+  t * out
+(** One boundary, with the batch's [events] in cycle order and the [requests] due at [now]. Every
+    action is applied at [now]; at most one Reset, Load or Keys is given. With [final], [now] is the
+    clock of the session's stop, which the schedule refuses at the clock of an action: nothing is decided
+    and nothing is given. *)
+
+val advance : t -> now:int -> t * out
+(** [step] with no events and no requests. *)
+
+val stop : t -> Rk86_engine.Stop.t
+(** What the engine's next run should stop at. *)
+
+val next_deadline : t -> int option
+(** The earliest clock at which something expires: the run must not go past it. *)
+
+(** {2 For tests and status} *)
+
+val sent : t -> int64 * int
+(** The keyboard inputs the injector has applied. *)
+
+val phase : t -> string
+val queued : t -> int

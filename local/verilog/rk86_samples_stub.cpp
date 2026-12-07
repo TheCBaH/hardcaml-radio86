@@ -7,9 +7,10 @@
 // outputs settle with the clock low (the sample: their values before the rising edge, with the
 // inputs applied), the tier decides whether to send them, and the rising edge follows.
 //
-// Actions are queued with the clock they apply at and carry a kind; Keys is the only one so far, the
-// kinds after it are the places of Reset and Load (a later change adds their cases to apply_action and
-// the image they need).
+// Actions are queued with the clock they apply at and carry a kind: Keys, Reset, or Load of a staged
+// image. A Reset or Load opens a RESET window as Rk86_engine.Session.Schedule has it (RESET high from the
+// clock the action applies at; a load writes byte k of its image on the clock k after it, and RESET falls
+// 4 clocks after the last), with the keyboard zeroed from its first clock.
 #include <cstdint>
 #include <cstring>
 #include <deque>
@@ -78,15 +79,22 @@ constexpr unsigned ram_words = 0x8000;
 enum Tag : unsigned { scan_tag = 1, frame_tag = 2, underrun_tag = 4, fill_tag = 8, ppi_tag = 16,
                       reset_tag = 32, fetch_tag = 64 };
 
-// the entry kinds of the wire format, and the marker kind of Keys
-enum : unsigned { k_record = 0, k_marker = 1, k_end = 2, m_keys = 0 };
+// the entry kinds of the wire format, and the kinds of its markers
+enum : unsigned { k_record = 0, k_marker = 1, k_end = 2, m_keys = 0, m_reset = 1, m_load_start = 2,
+                  m_load_done = 3 };
 
 enum Stop : int { stop_fetch = 1, stop_ppi_read = 2 };
 
 struct Action {
     int64_t cycle;
-    int kind;  // 0: Keys (a: the keys, b: the modifiers)
+    int kind;  // 0: Keys (a: the keys, b: the modifiers), 1: Reset, 2: Load (a: the staged image)
     int64_t a, b;
+};
+
+// the RESET window being run: a load writes its image on the clocks from [start]
+struct Window {
+    uint64_t start = 0, release = reset_clocks;
+    int image = -1;  // the staged image of a load
 };
 
 struct Engine {
@@ -96,6 +104,10 @@ struct Engine {
     std::vector<int> keep;
     std::vector<uint16_t> watch;
     std::deque<Action> actions;
+    std::vector<std::vector<uint8_t>> images;  // staged, for the loads
+    std::vector<std::string> digests;
+    Window window;
+    bool windowed = true;  // the cold boot is a RESET window
     std::vector<uint8_t> out;
     uint64_t cycle = 0;
     uint64_t start = 0, prev = 0;
@@ -159,22 +171,79 @@ struct Engine {
         dirty = true;
     }
 
+    void text(const std::string& s) {
+        varint(s.size());
+        out.insert(out.end(), s.begin(), s.end());
+    }
+
+    void marker(uint64_t at, unsigned kind) {
+        out.push_back(k_marker);
+        varint(place(at, false));
+        out.push_back(kind);
+    }
+
+    void set_keys(const Action& act, uint64_t keys, uint64_t modifiers) {
+        dirty = true;
+        top.keys = keys;
+        top.modifiers = modifiers;
+        marker(act.cycle, m_keys);
+        varint(act.cycle);
+        varint(keys);
+        varint(modifiers);
+    }
+
+    // RESET rises on the clock of a Reset or Load, with the keyboard zeroed
+    void open_window(const Action& act, int image) {
+        window = {static_cast<uint64_t>(act.cycle),
+                  act.cycle + reset_clocks + (image >= 0 ? ram_words : 0), image};
+        windowed = true;
+        top.rst_in = 1;
+        dirty = true;
+    }
+
     // false for a kind this engine does not do
     bool apply_action(const Action& act) {
         switch (act.kind) {
             case 0:
-                dirty = true;
-                top.keys = act.a;
-                top.modifiers = act.b;
-                out.push_back(k_marker);
-                varint(place(act.cycle, false));
-                out.push_back(m_keys);
-                varint(act.cycle);
-                varint(static_cast<uint64_t>(act.a));
-                varint(act.b);
+                set_keys(act, act.a, act.b);
+                return true;
+            case 1:
+                marker(act.cycle, m_reset);
+                set_keys(act, 0, 0);
+                open_window(act, -1);
+                return true;
+            case 2:
+                marker(act.cycle, m_load_start);
+                text(digests[act.a]);
+                set_keys(act, 0, 0);
+                open_window(act, static_cast<int>(act.a));
                 return true;
             default:
                 return false;
+        }
+    }
+
+    // RESET and the loader as the window has them in the clock to run
+    void drive() {
+        if (!windowed) return;
+        if (cycle >= window.release) {
+            top.rst_in = 0;
+            top.load_en = 0;
+            top.load_addr = 0;
+            top.load_data = 0;
+            dirty = true;
+            if (window.image >= 0) {
+                marker(cycle, m_load_done);
+                text(digests[window.image]);
+            }
+            windowed = false;
+        } else if (window.image >= 0) {
+            const uint64_t k = cycle - window.start;
+            const bool on = k < ram_words;
+            top.load_en = on;
+            top.load_addr = on ? k : 0;
+            top.load_data = on ? images[window.image][k] : 0;
+            dirty = true;
         }
     }
 
@@ -269,10 +338,7 @@ struct Engine {
             apply_action(actions.front());
             actions.pop_front();
         }
-        if (cycle == reset_clocks) {
-            top.rst_in = 0;
-            dirty = true;
-        }
+        drive();
         sample_point();
         if (console) observe_console();
         else observe_full();
@@ -314,9 +380,18 @@ void* rk86_create(int tier, const int* keep, int nkeep, const uint16_t* watch, i
     return e;
 }
 
-// 0 when queued, -1 for a kind this stub does not do
+// the index of a copy of a 32 KiB image and its digest, for a Load
+int rk86_stage(void* h, const uint8_t* image, const char* digest) {
+    auto* e = static_cast<Engine*>(h);
+    e->images.emplace_back(image, image + ram_words);
+    e->digests.emplace_back(digest);
+    return static_cast<int>(e->images.size()) - 1;
+}
+
+// 0 when queued, -1 for a kind this stub does not do or an image it does not have
 int rk86_action(void* h, int64_t cycle, int kind, int64_t a, int64_t b) {
-    if (kind != 0) return -1;
+    if (kind < 0 || kind > 2) return -1;
+    if (kind == 2 && (a < 0 || a >= static_cast<int64_t>(static_cast<Engine*>(h)->images.size()))) return -1;
     static_cast<Engine*>(h)->actions.push_back({cycle, kind, a, b});
     return 0;
 }

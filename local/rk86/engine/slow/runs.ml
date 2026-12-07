@@ -10,17 +10,19 @@ type t = {
   cycle : unit -> int;
   ram : unit -> (int -> int) option;
   keys : int64 -> unit;
+  apply : Rk86_engine.Session.action -> unit;
   decoder : Observe.decoder;
 }
 
-let make name (module E : Rk86_engine.Engine.S) ~tier =
-  let e = E.create ~tier ~image:"" () in
+let make ?(image = "") name (module E : Rk86_engine.Engine.S) ~tier =
+  let e = E.create ~tier ~images:Rk86_engine_fixture.Fixture.images ~image () in
   {
     name;
     run = (fun ~clocks ?stop () -> E.run e ~clocks ?stop ());
     cycle = (fun () -> E.cycle e);
     ram = (fun () -> E.ram e);
     keys = (fun keys -> E.apply e (Keys { keys; modifiers = 0 }));
+    apply = E.apply e;
     decoder = Observe.of_samples Rk86_observe.Bindings.top (E.header e);
   }
 
@@ -29,7 +31,7 @@ let c = ("c", (module Rk86_engine_c : Rk86_engine.Engine.S))
 let verilator = ("verilator", (module Rk86_engine_verilator : Rk86_engine.Engine.S))
 let batched = ("batched", (module Rk86_engine_batched : Rk86_engine.Engine.S))
 let all = [ cyclesim; c; verilator; batched ]
-let create ~tier (name, m) = make name m ~tier
+let create ?image ~tier (name, m) = make ?image name m ~tier
 
 (* the events of a batch *)
 let decode t batch =

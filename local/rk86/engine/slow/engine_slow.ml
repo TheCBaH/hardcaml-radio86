@@ -12,6 +12,13 @@ let die fmt =
 let () =
   match Array.to_list Sys.argv with
   | [ _; "--failing"; backend; work ] -> Failure.build backend work
+  | [ _; "--actions" ] ->
+      Actions.schedule ();
+      Actions.idle ();
+      Actions.launch ()
+  | [ _; "--measure" ] -> Console.measure ()
+  | [ _; "--console" ] -> Console.run ()
+  | [ _; "--console"; only ] -> Console.run ~only ()
   | [ _; "--rom-scan"; rom_scan; "--summary-check"; summary_check; "--checker"; checker ] ->
       let private_tree = Out_root.private_tree () in
       (match Private.check_tmpdir ~private_tree with
@@ -22,6 +29,10 @@ let () =
       Parity.boundary ();
       Parity.parity ();
       Parity.stops ();
+      Actions.schedule ();
+      Actions.idle ();
+      Actions.launch ();
+      Console.run ();
       Throughput.run ~out:(Out_root.resolve ()) ~summary_check ~checker
   | _ ->
       die

@@ -14,18 +14,29 @@ module type Backend = sig
 end
 
 module Make (B : Backend) = struct
+  (* the RESET window being run: its clocks, and the image a load writes *)
+  type window = {
+    start : int;
+    release : int;
+    load : (string * string) option;  (** digest, image *)
+  }
+
   type t = {
     sim : (Bits.t ref Rk86.Top.Simulation.t, Bits.t ref Rk86.Top.O.t) Cyclesim.t;
     i : Bits.t ref Rk86.Top.I.t;
+    loader : Bits.t ref Memory.Loader.t;
     has_ram : bool;
     read : int array -> unit;
     dense : int array;
     producer : Producer.t;
+    images : sha256:string -> string;
     mutable cycle : int;
-    release : int;  (** the first clock without RESET *)
+    mutable schedule : Session.Schedule.t;
+    mutable window : window option;
   }
 
-  let create ~tier ?(watch = Rk86_observe.Observe.Watch.monitor) ~image () =
+  let create ~tier ?(watch = Rk86_observe.Observe.Watch.monitor) ?(images = Engine.no_images) ~image
+      () =
     let traced s = List.mem Memory.name (Signal.names s) in
     let config = { Cyclesim.Config.default with is_internal_port = Some traced } in
     let sim = B.create ~config (Rk86.Top.create_simulation ?rom:None ?frame_interrupt:None) in
@@ -35,24 +46,75 @@ module Make (B : Backend) = struct
     {
       sim;
       i;
+      loader = (Cyclesim.inputs sim).load;
       has_ram = Option.is_some words;
       read = Dense.reader ~rst_in:i.rst_in (Cyclesim.outputs ~clock_edge:Before sim);
       dense = Array.make (List.length (Samples.roles Samples.Full)) 0;
       producer = Producer.create (Samples.header ~tier ~watch);
+      images;
       cycle = 0;
-      release = Sim.reset_clocks;
+      schedule = Session.Schedule.initial;
+      window = Some { start = 0; release = Session.reset_clocks; load = None };
     }
 
   let header t = Producer.header t.producer
   let header_bytes t = Producer.header_bytes t.producer
 
-  let apply t (Engine.Keys { keys; modifiers }) =
+  (* RESET and the loader as the window has them in the clock to run *)
+  let drive t =
+    match t.window with
+    | None -> ()
+    | Some w ->
+        let load k a d =
+          Sim.set t.loader.load_en k;
+          Sim.set t.loader.load_addr a;
+          Sim.set t.loader.load_data d
+        in
+        if t.cycle >= w.release then begin
+          Sim.set t.i.rst_in 0;
+          Option.iter
+            (fun (sha256, _) -> Producer.marker t.producer ~cycle:t.cycle (Load_done { sha256 }))
+            w.load;
+          t.window <- None
+        end
+        else
+          Option.iter
+            (fun (_, image) ->
+              let k = t.cycle - w.start in
+              if k < Session.load_clocks then load 1 k (Char.code image.[k]) else load 0 0 0)
+            w.load
+
+  let set_keys t ~keys ~modifiers =
     t.i.keyboard.keys := Bits.of_int64 ~width:64 keys;
     Sim.set t.i.keyboard.modifiers modifiers;
     Producer.marker t.producer ~cycle:t.cycle (Keys { applied = t.cycle; keys; modifiers })
 
+  let open_window t ~marker action load =
+    let c = t.cycle in
+    Producer.marker t.producer ~cycle:c marker;
+    set_keys t ~keys:0L ~modifiers:0;
+    Sim.set t.i.rst_in 1;
+    t.window <-
+      Some { start = c; release = Option.get (Session.Schedule.release action ~at:c); load };
+    drive t
+
+  let apply t (action : Session.action) =
+    let at = t.cycle in
+    match action with
+    | Stop | Checkpoint _ -> ()
+    | Keys { keys; modifiers } ->
+        t.schedule <- Engine.admit t.schedule ~at action;
+        set_keys t ~keys ~modifiers
+    | Reset ->
+        t.schedule <- Engine.admit t.schedule ~at action;
+        open_window t ~marker:Reset action None
+    | Load { sha256; _ } ->
+        let image = Engine.load_image ~images:t.images ~sha256 in
+        t.schedule <- Engine.admit t.schedule ~at action;
+        open_window t ~marker:(Load_start { sha256 }) action (Some (sha256, image))
+
   let step t =
-    if t.cycle = t.release then Sim.set t.i.rst_in 0;
+    drive t;
     Cyclesim.cycle_check t.sim;
     Cyclesim.cycle_before_clock_edge t.sim;
     t.read t.dense;

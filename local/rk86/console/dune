@@ -1,0 +1,5 @@
+; The interactive console's logic over the engines: the key injector and what follows it.
+
+(library
+ (name rk86_console_lib)
+ (libraries rk86 rk86_observe rk86_engine))

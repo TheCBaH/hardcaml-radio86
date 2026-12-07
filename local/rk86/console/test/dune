@@ -1,0 +1,61 @@
+; The injector on synthetic events, and on the machine under Cyclesim. A scenario takes a minute or
+; so at 0.1 M clocks/s, so each has a library of its own and they run side by side; the rest run on
+; the batched engine in the slow suite (alias rk86_engine_slow).
+
+(library
+ (name rk86_console_test)
+ (modules unit test_inject test_game test_invariants)
+ (inline_tests)
+ (preprocess
+  (pps ppx_expect))
+ (libraries qcheck-core rk86 rk86_observe rk86_engine rk86_console_lib))
+
+(library
+ (name rk86_console_typing)
+ (modules test_typing)
+ (inline_tests)
+ (preprocess
+  (pps ppx_expect))
+ (libraries rk86_engine rk86_console_machine))
+
+(library
+ (name rk86_console_ruslat)
+ (modules test_ruslat)
+ (inline_tests)
+ (preprocess
+  (pps ppx_expect))
+ (libraries rk86_engine rk86_console_machine))
+
+(library
+ (name rk86_console_f4)
+ (modules test_f4)
+ (inline_tests)
+ (preprocess
+  (pps ppx_expect))
+ (libraries rk86_engine rk86_console_machine))
+
+(library
+ (name rk86_console_gate_boot)
+ (modules test_gate_boot)
+ (inline_tests
+  (deps ../../cases/boot.case))
+ (preprocess
+  (pps ppx_expect))
+ (libraries rk86 rk86_engine rk86_console_machine))
+
+(library
+ (name rk86_console_gate_go_break)
+ (modules test_gate_go_break)
+ (inline_tests
+  (deps ../../cases/go_break.case))
+ (preprocess
+  (pps ppx_expect))
+ (libraries rk86 rk86_engine rk86_console_machine))
+
+(library
+ (name rk86_console_cold_load)
+ (modules test_cold_load)
+ (inline_tests)
+ (preprocess
+  (pps ppx_expect))
+ (libraries rk86_engine rk86_console_machine))

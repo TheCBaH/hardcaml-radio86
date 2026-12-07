@@ -1,0 +1,12 @@
+; The injector driven over an engine as the console's loop drives it, and the scenarios that run on
+; the machine. Cyclesim runs a few in runtest; the native engines run all of them, in the slow suite.
+
+(library
+ (name rk86_console_machine)
+ (libraries
+  rk86
+  rk86_observe
+  rk86_engine
+  rk86_engine_fixture
+  rk86_console_lib
+  unix))

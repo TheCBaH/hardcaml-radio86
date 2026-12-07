@@ -196,11 +196,18 @@ let mame_check case dir =
   let case = match Case.parse (read_file case) with Ok c -> c | Error e -> die "%s: %s" case e in
   let file ext = Filename.concat dir (name ^ ext) in
   let read ext = try Some (read_file (file ext)) with Sys_error _ -> None in
-  let events = Mame.events (Option.value ~default:"" (read ".lines")) in
+  let text = Option.value ~default:"" (read ".lines") in
+  let events = Mame.events text in
   let checks =
-    Mame.check ~case ~events
-      ~ram:(Option.value ~default:"" (read ".ram"))
-      ~sel:(read ".pix.sel") ~prev:(read ".pix.prev") ~alt:(read ".pix.alt")
+    if case.response <> None then
+      Mame.check_game ~case ~events ~text
+        ~ram:(Option.value ~default:"" (read ".ram"))
+        ~resp_ram:(Option.value ~default:"" (read ".response.ram"))
+        ~sel:(read ".pix.sel") ~resp:(read ".pix.resp")
+    else
+      Mame.check ~case ~events
+        ~ram:(Option.value ~default:"" (read ".ram"))
+        ~sel:(read ".pix.sel") ~prev:(read ".pix.prev") ~alt:(read ".pix.alt")
   in
   Out_channel.with_open_bin (file ".json") (fun oc -> output_string oc (Mame.report ~name checks));
   List.iter

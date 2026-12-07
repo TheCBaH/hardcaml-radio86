@@ -89,6 +89,8 @@ jobs:
           platform: linux/arm64
       - name: Native engines, parity and benchmark
         run: ${{ steps.container.outputs.exec }} make rk86-engine-test
+      - name: Games against the rk86-js screens
+        run: ${{ steps.container.outputs.exec }} make rk86-oracle-test
       - name: Check summaries
         id: summaries
         if: always() && steps.container.outcome == 'success'

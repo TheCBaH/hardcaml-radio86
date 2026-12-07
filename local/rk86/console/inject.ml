@@ -33,6 +33,7 @@ type request =
   | Release of key
   | Reset
   | Load of { sha256 : string; entry : int }
+  | Launch of key list
   | Policy of policy
 
 type config = {
@@ -411,12 +412,16 @@ let game_request t ~now = function
           { t with held = { h with deferred = true } :: without t k }
       | Some { source = Kitty; _ } -> { t with held = without t k }
       | _ -> t)
-  | Reset | Load _ | Policy _ -> t
+  | Reset | Load _ | Launch _ | Policy _ -> t
 
 let request t ~now r =
   match r with
   | Reset -> begin_window t ~now Session.Reset
   | Load { sha256; entry } -> begin_window t ~now (Session.Load { sha256; entry })
+  | Launch keys -> (
+      match t.emitted with
+      | Some (Session.Load _) -> List.fold_left (fun t k -> enqueue t ~now k) t keys
+      | _ -> t)
   | Policy p when p = t.policy -> t
   | Policy p ->
       let t = drop_all t ~now "the key policy changed" in
@@ -487,3 +492,9 @@ let phase t =
   | Ready, Pressed _ -> "pressed"
   | Ready, Releasing _ -> "releasing"
   | Ready, Draining _ -> "draining"
+
+let launch_keys entry =
+  List.map
+    (fun c -> key (String.make 1 c))
+    (List.of_seq (String.to_seq ("G" ^ Printf.sprintf "%X" entry)))
+  @ [ key "enter" ]

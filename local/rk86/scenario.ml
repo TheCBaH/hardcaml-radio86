@@ -280,3 +280,145 @@ let drive_case (c : Case.t) ?(each = ignore) ?(note = ignore) ?(on_checkpoint = 
 let of_case ~name c = { name; ram = Case.image c; drive = (fun ?each t -> drive_case c ?each t) }
 
 let all = [ boot_frames; status_read_ready_grant; preload_survives_reset ]
+
+(* The sequence of a game case ({!Game}). Everything is stamped with a master-clock index, the unit of
+   the stimulus lines: an input applied during clock [k] has index [k], and a fetch is stamped with the
+   clock it executed on, [Sim.cycles - 1] after [Sim.cycle] (the raw count would put it one late).
+   The index of an input is known after its clock has run, so a fetch of that clock is stamped no later
+   than the input and counts as before it. *)
+
+(* the first field whose row 0 is fetched after a snapshot, and where it ends *)
+type field_watch = Idle | Waiting of int | Started of int * int | Finished
+
+(** Runs the case's sequence and gives what it logged. [inputs] is the keys held by the stimulus lines
+    so far. [snapshot] is called at the fetch that is A or B, before the instruction runs; [grid] at the
+    frame strobe that ends the field after each, with the field's number. *)
+let drive_game (c : Case.t) ~(inputs : unit -> Game.input list) ?(each = ignore) ?(note = ignore)
+    ~snapshot ~grid (t : Sim.t) : Game.t =
+  let say fmt = Printf.ksprintf note fmt in
+  let play = Option.get c.play and resp = Option.get c.response in
+  let entry_addr = Option.get c.entry in
+  let check_addr = match c.checkpoint with Fetch a -> a | Prompt -> invalid_arg "drive_game" in
+  let g = ref { Game.empty with domain = Some Master } in
+  let getc0 = ref false in
+  let last_launch = ref None and launch_down = ref false in
+  let sel_a = ref (Game.Selector.create ~n:c.hits)
+  and sel_b = ref (Game.Selector.create ~n:resp.hit) in
+  let press_at = ref None in
+  let presses = ref [] in
+  let play_script () =
+    match Keyboard.Script.parse (Case.script !presses) with
+    | Ok s -> Sim.play t s
+    | Error e -> failwith e
+  in
+  let watch_a = ref Idle and watch_b = ref Idle in
+  let stamp () = t.cycles - 1 in
+  let armed () =
+    match (!g.entry, !g.launch_up) with Some e, Some u -> Some (max e u) | _ -> None
+  in
+  (* the inputs applied: the launch key's release, the gameplay key's press and release *)
+  let seen = ref 0 in
+  let watch_inputs () =
+    let all = inputs () in
+    List.iteri
+      (fun n (i : Game.input) ->
+        if n >= !seen then begin
+          (match !last_launch with
+          | Some (p : Case.press) ->
+              if i.held = [ p.key ] then launch_down := true
+              else if !launch_down && i.held = [] && !g.launch_up = None then
+                g := { !g with launch_up = Some i.at }
+          | None -> ());
+          match (!g.a, !g.press, play.play_key) with
+          | Some a, None, Some k when i.at > a && i.held = [ k ] ->
+              g := { !g with press = Some (i.at, Some k) }
+          | _, Some (p, Some _), _ when i.at > p && !g.release = None && i.held = [] ->
+              g := { !g with release = Some i.at }
+          | _ -> ()
+        end)
+      all;
+    seen := List.length all
+  in
+  let hit sel ~armed ~on_hit ~selected =
+    let s = stamp () in
+    sel := Game.Selector.hit !sel ~stamp:s ~armed;
+    on_hit s;
+    if Game.Selector.selected !sel = Some s then selected s
+  in
+  let follow which w =
+    match !w with
+    | Waiting before ->
+        let now = get t.o.fill.field in
+        if now <> before then w := Started (now, stamp ())
+    | Started (field, start) ->
+        if get t.o.obs_frame = 1 && get t.o.scan.field = field then begin
+          w := Finished;
+          grid which field;
+          let s = Some { Game.field; start; end_ = stamp () } in
+          g := if which = `A then { !g with grid_a = s } else { !g with grid_b = s }
+        end
+    | Idle | Finished -> ()
+  in
+  let observe t =
+    each t;
+    watch_inputs ();
+    let f = fetch t in
+    (match f with
+    | Some 0xf836 -> say "mark f836 %d" t.tstates
+    | Some a when a = entry_getc && not !getc0 ->
+        getc0 := true;
+        say "mark getc0 %d" t.tstates
+    | _ -> ());
+    if !g.entry = None && !launch_down && f = Some entry_addr then
+      g := { !g with entry = Some (stamp ()) };
+    if f = Some check_addr && !g.entry <> None && !g.a = None then
+      hit sel_a ~armed:(armed ())
+        ~on_hit:(fun s -> g := { !g with hits_a = !g.hits_a @ [ s ] })
+        ~selected:(fun s ->
+          g := { !g with a = Some s; ignored = Some (Game.Selector.ignored !sel_a) };
+          snapshot `A t;
+          watch_a := Waiting (get t.o.fill.field);
+          let at = t.tstates + play.play_after in
+          press_at := Some at;
+          Option.iter
+            (fun k ->
+              presses := !presses @ [ { Case.key = k; down = at; up = At (at + Keyboard.hold) } ];
+              play_script ())
+            play.play_key);
+    (* a press of none is the clock that would apply it *)
+    (match (!press_at, !g.press, play.play_key) with
+    | Some at, None, None when t.tstates >= at -> g := { !g with press = Some (t.cycles, None) }
+    | _ -> ());
+    (match !g.press with
+    | Some (p, _) when !g.b = None && f = Some resp.addr ->
+        hit sel_b ~armed:(Some p)
+          ~on_hit:(fun s -> g := { !g with hits_b = !g.hits_b @ [ s ] })
+          ~selected:(fun s ->
+            g := { !g with b = Some s };
+            snapshot `B t;
+            watch_b := Waiting (get t.o.fill.field))
+    | _ -> ());
+    follow `A watch_a;
+    follow `B watch_b
+  in
+  let stage what ~clocks pred =
+    try until ~each:observe ~budget:clocks t (fun _ -> pred ())
+    with Failure _ ->
+      say "timeout %s %d" what t.cycles;
+      raise Exit
+  in
+  (try
+     boot ~passes:0 ~each:observe t;
+     presses := Case.presses c ~after:t.tstates;
+     last_launch := Some (List.nth !presses (List.length !presses - 1));
+     play_script ();
+     to_clock ~each:observe t (Option.get !last_launch).down;
+     stage "entry" ~clocks:60_000_000 (fun () -> !g.entry <> None);
+     stage "checkpoint" ~clocks:200_000_000 (fun () -> !g.a <> None);
+     stage "press" ~clocks:200_000_000 (fun () -> !g.press <> None);
+     stage "response" ~clocks:400_000_000 (fun () -> !g.b <> None);
+     stage "release and grids" ~clocks:200_000_000 (fun () ->
+         !g.grid_a <> None && !g.grid_b <> None && (play.play_key = None || !g.release <> None));
+     say "done ok"
+   with Exit -> ());
+  { !g with inputs = inputs () }

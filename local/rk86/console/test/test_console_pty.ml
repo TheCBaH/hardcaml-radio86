@@ -38,6 +38,16 @@ let%expect_test "the console on a terminal" =
   let typed s = contains (String.sub s mark (String.length s - mark)) "\027[0mA" in
   let out = wait_for pty ~seconds:90. out typed in
   Printf.printf "the key reaches the screen: %b\n" (typed out);
+  (* Ctrl-] l asks for a tape file, loads it into the running machine and starts it *)
+  let tape = Filename.concat (Sys.getcwd ()) "launch.rk" in
+  Out_channel.with_open_bin tape (fun oc -> output_string oc Rk86_engine_fixture.Fixture.tape);
+  Pty.send pty "\029l";
+  let out = wait_for pty ~seconds:30. out (fun s -> contains s "load: _") in
+  Printf.printf "the file is asked for: %b\n" (contains out "load: _");
+  Pty.send pty (tape ^ "\r");
+  let marker = Rk86_engine_fixture.Fixture.marker in
+  let out = wait_for pty ~seconds:240. out (fun s -> contains s marker) in
+  Printf.printf "the program's screen is drawn: %b\n" (contains out marker);
   Pty.send pty "\029q";
   let out = wait_for pty ~seconds:30. out (fun s -> contains s "\027[?1049l") in
   Printf.printf "alternate screen left: %b\n" (contains out "\027[?1049l");
@@ -48,14 +58,18 @@ let%expect_test "the console on a terminal" =
   let session = Filename.concat root "rk86/private/sessions/pty/session.log" in
   (match Rk86_engine.Session.parse (In_channel.with_open_bin session In_channel.input_all) with
   | Ok s ->
-      let keys =
-        List.length
-          (List.filter
-             (fun (l : Rk86_engine.Session.line) ->
-               match l.action with Keys _ -> true | _ -> false)
-             s.lines)
+      let count f =
+        List.length (List.filter (fun (l : Rk86_engine.Session.line) -> f l.action) s.lines)
       in
-      Printf.printf "session saved: a press and a release: %b\n" (keys = 2)
+      let keys = count (function Keys _ -> true | _ -> false)
+      and loads = count (function Load _ -> true | _ -> false) in
+      (* A, then G, 0 and Enter after the load: a press and a release each *)
+      Printf.printf "session saved: %b key lines, %b load line\n" (keys = 8) (loads = 1);
+      let bundle = Filename.concat (Filename.dirname session) "images" in
+      Printf.printf "the loaded image is in the bundle: %b\n"
+        (Sys.file_exists
+           (Filename.concat bundle
+              (Rk86_engine.Session.digest Rk86_engine_fixture.Fixture.tape_image ^ ".bin")))
   | Error m -> Printf.printf "session: %s\n" m);
   let summary = Filename.concat root "rk86/summary/console_loop_cyclesim.json" in
   Printf.printf "summary: %b\n"
@@ -68,9 +82,12 @@ let%expect_test "the console on a terminal" =
     raw: true
     the prompt is drawn: true
     the key reaches the screen: true
+    the file is asked for: true
+    the program's screen is drawn: true
     alternate screen left: true
     exit: true
     restored: true
-    session saved: a press and a release: true
+    session saved: true key lines, true load line
+    the loaded image is in the bundle: true
     summary: true
     |}]

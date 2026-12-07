@@ -6,3 +6,7 @@
 	path = thirdparty/rk86-monitor
 	url = https://github.com/begoon/rk86-monitor
 	shallow = true
+[submodule "thirdparty/rk86-js"]
+	path = thirdparty/rk86-js
+	url = https://github.com/begoon/rk86-js
+	shallow = true

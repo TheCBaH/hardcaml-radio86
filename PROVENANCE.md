@@ -1,12 +1,13 @@
 # Provenance of the Radio-86RK sources
 
-Two third-party repositories are submodules, fetched with `git submodule update --init`. Nothing of them
+Three third-party repositories are submodules, fetched with `git submodule update --init`. Nothing of them
 is copied into this repository.
 
 | Submodule | Upstream and commit | Licence | Read by the build |
 | --- | --- | --- | --- |
 | `thirdparty/emu80v4` | [vpyk/emu80v4](https://github.com/vpyk/emu80v4) `6b19c0d7c68e93f1225e9546f983af00d7a94051` | GPL-3.0 for the emulator (`COPYING.txt`, `README.md`) | `dist/rk86/rk86.rom`, `dist/rk86/sgr.bin` |
 | `thirdparty/rk86-monitor` | [begoon/rk86-monitor](https://github.com/begoon/rk86-monitor) `7d8e9f0cbe3096ba3412e2e6178cb35500cad482` | none stated | `monitor.sym` |
+| `thirdparty/rk86-js` | [begoon/rk86-js](https://github.com/begoon/rk86-js) `63c1a99e416b507e0a25add4ab378b31839bcae9` | none detected by GitHub | `tests/screens/TETRIS1.RKR/{6,12}s.txt` and `XONIX2.RKR/{6,12}s.txt`, `static/files/{TETRIS1,XONIX2}.RKR`, by the oracle at run time (`engine_slow --oracle`) |
 
 ## Emu80's code
 
@@ -42,3 +43,30 @@ rk86-monitor has no licence file and states none. Only the names and values in `
 
 None of this is committed, CI publishes none of the ROM-bearing outputs (README, "What CI publishes"), and
 whether a release carries any is decided for each release.
+
+## The game tapes
+
+`thirdparty/emu80v4/dist/rk86/sdcard/GAMES/` holds RK86 tape images. They are read at run time by the tests
+and the console (`Tape`, `rk86_console --load`) and are never copied or committed here: only the hashes,
+ranges and trailers below are. A tape is an optional `E6`, the start and end addresses (big-endian), the
+payload, and a trailer, one or more `00` then `E6 hi lo`, holding the checksum of the payload (`Tape.checksum`, from rk86-js
+`rk86_check_sum.ts` at `63c1a99`). Programs are treated like the ROMs: their bytes and screens stay out of
+committed files.
+
+The tests check every row against the files at run time: the SHA-256 against this table, the range, and
+the trailer with `Tape.parse`. `TETRIS1.RK`, `XONIX.RK`, `XONIX-S.RK`, `KLAD.RK` and `PITON.RK` parse as they are; the others carry a
+5-byte `00 00 E6 hi lo` or other bytes after the payload, which `Tape.parse` rejects unless it is lenient.
+
+| File | Bytes | SHA-256 | Range | After the payload |
+| --- | --- | --- | --- | --- |
+| `GAMES/TETRIS1.RK` | 1288 | `ee3273b7e83d57245942fb29f566c383f8893b61115115e4dcd0099a40c5f8f6` | `0000-04FF` | `00 E6 5CC1`, verified |
+| `GAMES/XONIX.RK` | 1995 | `b0686edfbd3b2c50245da0e371d80551331c7ee0acbfe72acaa1481713a5cb27` | `0000-07C2` | `00 E6 6D16`, verified |
+| `GAMES/XONIX-S.RK` | 2057 | `7b340235b3b39c19c2867c080584315a1baeccfa22ca5b0d84ee4db08e2e6eb5` | `0000-07FF` | `00 00 E6 6493`: 5 bytes, verified |
+| `GAMES/TETR2.RK` | 3212 | `b893bed425d0e8bde891ddfe6faf7e91b648dfd3c1e4c3d0b4615626fc956ed4` | `0000-0C61` | `00 00 E6 D482` and 33 more bytes: 38 bytes, the checksum is the payload's |
+| `GAMES/TETRIS4.RK` | 1644 | `20e8ba94e90e691e80c93d1542c70974c4cbbe02a0dec1c7349c3fa0a72e737a` | `3000-365F` | `00 00 E6 DB92` and 3 more bytes: 8 bytes, the checksum is the payload's |
+| `GAMES/XONIX1.RK` | 2828 | `f065e486d019b37c479c17c8fa01984b070114ab6b62c53c0204e02efb9015f6` | `0000-0AFF` | `00 00 E6 DC0A` and 3 more bytes: 8 bytes, the checksum is the payload's |
+| `GAMES/KLAD.RK` | 13145 | `ff7ffc96e5adfe129133a51262d31e7ef37c3ac140a5daa4831fc1a2f58f5f1f` | `0000-334F` | `00 00 E6 8AA2`: 5 bytes, verified |
+| `GAMES/PITON.RK` | 402 | `1db4f8ea1ea004a8f433a3085b2d87c885802cf6297531ccbba658b0b1cf13e9` | `1100-1288` | `00 00 E6 42C5`: 5 bytes, verified |
+
+The ranges are the header's. The same blobs appear in rk86-js (`TETRIS1.RKR` is `GAMES/TETRIS1.RK` and `XONIX2.RKR` is `GAMES/XONIX.RK`, checked by digest at run time), rk86-py and rk86-maximite (design,
+section 8); the SHA-256 values are of the files at the commit above.

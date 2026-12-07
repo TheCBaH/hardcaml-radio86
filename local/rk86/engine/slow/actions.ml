@@ -164,3 +164,63 @@ let launch () =
   let text = String.of_seq (List.to_seq written) in
   if text <> Fixture.marker then failwith (Printf.sprintf "launch: the screen got %S" text);
   Printf.printf "launch batched, full tier: the program wrote %S\n%!" text
+
+(* A tape (zeros with its payload) loaded over a RAM of nonzero bytes, on an engine that reads its RAM and
+   on one that cannot (hardcaml_c): the image of the load has the same digest on both, and after
+   Load_done their decoded screen and monitor models are the same. The models, not the engines, hold
+   what the console shows. *)
+let tape_over_nonzero () =
+  let image = Fixture.tape_image in
+  let sha256 = Session.digest image in
+  let initial = Fixture.register Rk86.Scenario.nonzero_image in
+  let at = 50_000 in
+  let release = at + n + r in
+  let stop = release + 2_800_000 in
+  let run (module E : Rk86_engine.Engine.S) =
+    let e = E.create ~tier:Full ~images:Fixture.images ~image:initial () in
+    let d = Decode.create ~image:initial ~resolve:Fixture.images (E.header e) in
+    let feed, finish = Fixture.fold_decode d in
+    let run_to c =
+      while E.cycle e < c do
+        ignore (feed (E.run e ~clocks:(min 250_000 (c - E.cycle e)) ()))
+      done
+    in
+    run_to at;
+    E.apply e (Load { sha256; entry = 0 });
+    run_to stop;
+    let analysis = Decode.analysis d in
+    let readable = E.ram e <> None in
+    let out = finish () in
+    E.close e;
+    (readable, out, analysis)
+  in
+  let state a =
+    let monitor = Rk86_observe.Analysis.monitor a in
+    ( Rk86_observe.Vram.text (Rk86_observe.Analysis.vram a),
+      List.init 0xd0 (fun k -> Rk86_observe.Monitor.byte monitor (0x7600 + k)) )
+  in
+  let (readable, reference, a), seconds = Runs.time (fun () -> run (snd Runs.cyclesim)) in
+  let (readless, other, b), seconds' = Runs.time (fun () -> run (snd Runs.c)) in
+  if not (readable && not readless) then
+    failwith "tape load: not one engine that reads and one that cannot";
+  let digests (o : Decode.out) =
+    List.filter_map
+      (function
+        | Events.Action { marker = Load_start { sha256 }; _ }
+        | Events.Action { marker = Load_done { sha256 }; _ } ->
+            Some sha256
+        | _ -> None)
+      o.events
+  in
+  if digests reference <> [ sha256; sha256 ] || digests other <> [ sha256; sha256 ] then
+    failwith "tape load: the image of the load has another digest on an engine";
+  Runs.same ~what:"tape load" ~reference:"cyclesim" ~other:"c" reference.events other.events;
+  if state a <> state b then failwith "tape load: the screen or monitor model of hardcaml_c differs";
+  let lines, bytes = state a in
+  if List.for_all (fun l -> String.trim l = "") lines || List.for_all (( = ) (Some 0)) bytes then
+    failwith "tape load: the monitor did not boot after the load";
+  Printf.printf
+    "tape load over a nonzero RAM: digest of the load equal on both, screen and monitor models \
+     equal after Load_done, %.1f s and %.1f s\n\
+     %!"
+    seconds seconds'

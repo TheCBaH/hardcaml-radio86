@@ -29,6 +29,9 @@ type request =
   | Release of key
   | Reset
   | Load of { sha256 : string; entry : int }
+  | Launch of key list
+      (** Monitor keys typed after the [Load] requested before it at the same boundary, only if that
+          load was taken: a refused one leaves the monitor alone. *)
   | Policy of policy
       (** The other policy, from this boundary: whatever is held or queued is released and dropped. *)
 
@@ -99,3 +102,6 @@ val sent : t -> int64 * int
 
 val phase : t -> string
 val queued : t -> int
+
+val launch_keys : int -> key list
+(** [G], the entry as hex digits and Enter: what the monitor takes to start a program there. *)

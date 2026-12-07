@@ -39,11 +39,13 @@ module Make (E : Rk86_engine.Engine.S) : sig
   val interactive :
     ?kitty:Term.Kitty.mode ->
     ?on_save:(Loop.Make(E).t -> (string, string) result) ->
+    ?lenient:bool ->
     Loop.Make(E).t ->
     measuring:bool ->
     measure option
   (** The terminal on stdin and stdout, until Ctrl-] q or the end of the input. [on_save] is the
-      Ctrl-] w command: it gives the note to show. Raises [Unix.Unix_error] when stdin is no terminal. *)
+      Ctrl-] w command: it gives the note to show. Ctrl-] l asks for the file of a tape ({!Rk86.Tape},
+      [lenient] as for [parse]) and loads it into the running machine, then starts it. Raises [Unix.Unix_error] when stdin is no terminal. *)
 
   val replay :
     tier:Rk86_observe.Samples.tier -> Rk86_engine.Bundle.t -> (int * int * string, string) result

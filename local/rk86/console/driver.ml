@@ -160,18 +160,48 @@ module Make (E : Rk86_engine.Engine.S) = struct
 
   let probe_bound_ns = 10_000_000_000
 
-  let interactive ?(kitty = Term.Kitty.Auto) ?(on_save = fun _ -> Error "no session to save") l
-      ~measuring =
+  let interactive ?(kitty = Term.Kitty.Auto) ?(on_save = fun _ -> Error "no session to save")
+      ?(lenient = false) l ~measuring =
     let quit = ref false in
     let note = ref "" in
     let km = ref None in
     let tap_pressed = ref false in
+    let prompt = ref None in
+    let load path =
+      let tape =
+        match In_channel.with_open_bin path In_channel.input_all with
+        | exception Sys_error e -> Error e
+        | text -> Rk86.Tape.parse ~lenient text
+      in
+      match tape with
+      | Error e -> note := "load failed: " ^ e
+      | Ok t ->
+          ignore (L.load l ~image:(Rk86.Tape.image t) ~entry:t.start);
+          note := Printf.sprintf "loading %04X-%04X" t.start t.end_
+    in
+    (* whether the prompt took the event; a release still reaches the keys held before it *)
+    let editing (ev : Term.Parser.event) =
+      match (!prompt, ev) with
+      | None, _ | Some _, Key (Release, _) -> false
+      | Some text, _ ->
+          (match Prompt.feed text ev with
+          | Editing s ->
+              prompt := Some s;
+              note := "load: " ^ s ^ "_"
+          | Done path ->
+              prompt := None;
+              load path
+          | Cancelled ->
+              prompt := None;
+              note := "load: cancelled");
+          true
+    in
     let handle events =
       let km0 = Option.get !km in
       let km1, requests =
         List.fold_left
           (fun (k, acc) ev ->
-            let k, outs = Keymap.feed k ev in
+            let k, outs = if editing ev then (k, []) else Keymap.feed k ev in
             ( k,
               acc
               @ List.filter_map
@@ -184,7 +214,8 @@ module Make (E : Rk86_engine.Engine.S) = struct
                         None
                     | Command Reset -> Some Inject.Reset
                     | Command Load ->
-                        note := "load: not yet";
+                        prompt := Some "";
+                        note := "load: _";
                         None
                     | Command Speed ->
                         note := "speed: not yet";
@@ -272,7 +303,7 @@ module Make (E : Rk86_engine.Engine.S) = struct
               if !note <> "" then !note
               else match List.rev (L.notes l) with n :: _ -> Inject.note_to_string n | [] -> ""
             in
-            Printf.sprintf " %d.%d s  %s  Ctrl-] q quit, r reset, w save" (ms / 1000)
+            Printf.sprintf " %d.%d s  %s  Ctrl-] q quit, r reset, l load, w save" (ms / 1000)
               (ms mod 1000 / 100)
               last
           in

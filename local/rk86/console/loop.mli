@@ -40,6 +40,10 @@ module Make (E : Rk86_engine.Engine.S) : sig
   val request : t -> Inject.request -> unit
   (** Delivered at the end of the next round. *)
 
+  val load : t -> image:string -> entry:int -> string
+  (** A tape loaded into the running machine: the image becomes known to the engine, a [Load] and the
+      keys that launch [entry] are requested together, and the digest is given. *)
+
   val script : t -> at:int -> item -> unit
   (** Delivered at the boundary of clock [at], or the next one if it has passed. *)
 

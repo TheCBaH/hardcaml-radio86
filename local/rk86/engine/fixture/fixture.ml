@@ -39,6 +39,20 @@ let register image =
   image
 
 let program = register program
+
+(* a tape of the program at 0000 with its trailer, and the image it makes *)
+let tape =
+  let be16 n = String.init 2 (fun i -> Char.chr ((n lsr (8 * (1 - i))) land 0xff)) in
+  be16 0
+  ^ be16 (String.length program - 1)
+  ^ program ^ "\x00\xe6"
+  ^ be16 (Rk86.Tape.checksum program)
+
+let tape_image =
+  match Rk86.Tape.parse tape with
+  | Ok t -> register (Rk86.Tape.image t)
+  | Error e -> failwith ("Fixture.tape: " ^ e)
+
 let all_images () = List.of_seq (Hashtbl.to_seq_values known)
 
 let images ~sha256 =

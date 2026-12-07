@@ -17,6 +17,7 @@ module Make (E : Rk86_engine.Engine.S) = struct
     d : Decode.t;
     initial : string;
     images : sha256:string -> string;
+    loaded : (string, string) Hashtbl.t;
     mutable inj : Inject.t;
     mutable slice : int;
     adaptive : bool;
@@ -37,12 +38,17 @@ module Make (E : Rk86_engine.Engine.S) = struct
   let create ?(tier = Samples.Console) ?(watch = Rk86_observe.Observe.Watch.monitor) ?config
       ?(image = "") ?(images = Rk86_engine.Engine.no_images) ?(slice = 160_000) ?(adaptive = true)
       ?(budget_ns = 10_000_000) () =
+    let loaded = Hashtbl.create 4 in
+    let images ~sha256 =
+      match Hashtbl.find_opt loaded sha256 with Some c -> c | None -> images ~sha256
+    in
     let e = E.create ~tier ~watch ~images ~image () in
     {
       e;
       d = Decode.create ~image ~resolve:images (E.header e);
       initial = image;
       images;
+      loaded;
       inj = Inject.create ?config ();
       slice;
       adaptive;
@@ -65,6 +71,13 @@ module Make (E : Rk86_engine.Engine.S) = struct
   let set_slice t s = t.slice <- max 1 s
   let also t s = t.also <- s
   let request t r = t.pending <- t.pending @ [ r ]
+
+  let load t ~image ~entry =
+    let sha256 = Session.digest image in
+    Hashtbl.replace t.loaded sha256 image;
+    request t (Load { sha256; entry });
+    request t (Launch (Inject.launch_keys entry));
+    sha256
 
   let script t ~at item =
     t.scripted <- List.stable_sort (fun (a, _) (b, _) -> compare a b) (t.scripted @ [ (at, item) ])

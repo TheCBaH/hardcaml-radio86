@@ -214,7 +214,9 @@ let%expect_test "stamp_decoding" =
 
 (* every case file parses, and its keys are all of the keyboard *)
 let%expect_test "cases_parse" =
-  Sys.readdir "../cases" |> Array.to_list |> List.sort compare
+  Sys.readdir "../cases" |> Array.to_list
+  |> List.filter (fun f -> Filename.check_suffix f ".case")
+  |> List.sort compare
   |> List.iter (fun file ->
       let case =
         parse (In_channel.with_open_bin (Filename.concat "../cases" file) In_channel.input_all)
@@ -234,6 +236,8 @@ let%expect_test "cases_parse" =
     settle_after_late_write.case: 6 keys, 12 plan lines
     stamp_boot.case: 6 keys, 11 plan lines
     stamp_long.case: 6 keys, 11 plan lines
+    tetris1.case: 3 keys, 10 plan lines
+    xonix.case: 3 keys, 10 plan lines
     |}]
 
 (* the bitmaps of the cursor on and off, and the verdict on each way of getting them wrong *)

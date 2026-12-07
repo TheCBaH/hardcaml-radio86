@@ -1,0 +1,13 @@
+# XONIX.RK from the Emu80 distribution, run from address 0000 by the monitor's G: it waits for the
+# space key at 0543, through the monitor's getc, which is A, and the space bar that starts the game
+# is pressed a time after it. The game's variables show the response.
+tape thirdparty/emu80v4/dist/rk86/sdcard/GAMES/XONIX.RK b0686edfbd3b2c50245da0e371d80551331c7ee0acbfe72acaa1481713a5cb27
+entry 0000
+key G
+key 0
+key enter
+checkpoint fe63 1
+play space 300
+response 034b 1 1000-1001
+ranges 0000-07ff 76d0-7ff3
+attributes compare

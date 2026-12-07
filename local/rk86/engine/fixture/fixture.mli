@@ -13,6 +13,12 @@ val marker_addr : int
 val program : string
 val program_sha : string
 
+val tape : string
+(** A tape file of {!program} at 0000, with its trailer. *)
+
+val tape_image : string
+(** The 32 KiB image of {!tape}, known to {!images}. *)
+
 val register : string -> string
 (** Makes an image known to {!images}, and gives it back. *)
 

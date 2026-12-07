@@ -4,8 +4,12 @@
   (deps
    boot-writes.expected
    (glob_files ../cases/*.case)
+   (glob_files ../cases/test/*.case)
    ../gen/gen_roms.exe
    %{project_root}/thirdparty/emu80v4/dist/rk86/rk86.rom
+   %{project_root}/PROVENANCE.md
+   (glob_files
+    %{project_root}/thirdparty/emu80v4/dist/rk86/sdcard/GAMES/{TETRIS1,XONIX,XONIX-S,TETR2,TETRIS4,XONIX1,KLAD,PITON}.RK)
    %{project_root}/thirdparty/emu80v4/dist/rk86/sgr.bin))
  (preprocess
   (pps ppx_expect ppx_hardcaml))
@@ -23,6 +27,8 @@
 
 (cram
  (deps
+  %{project_root}/local/scripts/rk86-compare.sh
+  %{project_root}/local/scripts/rk86-mame.sh
   %{project_root}/local/scripts/rom-scan.sh
   %{project_root}/local/scripts/stage-uploads.sh
   %{project_root}/local/scripts/summary-check.sh

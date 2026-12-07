@@ -1,0 +1,13 @@
+# TETRIS1.RK from the Emu80 distribution, run from address 0000 by the monitor's G, as a user does:
+# the game waits for a class of play (a key from 1 to 8) at 03B1, which is A, and the 1 key that
+# starts a piece falling is pressed a time after it. The game's variables show the response.
+tape thirdparty/emu80v4/dist/rk86/sdcard/GAMES/TETRIS1.RK ee3273b7e83d57245942fb29f566c383f8893b61115115e4dcd0099a40c5f8f6
+entry 0000
+key G
+key 0
+key enter
+checkpoint fe63 1
+play 1 300
+response fe01 100 0018-001a
+ranges 0000-04ff 76d0-7ff3
+attributes compare

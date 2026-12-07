@@ -494,6 +494,63 @@ module Make (E : Rk86_engine.Engine.S) = struct
         check "the matrix is clear" (clear h))
       ()
 
+  let marker_shown h =
+    match L.ram (H.loop h) with
+    | Some ram ->
+        String.init (String.length Fixture.marker) (fun k ->
+            Char.chr (ram (Fixture.marker_addr + k)))
+        = Fixture.marker
+    | None -> true
+
+  (* the three launch keys are taken, and the program has had time to run *)
+  let launched h =
+    n_accepted h = 3
+    && idle h
+    && match List.rev (H.accepted h) with (c, _, _) :: _ -> H.cycle h >= c + 200_000 | [] -> false
+
+  let loads h =
+    List.filter
+      (fun (l : Session.line) -> match l.action with Load _ -> true | _ -> false)
+      (H.actions h)
+
+  (* a tape as the machine's initial image (rk86_console --load): the keys that start it are the only
+     lines, and a replay needs the header's image and those lines alone *)
+  let startup_tape () =
+    let image = Fixture.tape_image in
+    scenario ~image ~name:"a tape as the initial image"
+      ~setup:(fun h -> List.iter (fun k -> at h 0 (Tap k)) (Inject.launch_keys 0))
+      ~until:launched
+      ~verify:(fun h ->
+        let s = L.session (H.loop h) in
+        check "the header names the image" (s.header.image = Session.digest image);
+        check "no load line" (loads h = []);
+        check "a press and a release for each of G, 0 and Enter" (List.length (key_lines h) = 6);
+        check "the program ran" (marker_shown h);
+        check "the image is in the bundle" (List.mem image (L.images (H.loop h))))
+      ()
+
+  (* the same tape loaded into the running machine (Ctrl-] l): a timed load, then the launch keys *)
+  let session_tape () =
+    let image = Fixture.tape_image in
+    let c = Lazy.force ready + 150_000 in
+    let release = c + Session.load_clocks + Session.reset_clocks in
+    scenario ~name:"a tape loaded in the session" ~extra:[ c; release ]
+      ~setup:(fun h ->
+        at h c (Load { sha256 = Session.digest image; entry = 0 });
+        at h c (Launch (Inject.launch_keys 0)))
+      ~until:launched
+      ~verify:(fun h ->
+        check "one load, at its clock"
+          (List.map (fun (l : Session.line) -> l.cycle) (loads h) = [ c ]);
+        check "Load_done is at the release"
+          (List.mem (Printf.sprintf "%d load done" release) (markers h));
+        check "the launch keys follow the release"
+          (List.length (key_lines h) = 6
+          && List.for_all (fun (cy, _, _) -> cy > release) (key_lines h));
+        check "the program ran" (marker_shown h);
+        check "the image is in the bundle" (List.mem image (L.images (H.loop h))))
+      ()
+
   (* the logs and the hand-written ones the parser must reject *)
   let hand_written () =
     let header =
@@ -533,5 +590,7 @@ module Make (E : Rk86_engine.Engine.S) = struct
         ("a game press asked for in the middle of a slice", mid_slice_game);
         ("a deadline reached through an empty batch", empty_batch);
         ("a deadline, a request and a fetch on the last clock", three_way);
+        ("a tape as the initial image", startup_tape);
+        ("a tape loaded in the session", session_tape);
       ]
 end

@@ -19,12 +19,28 @@
                                 from the checkpoint on, not after the checkpoint and the last key
      stamp <k>                  the stamp of the screen that shows, where no key is held until one
 
+   A game case adds to them (the sequence of {!Game}):
+
+     tape <path> <sha256>       the image: the tape at <path> (from the repository, read at run time,
+                                never committed), which must have that digest, over the fill
+     ranges <aaaa>-<bbbb> ...   the RAM the machines must agree on at the checkpoint, in place of the
+                                monitor's
+     attributes compare         the screens are compared with reverse video told apart, not plain
+     checkpoint <aaaa> <n>      RAM is compared at the <n>th fetch there after the program is entered
+                                and the last key is up
+     play <key|none> <ms>       <ms> after that, the key gameplay starts with is pressed, or nothing is
+     response <aaaa> <n> <cccc>-<dddd>
+                                the program has reacted by the <n>th fetch of <aaaa> after the press:
+                                that RAM differs from the checkpoint's
+
    The first key goes down a gap after the monitor first waits for one. *)
 
 type checkpoint = Prompt | Fetch of int
 type cutoff = Release | Write of int
 type hold = Clocks of int | Stamp of { count : int; delay : int }  (** CPU clocks *)
 type key = { name : string; hold : hold }
+type play = { play_key : string option; play_after : int  (** CPU clocks *) }
+type response = { addr : int; hit : int; range : int * int }
 
 type t = {
   fill : int;
@@ -33,9 +49,15 @@ type t = {
   breakpoint : int option;
   keys : key list;
   checkpoint : checkpoint;
+  hits : int;  (** the checkpoint's fetch that counts, from 1 *)
   expect : (int * string) list;
   cutoff : cutoff;
   stamp : int option;
+  tape : (string * string) option;  (** path, SHA-256 *)
+  ranges : (int * int) list option;
+  attributes : bool;
+  play : play option;
+  response : response option;
 }
 
 (* 16 MHz / 9 *)
@@ -58,6 +80,21 @@ let bytes addr = function
       let s = String.of_seq (Seq.map (fun b -> Char.chr (hex ~max:0xff b)) (List.to_seq l)) in
       if addr + String.length s > Ram.words then failwith "bytes beyond the RAM";
       (addr, s)
+
+let range s =
+  match String.split_on_char '-' s with
+  | [ a; b ] ->
+      let a = hex ~max:(Ram.words - 1) a and b = hex ~max:(Ram.words - 1) b in
+      if a > b then failwith (Printf.sprintf "%S is a range backwards" s);
+      (a, b)
+  | _ -> failwith (Printf.sprintf "%S is not a range aaaa-bbbb" s)
+
+let sha256 s =
+  if
+    String.length s = 64
+    && String.for_all (fun c -> (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) s
+  then s
+  else failwith "a SHA-256 is 64 lowercase hex digits"
 
 (* [loads], [expect] and [keys] newest first *)
 let statement c = function
@@ -86,6 +123,26 @@ let statement c = function
       | _ -> failwith "a stamp is 2 to 255")
   | [ "checkpoint"; "prompt" ] -> { c with checkpoint = Prompt }
   | [ "checkpoint"; a ] -> { c with checkpoint = Fetch (hex ~max:0xffff a) }
+  | [ "checkpoint"; a; n ] -> (
+      match int_of_string_opt n with
+      | Some n when n >= 1 && n <= 1_000_000 ->
+          { c with checkpoint = Fetch (hex ~max:0xffff a); hits = n }
+      | _ -> failwith "a checkpoint takes the fetch that counts, 1 to 1000000")
+  | [ "tape"; path; digest ] ->
+      if c.tape <> None then failwith "one tape";
+      { c with tape = Some (path, sha256 digest) }
+  | "ranges" :: (_ :: _ as l) -> { c with ranges = Some (List.map range l) }
+  | [ "attributes"; "compare" ] -> { c with attributes = true }
+  | [ "play"; key; ms ] ->
+      if key <> "none" && Keyboard.find key = None then failwith (Printf.sprintf "no key %S" key);
+      let play_after = milliseconds ms in
+      if play_after < clocks 60 then failwith "play waits at least 60 ms: three fields";
+      { c with play = Some { play_key = (if key = "none" then None else Some key); play_after } }
+  | [ "response"; a; n; r ] -> (
+      match int_of_string_opt n with
+      | Some hit when hit >= 1 && hit <= 1_000_000 ->
+          { c with response = Some { addr = hex ~max:0xffff a; hit; range = range r } }
+      | _ -> failwith "a response takes the fetch that counts, 1 to 1000000")
   | _ -> failwith "not a statement"
 
 let empty =
@@ -96,9 +153,15 @@ let empty =
     breakpoint = None;
     keys = [];
     checkpoint = Prompt;
+    hits = 1;
     expect = [];
     cutoff = Release;
     stamp = None;
+    tape = None;
+    ranges = None;
+    attributes = false;
+    play = None;
+    response = None;
   }
 
 (* an error names its line *)
@@ -119,6 +182,17 @@ let parse text =
       when List.exists (fun k -> match k.hold with Stamp _ -> true | Clocks _ -> false) earlier ->
         failwith "only the last key is held until a stamp"
     | _ -> ());
+    (match (c.play, c.response) with
+    | None, None -> ()
+    | Some _, Some _ ->
+        if
+          c.entry = None || c.keys = []
+          || match c.checkpoint with Fetch _ -> false | Prompt -> true
+        then failwith "a game case needs entry, keys and a checkpoint at an address";
+        if c.cutoff <> Release || c.stamp <> None || c.expect <> [] then
+          failwith "a game case has no cutoff, stamp or expect"
+    | _ -> failwith "play and response go together");
+    if c.hits <> 1 && c.response = None then failwith "a checkpoint of several fetches is a game's";
     Ok { c with loads = List.rev c.loads; expect = List.rev c.expect; keys = List.rev c.keys }
   with Failure e -> Error e
 
@@ -129,9 +203,38 @@ let stamp c =
   | None, { hold = Stamp { count; _ }; _ } :: _ -> Some count
   | None, _ -> None
 
-(** The RAM image the run starts from: the whole RAM, a later load over an earlier one. *)
+(* the path of a repository file, found from the working directory upwards: a run starts in the
+   repository, a test in its copy of it under _build *)
+let locate path =
+  let rec up dir n =
+    let f = Filename.concat dir path in
+    if Sys.file_exists f then Some f
+    else if n = 0 || Filename.dirname dir = dir then None
+    else up (Filename.dirname dir) (n - 1)
+  in
+  up (Sys.getcwd ()) 8
+
+(** The tape of a [tape] statement: read at run time, of the digest the case names. Raises [Failure]. *)
+let tape_of (path, digest) =
+  match locate path with
+  | None -> failwith (Printf.sprintf "tape %s: no such file" path)
+  | Some file -> (
+      let bytes = In_channel.with_open_bin file In_channel.input_all in
+      if I8080_trace.Sha256.hex bytes <> digest then
+        failwith (Printf.sprintf "tape %s: its SHA-256 is not the case's" path);
+      match Tape.parse bytes with
+      | Ok t -> t
+      | Error e -> failwith (Printf.sprintf "tape %s: %s" path e))
+
+(** The RAM image the run starts from: the whole RAM, the tape over the fill, a later load over an
+    earlier one. Raises [Failure] for a tape that is missing, of another digest or invalid. *)
 let image c =
   let ram = Bytes.make Ram.words (Char.chr c.fill) in
+  Option.iter
+    (fun tape ->
+      let t = tape_of tape in
+      Bytes.blit_string t.Tape.payload 0 ram t.start (String.length t.payload))
+    c.tape;
   List.iter (fun (a, s) -> Bytes.blit_string s 0 ram a (String.length s)) c.loads;
   Bytes.to_string ram
 

@@ -393,14 +393,27 @@ let compare_case case mame_dir rtl_dir out =
     with Sys_error _ -> None
   in
   let text dir ext = Option.value ~default:"" (read dir ext) in
-  let mame =
-    Rk86.Compare.mame_side ~lines:(text mame_dir ".lines") ~ram:(text mame_dir ".ram")
-      ~sel:(read mame_dir ".pix.sel") ~prev:(read mame_dir ".pix.prev")
-  and rtl =
-    Rk86.Compare.rtl_side ~lines:(text rtl_dir ".rtl.lines") ~ram:(text rtl_dir ".rtl.ram")
-      ~sel:(read rtl_dir ".rtl.sel") ~prev:(read rtl_dir ".rtl.prev")
+  let r =
+    if case.response <> None then
+      Rk86.Compare.run_game ~case
+        ~mame:
+          (Rk86.Compare.mame_game_side ~lines:(text mame_dir ".lines") ~ram:(text mame_dir ".ram")
+             ~resp_ram:(text mame_dir ".response.ram") ~sel:(read mame_dir ".pix.sel"))
+        ~rtl:
+          (Rk86.Compare.rtl_game_side ~lines:(text rtl_dir ".rtl.lines")
+             ~ram:(text rtl_dir ".rtl.ram")
+             ~resp_ram:(text rtl_dir ".rtl.response.ram")
+             ~sel:(read rtl_dir ".rtl.sel") ~rev:(read rtl_dir ".rtl.rev"))
+    else
+      let mame =
+        Rk86.Compare.mame_side ~lines:(text mame_dir ".lines") ~ram:(text mame_dir ".ram")
+          ~sel:(read mame_dir ".pix.sel") ~prev:(read mame_dir ".pix.prev")
+      and rtl =
+        Rk86.Compare.rtl_side ~lines:(text rtl_dir ".rtl.lines") ~ram:(text rtl_dir ".rtl.ram")
+          ~sel:(read rtl_dir ".rtl.sel") ~prev:(read rtl_dir ".rtl.prev")
+      in
+      Rk86.Compare.run ~case ~mame ~rtl
   in
-  let r = Rk86.Compare.run ~case ~mame ~rtl in
   List.iter
     (fun (c : Rk86.Mame.check) ->
       match c.verdict with
@@ -420,7 +433,8 @@ let compare_case case mame_dir rtl_dir out =
           ( "failed_checks",
             List.length
               (List.filter (fun (c : Rk86.Mame.check) -> Result.is_error c.verdict) r.checks) );
-        ];
+        ]
+        @ r.counts;
       matched;
       ranges = List.map (fun (first, last) -> { Rk86_summary.first; last }) r.differences;
     }
@@ -440,6 +454,43 @@ let compare_cmd =
       $ Arg.(required & opt (some dir) None & info [ "mame" ] ~docv:"DIR" ~doc:"MAME's files.")
       $ Arg.(required & opt (some dir) None & info [ "rtl" ] ~docv:"DIR" ~doc:"The RTL's files.")
       $ Arg.(value & opt string "out" & info [ "out" ] ~docv:"OUT" ~doc:"The output directory."))
+
+(* what the RTL's run of a game case shows of the response: status 0 seen, 1 a valid capture with no
+   change, 2 no evidence *)
+let response_case case rtl_dir =
+  let name = Filename.remove_extension (Filename.basename case) in
+  let case =
+    match Rk86.Case.parse (In_channel.with_open_bin case In_channel.input_all) with
+    | Ok c -> c
+    | Error e -> die "%s: %s" case e
+  in
+  let text ext =
+    try In_channel.with_open_bin (Filename.concat rtl_dir (name ^ ext)) In_channel.input_all
+    with Sys_error _ -> ""
+  in
+  match
+    Rk86.Compare.rtl_response ~case ~lines:(text ".rtl.lines") ~ram:(text ".rtl.ram")
+      ~resp_ram:(text ".rtl.response.ram")
+  with
+  | Rk86.Compare.Seen n -> Printf.printf "%s: response seen, %d bytes changed\n" name n
+  | Unseen ->
+      Printf.printf "%s: no response\n" name;
+      exit 1
+  | Invalid e ->
+      Printf.printf "%s: no evidence: %s\n" name e;
+      exit 2
+
+let response_cmd =
+  Cmd.v
+    (Cmd.info "response"
+       ~doc:
+         "Whether the RTL's run of a game case (rk86_run reference) shows the program's response. \
+          Status 0: the response range changed between the two snapshots; 1: the run is valid and \
+          it did not; 2: the run is no evidence.")
+    Term.(
+      const response_case
+      $ Arg.(required & pos 0 (some file) None & info [] ~docv:"CASE")
+      $ Arg.(required & pos 1 (some dir) None & info [] ~docv:"RTL" ~doc:"The RTL's files."))
 
 (* the verdict of a lockstep: counts, and where a divergence is; the monitor's bytes stay out *)
 let lockstep binding trace ram () =
@@ -496,6 +547,7 @@ let () =
             parity_cmd;
             preload_cmd;
             compare_cmd;
+            response_cmd;
             lockstep_cmd;
             bindings_cmd;
           ]))

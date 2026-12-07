@@ -15,7 +15,10 @@ let () =
   | [ _; "--actions" ] ->
       Actions.schedule ();
       Actions.idle ();
-      Actions.launch ()
+      Actions.launch ();
+      Actions.tape_over_nonzero ()
+  | [ _; "--tape" ] -> Actions.tape_over_nonzero ()
+  | [ _; "--oracle" ] -> Oracle.run ()
   | [ _; "--measure" ] -> Console.measure ()
   | [ _; "--console" ] -> Console.run ()
   | [ _; "--console"; only ] -> Console.run ~only ()
@@ -32,6 +35,7 @@ let () =
       Actions.schedule ();
       Actions.idle ();
       Actions.launch ();
+      Actions.tape_over_nonzero ();
       Console.run ();
       Throughput.run ~out:(Out_root.resolve ()) ~summary_check ~checker
   | _ ->

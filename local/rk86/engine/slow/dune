@@ -12,6 +12,7 @@
   rk86_engine_fixture
   rk86_engine_verilator
   rk86_console_machine
+  rk86_console_lib
   rk86_live
   rk86_summary
   hardcaml

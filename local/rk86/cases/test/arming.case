@@ -1,0 +1,19 @@
+# The arming of a game case, on a program of our own: a loop that counts its passes in 1000-1001, from
+# its entry at once. The launch Enter is held 300 ms, so the checkpoint is fetched thousands of times
+# before it is up; A is the fifth fetch after the release, and the counter it holds is the passes
+# before it: the ignored hits and four more. Nothing is pressed afterwards, and the response is the
+# counter running on.
+#
+#   0100 lxi h,0000   0103 inx h   0104 shld 1000   0107 jmp 0103
+fill 00
+load 0100 21 00 00 23 22 00 10 c3 03 01
+entry 0100
+key G
+key 1
+key 0
+key 0
+key enter 300
+checkpoint 0103 5
+play none 100
+response 0103 3 1000-1001
+ranges 0100-0109

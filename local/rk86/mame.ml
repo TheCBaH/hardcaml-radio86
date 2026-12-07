@@ -9,7 +9,15 @@
                                                       next press, in CPU clocks
      press <name> <line> <mask> <down> <hold>         <down> in CPU clocks after the monitor first
      press <name> <line> <mask> <down> stamp <k> <n>  waits for a key; its ioport field is
-                                                      LINE<line> and <mask> *)
+                                                      LINE<line> and <mask>
+
+   A game case (its [response]) adds the sequence of {!Game}:
+
+     game <entry> <hits>                              the program's entry, and the checkpoint's fetch
+                                                      that is A
+     response <aaaa> <hits>                           the fetch that is B
+     play none <after>                                after A, <after> CPU clocks, nothing is pressed
+     play <name> <line> <mask> <after> <hold>         or that key is, for <hold> CPU clocks at least *)
 
 let field name =
   match Keyboard.find name with
@@ -29,11 +37,22 @@ let plan ~name ~ram (c : Case.t) =
     (next, Printf.sprintf "press %s %d %d %d %s\n" k.name line mask down hold)
   in
   let _, presses = List.fold_left_map press 0 c.keys in
-  Printf.sprintf "case %s\nram %s\ngap %d\ncheckpoint %s\n%s%s%s" name ram Keyboard.gap
+  let game =
+    match (c.entry, c.play, c.response) with
+    | Some entry, Some p, Some r ->
+        Printf.sprintf "game %04x %d\nresponse %04x %d\n%s" entry c.hits r.addr r.hit
+          (match p.play_key with
+          | None -> Printf.sprintf "play none %d\n" p.play_after
+          | Some k ->
+              let line, mask = field k in
+              Printf.sprintf "play %s %d %d %d %d\n" k line mask p.play_after Keyboard.hold)
+    | _ -> ""
+  in
+  Printf.sprintf "case %s\nram %s\ngap %d\ncheckpoint %s\n%s%s%s%s" name ram Keyboard.gap
     (match c.checkpoint with Prompt -> "prompt" | Fetch a -> Printf.sprintf "%04x" a)
     (match c.cutoff with Release -> "" | Write a -> Printf.sprintf "cutoff write %04x\n" a)
     (match Case.stamp c with Some k -> Printf.sprintf "stamp %d\n" k | None -> "")
-    (String.concat "" presses)
+    (String.concat "" presses) game
 
 (* What MAME's run of a case leaves: <case>.lines, from rk86.lua, <case>.ram, the RAM at the
    checkpoint, and <case>.pix.sel and .pix.prev, the field that follows the retrace of the selected
@@ -161,6 +180,31 @@ let grid ?cursor pixels =
     done
   done;
   g
+
+(** The glyphs of a bitmap with reverse video told apart, cell by cell: for each, the (class, reversed)
+    pairs it can be. The underline line is masked in the cells and in the templates, so the cursor and
+    underline attribute do not matter, and a blank reversed cell can be a full block alike. *)
+let attribute_grid pixels =
+  let classes = Glyph.classes ~params in
+  let masked dots =
+    let dots = Array.copy dots in
+    dots.(underline) <- 0;
+    dots
+  in
+  let table = Hashtbl.create 512 in
+  List.iter
+    (fun code ->
+      List.iter
+        (fun rvv ->
+          let key = masked (Glyph.render ~params ~rvv code) in
+          let known = Option.value ~default:[] (Hashtbl.find_opt table key) in
+          if not (List.mem (classes.(code), rvv) known) then
+            Hashtbl.replace table key ((classes.(code), rvv) :: known))
+        [ false; true ])
+    (List.init 128 Fun.id);
+  Array.init (Grid.columns * Grid.rows) (fun k ->
+      let cell = masked (cell_dots pixels ~column:(k mod Grid.columns) ~row:(k / Grid.columns)) in
+      Option.value ~default:[] (Hashtbl.find_opt table cell))
 
 let hex_digits = List.init 16 (fun i -> Char.code "0123456789ABCDEF".[i])
 
@@ -445,6 +489,51 @@ let check ~(case : Case.t) ~events ~ram ~sel ~prev ~alt =
   in
   (run :: markers) @ ram_checks @ (geometry :: prompt_row) @ grids @ phases @ (after_cutoff :: held)
   @ stamp_checks @ late
+
+(** What MAME's run of a game case ({!Case.t}'s [response]) left: its sequence ({!Game}) and its two
+    snapshots, and the glyphs of the screen shown at A. *)
+let check_game ~(case : Case.t) ~events ~text ~ram ~resp_ram ~sel ~resp =
+  let c name verdict = { name; verdict } in
+  let ok b msg = if b then Ok () else Error msg in
+  let marks name =
+    List.length (List.filter (function Mark (n, _) -> n = name | _ -> false) events)
+  in
+  let g = Game.parse text in
+  let geometry = List.find_map (function Geometry g -> Some g | _ -> None) events in
+  let tolerance =
+    match geometry with Some g -> int_of_float (Float.ceil (g.frame *. clock)) | None -> 0
+  in
+  let size p = match p with Some p -> String.length p = width * height * 4 | None -> false in
+  let cursor = if String.length ram = Ram.words then cursor_cell ram else None in
+  [
+    c "run"
+      (match
+         ( List.exists (function Done "ok" -> true | _ -> false) events,
+           List.find_map (function Timeout w -> Some w | _ -> None) events )
+       with
+      | _, Some w -> Error ("timed out waiting for " ^ w)
+      | true, None -> Ok ()
+      | false, None -> Error "did not finish");
+    c "f836_mark" (ok (marks "f836" = 1) "not one f836 mark");
+    c "ram_sizes"
+      (ok
+         (String.length ram = Ram.words && String.length resp_ram = Ram.words)
+         "a snapshot is not 32 KiB");
+    c "geometry"
+      (match geometry with
+      | Some { width = w; height = h; _ } when w = width && h = height ->
+          ok (size sel && size resp) "no bitmap of the screen's size"
+      | _ -> Error "not the programmed geometry");
+    c "glyphs_matched"
+      (match sel with
+      | Some pixels when size sel ->
+          let n = ref 0 in
+          Array.iter (fun v -> if v = Grid.unmatched then incr n) (grid ?cursor pixels);
+          ok (!n = 0) (Printf.sprintf "%d cells of no glyph" !n)
+      | _ -> Error "no bitmap");
+    c "domain" (ok (g.domain = Some Game.Cpu) "the log is not in CPU clocks");
+  ]
+  @ List.map (fun (n, r) -> c n r) (Game.checks ~case ~tolerance g)
 
 let check_codec =
   Jsont.Object.map ~kind:"check" (fun name ok detail ->

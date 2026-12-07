@@ -12,7 +12,8 @@
   test_parser
   test_keymap
   test_render
-  test_glyphs)
+  test_glyphs
+  test_prompt)
  (inline_tests)
  (preprocess
   (pps ppx_expect))
@@ -75,7 +76,12 @@
   (deps ../../../bin/rk86_console.exe))
  (preprocess
   (pps ppx_expect))
- (libraries rk86_console_term_test rk86_engine rk86_summary unix))
+ (libraries
+  rk86_console_term_test
+  rk86_engine
+  rk86_engine_fixture
+  rk86_summary
+  unix))
 
 (library
  (name rk86_console_term_test)
@@ -126,7 +132,7 @@
  (libraries rk86 rk86_observe i8080_trace unix))
 
 (cram
- (applies_to headless_boot headless_go_break headless)
+ (applies_to headless_boot headless_go_break headless headless_load)
  (deps
   %{project_root}/local/bin/rk86_console.exe
   headless_gate.exe

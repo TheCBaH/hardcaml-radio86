@@ -1,7 +1,7 @@
 (library
  (name rk86)
  (public_name hardcaml-radio86.rk86)
- (libraries hardcaml i8080_rtl jsont jsont.bytesrw)
+ (libraries hardcaml i8080_rtl i8080_trace jsont jsont.bytesrw)
  (preprocess
   (pps ppx_hardcaml)))
 

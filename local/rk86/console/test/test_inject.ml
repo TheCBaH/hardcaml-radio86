@@ -368,3 +368,39 @@ let%expect_test "two_keys_at_a_boundary" =
     @1401 accepted B at fe6a
       [releasing, 0 queued, sent none, deadline 4001401]
     |}]
+
+let%expect_test "launch_keys" =
+  List.iter
+    (fun e -> print_endline (String.concat " " (List.map Inject.name (Inject.launch_keys e))))
+    [ 0; 0x1; 0xabcd; 0x7fff ];
+  [%expect {|
+    G 0 enter
+    G 1 enter
+    G A B C D enter
+    G 7 F F F enter
+    |}]
+
+let%expect_test "launch_follows_a_load" =
+  let load = Inject.Load { sha256 = Session.digest "x"; entry = 0x100 } in
+  let launch = Inject.Launch (Inject.launch_keys 0x100) in
+  (* a taken load: its keys wait for the monitor and are typed after the window *)
+  let s = boot () in
+  at s ~requests:[ load; launch ] 2000;
+  state s;
+  at s ~events:[ reset 2000; release 34772; fetch 40000 getc ] 40001;
+  state s;
+  (* a refused load leaves the monitor alone *)
+  let s = boot () in
+  at s ~requests:[ Inject.Reset ] 2000;
+  at s ~requests:[ load; launch ] 2002;
+  state s;
+  [%expect
+    {|
+    @2000 load 100
+      [booting, 5 queued, sent none, deadline 16034772]
+    @40001 keys G
+      [pressed, 4 queued, sent G, deadline 4040001]
+    @2000 reset
+    @2002 refused: reset or load at 2002 inside the RESET window [2000, 2004]
+      [booting, 0 queued, sent none, deadline 16002004]
+    |}]

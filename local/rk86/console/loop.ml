@@ -1,0 +1,195 @@
+module Events = Rk86_observe.Events
+module Analysis = Rk86_observe.Analysis
+module Samples = Rk86_observe.Samples
+module Session = Rk86_engine.Session
+module Stop = Rk86_engine.Stop
+module Decode = Rk86_engine.Decode
+
+type item = Request of Inject.request | Action of Session.action
+
+let now_ns () = int_of_float (Unix.gettimeofday () *. 1e9)
+let min_slice = 1_000
+let max_slice = 4_000_000
+
+module Make (E : Rk86_engine.Engine.S) = struct
+  type t = {
+    e : E.t;
+    d : Decode.t;
+    initial : string;
+    images : sha256:string -> string;
+    mutable inj : Inject.t;
+    mutable slice : int;
+    adaptive : bool;
+    budget_ns : int;
+    mutable also : Stop.t;
+    mutable pending : Inject.request list;  (** oldest first *)
+    mutable scripted : (int * item) list;  (** by clock *)
+    mutable lines : Session.line list;  (** newest first *)
+    mutable notes : Inject.note list;  (** newest first *)
+    mutable cells : Cells.t option;
+    mutable fresh : bool;
+    mutable frames : int;
+    mutable still : int;
+  }
+
+  type batch = { events : Events.t list; records : Analysis.record list; clocks : int; ns : int }
+
+  let create ?(tier = Samples.Console) ?(watch = Rk86_observe.Observe.Watch.monitor) ?config
+      ?(image = "") ?(images = Rk86_engine.Engine.no_images) ?(slice = 160_000) ?(adaptive = true)
+      ?(budget_ns = 10_000_000) () =
+    let e = E.create ~tier ~watch ~images ~image () in
+    {
+      e;
+      d = Decode.create ~image ~resolve:images (E.header e);
+      initial = image;
+      images;
+      inj = Inject.create ?config ();
+      slice;
+      adaptive;
+      budget_ns;
+      also = Stop.none;
+      pending = [];
+      scripted = [];
+      lines = [];
+      notes = [];
+      cells = None;
+      fresh = false;
+      frames = 0;
+      still = 0;
+    }
+
+  let cycle t = E.cycle t.e
+  let inject t = t.inj
+  let configure t config = t.inj <- Inject.with_config t.inj config
+  let slice t = t.slice
+  let set_slice t s = t.slice <- max 1 s
+  let also t s = t.also <- s
+  let request t r = t.pending <- t.pending @ [ r ]
+
+  let script t ~at item =
+    t.scripted <- List.stable_sort (fun (a, _) (b, _) -> compare a b) (t.scripted @ [ (at, item) ])
+
+  let apply t ~now action =
+    t.lines <- { Session.cycle = now; action } :: t.lines;
+    E.apply t.e action
+
+  (* the boundary at [now]: scripted items and requests that are due, with the batch's events *)
+  let deliver t ~now ~final ~events ~polled =
+    let due, later = List.partition (fun (c, _) -> c <= now) t.scripted in
+    t.scripted <- later;
+    let due = List.map snd due in
+    let requests =
+      t.pending @ polled @ List.filter_map (function Request r -> Some r | Action _ -> None) due
+    in
+    t.pending <- [];
+    List.iter
+      (function
+        | Action (Checkpoint _ as a) -> apply t ~now a
+        | Action a when not final -> apply t ~now a
+        | _ -> ())
+      due;
+    let inj, o = Inject.step ~final t.inj ~now ~events ~requests:(if final then [] else requests) in
+    t.inj <- inj;
+    t.notes <- List.rev_append o.notes t.notes;
+    List.iter (apply t ~now) o.actions
+
+  let bound t ~stop_at =
+    let now = cycle t in
+    let b = match stop_at with Some s -> min t.slice (s - now) | None -> t.slice in
+    let b = match Inject.next_deadline t.inj with Some d -> min b (d - now) | None -> b in
+    match t.scripted with (c, _) :: _ -> min b (c - now) | [] -> b
+
+  let stop_set t =
+    let i = Inject.stop t.inj in
+    Stop.of_list
+      (List.filter (fun k -> Stop.mem i k || Stop.mem t.also k) [ Stop.Watched_fetch; Ppi_read ])
+
+  let take_records t records =
+    List.iter
+      (function
+        | Analysis.Field f -> (
+            match Cells.of_frame f with
+            | Some c ->
+                t.cells <- Some c;
+                t.fresh <- true;
+                t.frames <- t.frames + 1
+            | None -> ())
+        | _ -> ())
+      records
+
+  let adapt t ~clocks ~ns =
+    if t.adaptive && clocks = t.slice && ns > 0 then begin
+      let target = t.slice * t.budget_ns / ns in
+      let target = min (2 * t.slice) (max (t.slice / 2) target) in
+      t.slice <- max min_slice (min max_slice target)
+    end
+
+  let round ?(poll = fun _ -> []) ?stop_at t =
+    let now = cycle t in
+    (match stop_at with Some s when now >= s -> invalid_arg "Loop.round: at the stop" | _ -> ());
+    let b = bound t ~stop_at in
+    (* two rounds in a row that run nothing would be a loop with no end *)
+    let b = if b <= 0 && t.still >= 2 then 1 else b in
+    if b <= 0 then begin
+      t.still <- t.still + 1;
+      deliver t ~now ~final:false ~events:[] ~polled:[];
+      { events = []; records = []; clocks = 0; ns = 0 }
+    end
+    else begin
+      t.still <- 0;
+      let start = now_ns () in
+      let data = E.run t.e ~clocks:b ~stop:(stop_set t) () in
+      let out =
+        match Decode.batch t.d data with Ok o -> o | Error m -> failwith ("decode: " ^ m)
+      in
+      let ns = now_ns () - start in
+      let end_ = cycle t in
+      let clocks = end_ - now in
+      take_records t out.records;
+      adapt t ~clocks ~ns;
+      let final = stop_at = Some end_ in
+      let polled = if final then [] else poll t in
+      deliver t ~now:end_ ~final ~events:out.events ~polled;
+      { events = out.events; records = out.records; clocks; ns }
+    end
+
+  let cells t = t.cells
+
+  let take_fresh t =
+    if t.fresh then begin
+      t.fresh <- false;
+      t.cells
+    end
+    else None
+
+  let frames t = t.frames
+  let notes t = List.rev t.notes
+  let lines t = List.rev t.lines
+
+  let stop_clock t =
+    let now = cycle t in
+    let acted (l : Session.line) =
+      l.cycle >= now && match l.action with Keys _ | Reset | Load _ -> true | _ -> false
+    in
+    if List.exists acted t.lines then now + 1 else now
+
+  let session t =
+    let header =
+      { Session.image = Session.digest t.initial; rom = Session.rom_identity; policy = "monitor" }
+    in
+    { Session.header; lines = lines t @ [ { cycle = stop_clock t; action = Stop } ] }
+
+  let initial t = t.initial
+  let ram t = E.ram t.e
+
+  let images t =
+    List.map
+      (fun d -> if d = Session.digest t.initial then t.initial else t.images ~sha256:d)
+      (Session.digests (session t))
+
+  let decoder t = t.d
+
+  let close t =
+    ignore (Decode.close t.d);
+    E.close t.e
+end

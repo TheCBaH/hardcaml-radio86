@@ -26,95 +26,51 @@ let text s =
       | c -> Inject.key (String.make 1 (Char.uppercase_ascii c)))
 
 module Make (E : Rk86_engine.Engine.S) = struct
+  module L = Loop.Make (E)
+
   type t = {
-    e : E.t;
-    d : Decode.t;
-    mutable inj : Inject.t;
+    l : L.t;
     mutable events : Events.t list;  (** newest first *)
     mutable records : Analysis.record list;
-    mutable notes : Inject.note list;
-    mutable lines : Session.line list;
-    mutable pending : Inject.request list;
-    mutable scripted : (int * Inject.request) list;  (** by clock *)
     mutable taken_bytes : (int * int) list;  (** at each fetch of [taken]: its clock, 7609 *)
     mutable batch_records : Analysis.record list;  (** of the last batch *)
-    mutable on_batch : t -> Events.t list -> unit;
   }
 
   let create ?(tier = Samples.Full) ?(watch = Rk86_observe.Observe.Watch.monitor) ?config
       ?(image = "") ?(images = Rk86_engine_fixture.Fixture.images) () =
-    let e = E.create ~tier ~watch ~images ~image () in
     {
-      e;
-      d = Decode.create ~image ~resolve:images (E.header e);
-      inj = Inject.create ?config ();
+      l = L.create ~tier ~watch ?config ~image ~images ~slice:250_000 ~adaptive:false ();
       events = [];
       records = [];
-      notes = [];
-      lines = [];
-      pending = [];
-      scripted = [];
       taken_bytes = [];
       batch_records = [];
-      on_batch = (fun _ _ -> ());
     }
 
-  let cycle t = E.cycle t.e
-  let phase t = Inject.phase t.inj
-  let configure t config = t.inj <- Inject.with_config t.inj config
-  let request t r = t.pending <- t.pending @ [ r ]
-
-  let script t ~at r =
-    t.scripted <- List.stable_sort (fun (a, _) (b, _) -> compare a b) (t.scripted @ [ (at, r) ])
-
+  let loop t = t.l
+  let cycle t = L.cycle t.l
+  let inject t = L.inject t.l
+  let phase t = Inject.phase (inject t)
+  let configure t config = L.configure t.l config
+  let request t r = L.request t.l r
+  let script t ~at r = L.script t.l ~at (Request r)
   let type_text t s = List.iter (fun k -> request t (Inject.Tap k)) (text s)
 
   (* one batch and one boundary; the events of the batch *)
   let advance ?(slice = 250_000) ?(also = Stop.none) t =
-    let now = cycle t in
-    let clocks =
-      let cap = function Some d -> max 1 (min slice (d - now)) | None -> slice in
-      cap
-        (List.fold_left
-           (fun m d ->
-             match (m, d) with Some a, Some b -> Some (min a b) | None, x | x, None -> x)
-           (Inject.next_deadline t.inj)
-           [ (match t.scripted with (c, _) :: _ -> Some c | [] -> None) ])
-    in
-    let stop =
-      let i = Inject.stop t.inj in
-      Stop.of_list
-        (List.filter (fun k -> Stop.mem i k || Stop.mem also k) [ Stop.Watched_fetch; Ppi_read ])
-    in
-    let batch = E.run t.e ~clocks ~stop () in
-    let out =
-      match Decode.batch t.d batch with Ok o -> o | Error m -> failwith ("decode: " ^ m)
-    in
-    t.events <- List.rev_append out.events t.events;
-    t.records <- List.rev_append out.records t.records;
-    t.batch_records <- out.records;
+    L.set_slice t.l slice;
+    L.also t.l also;
+    let b = L.round t.l in
+    t.events <- List.rev_append b.events t.events;
+    t.records <- List.rev_append b.records t.records;
+    t.batch_records <- b.records;
     List.iter
       (function
         | Events.Fetch { cycle; addr } when addr = taken ->
-            let b = Monitor.byte (Analysis.monitor (Decode.analysis t.d)) 0x7609 in
-            t.taken_bytes <- (cycle, Option.value b ~default:(-1)) :: t.taken_bytes
+            let byte = Monitor.byte (Analysis.monitor (Decode.analysis (L.decoder t.l))) 0x7609 in
+            t.taken_bytes <- (cycle, Option.value byte ~default:(-1)) :: t.taken_bytes
         | _ -> ())
-      out.events;
-    let now = cycle t in
-    t.on_batch t out.events;
-    let due, later = List.partition (fun (c, _) -> c <= now) t.scripted in
-    t.scripted <- later;
-    let requests = t.pending @ List.map snd due in
-    t.pending <- [];
-    let inj, o = Inject.step t.inj ~now ~events:out.events ~requests in
-    t.inj <- inj;
-    t.notes <- t.notes @ o.notes;
-    List.iter
-      (fun a ->
-        t.lines <- { Session.cycle = now; action = a } :: t.lines;
-        E.apply t.e a)
-      o.actions;
-    out.events
+      b.events;
+    b.events
 
   let run_until ?(limit = 20_000_000) ?slice ?also t pred =
     let stop_at = cycle t + limit in
@@ -137,15 +93,15 @@ module Make (E : Rk86_engine.Engine.S) = struct
       (function Events.Fetch { cycle; addr = a } when a = addr -> Some cycle | _ -> None)
       (events t)
 
-  let notes t = t.notes
+  let notes t = L.notes t.l
 
   let accepted t =
     List.filter_map
       (fun (n : Inject.note) ->
         match n.what with Accepted { key; by } -> Some (n.cycle, key, by) | _ -> None)
-      t.notes
+      (notes t)
 
-  let actions t = List.rev t.lines
+  let actions t = L.lines t.l
 
   (* the first Keys action that presses something, per press *)
   let presses t =
@@ -157,7 +113,7 @@ module Make (E : Rk86_engine.Engine.S) = struct
       (actions t)
 
   let taken_bytes t = List.rev t.taken_bytes
-  let monitor t = Analysis.monitor (Decode.analysis t.d)
+  let monitor t = Analysis.monitor (Decode.analysis (L.decoder t.l))
   let byte t a = Monitor.byte (monitor t) a
 
   let lines_typed t =
@@ -173,7 +129,7 @@ module Make (E : Rk86_engine.Engine.S) = struct
   let timeouts t =
     List.filter
       (fun (n : Inject.note) -> match n.what with Timeout _ -> true | _ -> false)
-      t.notes
+      (notes t)
 end
 
 module Cyclesim = Make (Rk86_engine.Cyclesim_engine)

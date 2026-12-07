@@ -1,3 +1,4 @@
+module Console_term = Rk86_console_lib.Term
 open Cmdliner
 module Out_root = Rk86_live.Out_root
 module Private = Rk86_engine.Private
@@ -70,9 +71,247 @@ let guarded ~out ~engine ~check_env ~print_out_root f =
         end
         else f ()
 
-let console out engine check_env print_out_root =
+let headless =
+  Arg.(
+    value & flag
+    & info [ "headless" ]
+        ~doc:"No terminal: run a session, or $(b,--clocks) clocks, and print a verdict.")
+
+let session_file =
+  Arg.(
+    value
+    & opt (some file) None
+    & info [ "session" ] ~docv:"FILE"
+        ~doc:"A session log to run, its images given with $(b,--image); $(b,--headless) only.")
+
+let bundle_dir =
+  Arg.(
+    value
+    & opt (some dir) None
+    & info [ "bundle" ] ~docv:"DIR" ~doc:"A session bundle to run; $(b,--headless) only.")
+
+let image_files =
+  Arg.(
+    value & opt_all file []
+    & info [ "image" ] ~docv:"FILE"
+        ~doc:
+          "An image of 32 KiB or less, loaded into the RAM before the machine starts (the first), \
+           and known by its digest to a session.")
+
+let frames_dir =
+  Arg.(
+    value
+    & opt (some string) None
+    & info [ "frames-dir" ] ~docv:"PRIVATE"
+        ~doc:"Where $(b,--headless) writes the screens, a directory under the private output tree.")
+
+let print_text =
+  Arg.(
+    value & flag
+    & info [ "print-text" ]
+        ~doc:"$(b,--headless) prints the last screen; refused when $(b,CI) is set.")
+
+let record =
+  Arg.(
+    value
+    & opt (some string) None
+    & info [ "record" ] ~docv:"DIR"
+        ~doc:
+          "Save the session as a bundle when it ends: a name under the private output tree, or a \
+           path.")
+
+let kitty =
+  Arg.(
+    value
+    & opt
+        (enum [ ("auto", Console_term.Kitty.Auto); ("on", On); ("off", Off) ])
+        Console_term.Kitty.Auto
+    & info [ "kitty" ] ~docv:"MODE"
+        ~doc:"The kitty keyboard protocol: $(b,auto), $(b,on) or $(b,off).")
+
+let measure =
+  Arg.(
+    value & flag
+    & info [ "measure" ]
+        ~doc:
+          "Measure the loop: input latency and whole-loop throughput, logged privately and \
+           summarised.")
+
+let typed =
+  Arg.(
+    value & opt_all string []
+    & info [ "type" ] ~docv:"TEXT"
+        ~doc:"Text typed to the monitor from the start; a newline is Enter.")
+
+let clocks_run =
+  Arg.(
+    value & opt int 16_000_000
+    & info [ "clocks" ] ~docv:"N" ~doc:"Master clocks to run from RESET when there is no session.")
+
+let read_file path = In_channel.with_open_bin path In_channel.input_all
+
+let image_table files =
+  let table = Hashtbl.create 4 in
+  List.iter
+    (fun f ->
+      let c = read_file f in
+      Hashtbl.replace table (Rk86_engine.Session.digest c) c)
+    files;
+  fun ~sha256 ->
+    match Hashtbl.find_opt table sha256 with
+    | Some c -> c
+    | None -> invalid_arg ("no image " ^ sha256)
+
+let with_failure f =
+  match f () with
+  | exception Private.Failed log ->
+      prerr_endline (Private.failure_line log);
+      1
+  | exception Unix.Unix_error (ENOTTY, _, _) ->
+      refuse "rk86_console: stdin is not a terminal (--headless runs without one)"
+  | code -> code
+
+let under_private ~out path =
+  let tree = Out_root.private_tree ?out () in
+  let abs = if Filename.is_relative path then Filename.concat (Sys.getcwd ()) path else path in
+  let parts = String.split_on_char '/' abs in
+  (not (List.mem ".." parts))
+  && String.length abs > String.length tree
+  && String.sub abs 0 (String.length tree + 1) = tree ^ "/"
+  || abs = tree
+
+let bundle_directory ~out name =
+  if String.contains name '/' then name
+  else Rk86_engine.Bundle.directory ~private_tree:(Out_root.private_tree ?out ()) ~name
+
+let key_of_text text =
+  let keys =
+    List.init (String.length text) (fun i ->
+        match text.[i] with
+        | '\n' -> Some (Rk86_console_lib.Inject.key "enter")
+        | c -> Rk86_console_lib.Keymap.key_of_char (Char.code c))
+  in
+  if List.mem None keys then None else Some (List.filter_map Fun.id keys)
+
+let write_summaries ~out ~engine m =
+  Rk86_console_lib.Driver.log_measure ~dir:(Out_root.private_directory ?out "measure") ~engine m;
+  match
+    Rk86_summary.write ~out:(Out_root.resolve ?out ()) (Rk86_console_lib.Driver.summary ~engine m)
+  with
+  | Ok () -> 0
+  | Error m -> refuse ("rk86_console: " ^ m)
+
+let console out engine headless session bundle images frames_dir print_text record kitty measure
+    typed clocks check_env print_out_root =
   guarded ~out ~engine ~check_env ~print_out_root (fun () ->
-      refuse "rk86_console: no interactive mode yet")
+      let (module E) = Option.get (engine_module engine) in
+      let module D = Rk86_console_lib.Driver.Make (E) in
+      let module L = Rk86_console_lib.Loop.Make (E) in
+      let name = name_of engine in
+      let save l ~dir = Rk86_engine.Bundle.save ~dir (L.session l) ~images:(L.images l) in
+      let finish l m =
+        let code =
+          match record with
+          | None -> 0
+          | Some r -> (
+              match save l ~dir:(bundle_directory ~out r) with
+              | Ok () -> 0
+              | Error e -> refuse ("rk86_console: " ^ e))
+        in
+        match m with Some m when code = 0 -> write_summaries ~out ~engine:name m | _ -> code
+      in
+      with_failure (fun () ->
+          if not headless then
+            begin if session <> None || bundle <> None || frames_dir <> None || print_text then
+              refuse
+                "rk86_console: --session, --bundle, --frames-dir and --print-text need --headless"
+            else
+              let image = match images with f :: _ -> read_file f | [] -> "" in
+              if native engine then
+                Printf.eprintf
+                  "rk86_console: starting the %s engine; a native build can take minutes\n%!" name;
+              let l = L.create ~image ~images:(image_table images) () in
+              List.iter
+                (fun t ->
+                  match key_of_text t with
+                  | Some keys -> List.iter (fun k -> L.request l (Tap k)) keys
+                  | None ->
+                      prerr_endline "rk86_console: --type has a character the RK86 cannot type")
+                typed;
+              let saved = ref 0 in
+              let on_save l =
+                incr saved;
+                let n = Printf.sprintf "console-%d-%d" (int_of_float (Unix.time ())) !saved in
+                match save l ~dir:(bundle_directory ~out n) with
+                | Ok () -> Ok n
+                | Error e -> Error e
+              in
+              let m = D.interactive ~kitty ~on_save l ~measuring:measure in
+              let code = finish l m in
+              Printf.printf "rk86_console: ended at %d ms of the machine\n" (L.cycle l / 16_000);
+              code
+            end
+          else if print_text && Sys.getenv_opt "CI" <> None then
+            refuse "rk86_console: --print-text is refused when CI is set"
+          else if match frames_dir with Some d -> not (under_private ~out d) | None -> false then
+            refuse "rk86_console: --frames-dir must be under the private output tree"
+          else
+            let loaded =
+              match (bundle, session) with
+              | Some _, Some _ -> Error "--session and --bundle are alternatives"
+              | Some dir, None -> Result.map Option.some (Rk86_engine.Bundle.open_ dir)
+              | None, Some file ->
+                  Result.map Option.some (Rk86_engine.Bundle.of_files ~session:file ~images)
+              | None, None -> Ok None
+            in
+            match loaded with
+            | Error e -> refuse ("rk86_console: " ^ e)
+            | Ok b ->
+                let image, resolve, lines =
+                  match b with
+                  | Some b ->
+                      let s = Rk86_engine.Bundle.session b in
+                      ( Rk86_engine.Bundle.resolve b ~sha256:s.header.image,
+                        Rk86_engine.Bundle.resolve b,
+                        s.lines )
+                  | None ->
+                      ( (match images with f :: _ -> read_file f | [] -> ""),
+                        image_table images,
+                        [] )
+                in
+                let l = L.create ~image ~images:resolve () in
+                let stop_at = ref clocks in
+                List.iter
+                  (fun ({ cycle; action } : Rk86_engine.Session.line) ->
+                    match action with
+                    | Stop -> stop_at := cycle
+                    | a -> L.script l ~at:cycle (Action a))
+                  lines;
+                let bad = ref false in
+                List.iter
+                  (fun t ->
+                    match key_of_text t with
+                    | Some keys -> List.iter (fun k -> L.request l (Tap k)) keys
+                    | None -> bad := true)
+                  typed;
+                if !bad then refuse "rk86_console: --type has a character the RK86 cannot type"
+                else
+                  let r = D.headless ?frames_dir l ~stop_at:!stop_at in
+                  Printf.printf
+                    "headless: %d clocks, %d frames, %d written, %d key lines, screen %s\n" r.cycle
+                    r.frames r.written
+                    (List.length
+                       (List.filter
+                          (fun (x : Rk86_engine.Session.line) ->
+                            match x.action with Keys _ -> true | _ -> false)
+                          (L.lines l)))
+                    (match r.last with
+                    | Some f -> Rk86_console_lib.Driver.screen_hash f
+                    | None -> "none");
+                  (match (print_text, r.last) with
+                  | true, Some f -> List.iter print_endline (Rk86_console_lib.Driver.screen_text f)
+                  | _ -> ());
+                  finish l (if measure then Some r.measure else None)))
 
 let tier =
   Arg.(
@@ -103,6 +342,33 @@ let bench out engine tier clocks check_env print_out_root =
           | Ok () -> 0
           | Error m -> refuse ("rk86_console: " ^ m)))
 
+let replay out engine tier session bundle images check_env print_out_root =
+  guarded ~out ~engine ~check_env ~print_out_root (fun () ->
+      let (module E) = Option.get (engine_module engine) in
+      let module D = Rk86_console_lib.Driver.Make (E) in
+      with_failure (fun () ->
+          let loaded =
+            match (bundle, session) with
+            | Some _, None -> Rk86_engine.Bundle.open_ (Option.get bundle)
+            | None, Some file -> Rk86_engine.Bundle.of_files ~session:file ~images
+            | _ -> Error "one of --session and --bundle"
+          in
+          match loaded with
+          | Error e -> refuse ("rk86_console: " ^ e)
+          | Ok b -> (
+              match D.replay ~tier b with
+              | Error e -> refuse ("rk86_console: " ^ e)
+              | Ok (end_, events, digest) ->
+                  Printf.printf "replay: ended at %d, %d events, sha256 %s\n" end_ events digest;
+                  0)))
+
+let replay_cmd =
+  Cmd.v
+    (Cmd.info "replay" ~doc:"A session log run exactly as logged, with no injector.")
+    Term.(
+      const replay $ out $ engine $ tier $ session_file $ bundle_dir $ image_files $ check_env
+      $ print_out_root)
+
 let bench_cmd =
   Cmd.v
     (Cmd.info "bench" ~doc:"The throughput of an engine from RESET, with its summary.")
@@ -112,6 +378,10 @@ let () =
   exit
     (Cmd.eval'
        (Cmd.group
-          ~default:Term.(const console $ out $ engine $ check_env $ print_out_root)
+          ~default:
+            Term.(
+              const console $ out $ engine $ headless $ session_file $ bundle_dir $ image_files
+              $ frames_dir $ print_text $ record $ kitty $ measure $ typed $ clocks_run $ check_env
+              $ print_out_root)
           (Cmd.info "rk86_console" ~doc:"The Radio-86RK in a terminal.")
-          [ bench_cmd ]))
+          [ bench_cmd; replay_cmd ]))

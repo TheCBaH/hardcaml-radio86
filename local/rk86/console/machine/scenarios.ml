@@ -41,7 +41,7 @@ module Make (E : Rk86_engine.Engine.S) = struct
         (String.concat "; " (List.map Inject.note_to_string (H.notes h)))
         (H.phase h)
 
-  let clear h = Inject.sent h.H.inj = (0L, 0)
+  let clear h = Inject.sent (H.inject h) = (0L, 0)
 
   (* the keys the monitor took, in order, with the byte it had in keyboard_repeat *)
   let took h = List.map snd (H.taken_bytes h)

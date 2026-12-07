@@ -4,7 +4,15 @@
 
 (library
  (name rk86_console_test)
- (modules unit test_inject test_game test_invariants)
+ (modules
+  unit
+  test_inject
+  test_game
+  test_invariants
+  test_parser
+  test_keymap
+  test_render
+  test_glyphs)
  (inline_tests)
  (preprocess
   (pps ppx_expect))
@@ -59,3 +67,68 @@
  (preprocess
   (pps ppx_expect))
  (libraries rk86_engine rk86_console_machine))
+
+(library
+ (name rk86_console_pty)
+ (modules test_console_pty)
+ (inline_tests
+  (deps ../../../bin/rk86_console.exe))
+ (preprocess
+  (pps ppx_expect))
+ (libraries rk86_console_term_test rk86_engine rk86_summary unix))
+
+(library
+ (name rk86_console_term_test)
+ (modules test_term pty)
+ (foreign_stubs
+  (language c)
+  (names pty_stubs))
+ (inline_tests
+  (deps term_child.exe))
+ (preprocess
+  (pps ppx_expect))
+ (libraries rk86_console_lib unix))
+
+(executable
+ (name term_child)
+ (modules term_child)
+ (libraries rk86_console_lib unix))
+
+(library
+ (name rk86_console_keymap_typing)
+ (modules test_keymap_typing)
+ (inline_tests)
+ (preprocess
+  (pps ppx_expect))
+ (libraries rk86_engine rk86_console_lib rk86_console_machine))
+
+(library
+ (name rk86_console_loop)
+ (modules test_loop)
+ (inline_tests)
+ (preprocess
+  (pps ppx_expect))
+ (libraries rk86_engine rk86_console_machine))
+
+(library
+ (name rk86_console_loop_reset)
+ (modules test_loop_reset)
+ (inline_tests)
+ (preprocess
+  (pps ppx_expect))
+ (libraries rk86_engine rk86_console_machine))
+
+; The screen gate and the command line through the binary
+
+(executable
+ (name headless_gate)
+ (modules headless_gate)
+ (libraries rk86 rk86_observe i8080_trace unix))
+
+(cram
+ (applies_to headless_boot headless_go_break headless)
+ (deps
+  %{project_root}/local/bin/rk86_console.exe
+  headless_gate.exe
+  ../../cases/boot.case
+  ../../cases/go_break.case))

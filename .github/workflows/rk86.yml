@@ -50,8 +50,6 @@ jobs:
           platform: linux/arm64
       - name: Reference cases on MAME and the RTL
         run: ${{ steps.container.outputs.exec }} make rk86-ref-test
-      - name: Native engines, parity and benchmark
-        run: ${{ steps.container.outputs.exec }} make rk86-engine-test
       # CI publishes the checked summaries, nothing else of out/
       - name: Check summaries
         id: summaries
@@ -62,5 +60,43 @@ jobs:
         uses: actions/upload-artifact@v5
         with:
           name: rk86-summary
+          path: out/rk86/summary/*.json
+          if-no-files-found: ignore
+  engines:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 120
+    steps:
+      - name: Free runner disk space
+        run: |
+          df -h / | tail -1
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          df -h / | tail -1
+      - uses: actions/checkout@v7
+        with:
+          submodules: true
+          persist-credentials: false
+      - name: Authenticate image cache
+        run: echo '${{ secrets.GITHUB_TOKEN }}' | docker login ghcr.io -u '${{ github.actor }}' --password-stdin
+      - name: Development container
+        uses: TheCBaH/devcontainer-action/devcontainer@v1
+        id: container
+        env:
+          OCAML_VERSION: '5.4.1'
+        with:
+          cli-version: '0.88.0'
+          post-create: 'false'
+          variant: '5.4.1'
+          platform: linux/arm64
+      - name: Native engines, parity and benchmark
+        run: ${{ steps.container.outputs.exec }} make rk86-engine-test
+      - name: Check summaries
+        id: summaries
+        if: always() && steps.container.outcome == 'success'
+        run: ${{ steps.container.outputs.exec }} local/scripts/summary-check.sh
+      - name: Summaries
+        if: always() && steps.summaries.outcome == 'success'
+        uses: actions/upload-artifact@v5
+        with:
+          name: rk86-engine-summary
           path: out/rk86/summary/*.json
           if-no-files-found: ignore

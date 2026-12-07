@@ -31,7 +31,7 @@ RK86_OUT and --out, which wins:
   made
 
 The binary alone, with TMPDIR set by hand outside the root, or not set, refuses a native backend and not
-Cyclesim:
+Cyclesim, the batched engine included:
 
   $ TMPDIR=/tmp $RK86_CONSOLE --engine c --check-env
   native engines need TMPDIR under <out>/rk86/private/tmp: start rk86_console through local/scripts/rk86-console.sh
@@ -43,6 +43,14 @@ Cyclesim:
   native engines need TMPDIR under <out>/rk86/private/tmp: start rk86_console through local/scripts/rk86-console.sh
   [2]
   $ $RK86_CONSOLE --engine cyclesim --check-env
+  rk86_console: environment ok
+
+bench takes the same options:
+
+  $ $RK86_CONSOLE bench --engine c --check-env
+  native engines need TMPDIR under <out>/rk86/private/tmp: start rk86_console through local/scripts/rk86-console.sh
+  [2]
+  $ $launcher bench --engine verilator --check-env
   rk86_console: environment ok
 
 A directory that does not exist is refused too, and the right one passes:

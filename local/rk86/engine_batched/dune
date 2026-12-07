@@ -1,0 +1,24 @@
+; The machine under Verilator with the sample stream produced in C++, one call per batch.
+
+(library
+ (name rk86_engine_batched)
+ (optional)
+ (libraries
+  rk86
+  rk86_observe
+  rk86_engine
+  hardcaml
+  ctypes
+  ctypes.foreign
+  unix))
+
+(rule
+ (targets stub_source.ml)
+ (deps %{project_root}/local/verilog/rk86_samples_stub.cpp)
+ (action
+  (with-stdout-to
+   stub_source.ml
+   (progn
+    (echo "let text = {stub|")
+    (cat %{project_root}/local/verilog/rk86_samples_stub.cpp)
+    (echo "|stub}\n")))))

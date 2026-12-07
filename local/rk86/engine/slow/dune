@@ -7,9 +7,11 @@
   rk86
   rk86_observe
   rk86_engine
+  rk86_engine_batched
   rk86_engine_c
   rk86_engine_verilator
   rk86_live
+  rk86_summary
   hardcaml
   unix))
 
@@ -18,7 +20,16 @@
  (deps
   (universe)
   %{project_root}/local/scripts/rom-scan.sh
+  %{project_root}/local/scripts/summary-check.sh
+  %{project_root}/observatory/rk86/summary/rk86_summary_check.exe
   %{project_root}/thirdparty/emu80v4/dist/rk86/rk86.rom
   %{project_root}/thirdparty/emu80v4/dist/rk86/sgr.bin)
  (action
-  (run ./engine_slow.exe --rom-scan %{dep:../../../scripts/rom-scan.sh})))
+  (run
+   ./engine_slow.exe
+   --rom-scan
+   %{dep:../../../scripts/rom-scan.sh}
+   --summary-check
+   %{dep:../../../scripts/summary-check.sh}
+   --checker
+   %{exe:../../../../observatory/rk86/summary/rk86_summary_check.exe})))

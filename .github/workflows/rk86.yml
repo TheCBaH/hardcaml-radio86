@@ -50,6 +50,8 @@ jobs:
           platform: linux/arm64
       - name: Reference cases on MAME and the RTL
         run: ${{ steps.container.outputs.exec }} make rk86-ref-test
+      - name: Native engines, parity and benchmark
+        run: ${{ steps.container.outputs.exec }} make rk86-engine-test
       # CI publishes the checked summaries, nothing else of out/
       - name: Check summaries
         id: summaries

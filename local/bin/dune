@@ -23,5 +23,16 @@
  (name rk86_console)
  (public_name rk86_console)
  (package hardcaml-radio86)
- (modules rk86_console)
- (libraries rk86_engine rk86_live cmdliner))
+ (modules rk86_console batched)
+ (libraries
+  rk86_engine
+  rk86_engine_c
+  rk86_engine_verilator
+  rk86_live
+  rk86_summary
+  cmdliner
+  (select
+   batched.ml
+   from
+   (rk86_engine_batched -> batched.present.ml)
+   (-> batched.absent.ml))))

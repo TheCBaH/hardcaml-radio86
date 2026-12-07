@@ -27,7 +27,8 @@ let make name (module E : Rk86_engine.Engine.S) ~tier =
 let cyclesim = ("cyclesim", (module Rk86_engine.Cyclesim_engine : Rk86_engine.Engine.S))
 let c = ("c", (module Rk86_engine_c : Rk86_engine.Engine.S))
 let verilator = ("verilator", (module Rk86_engine_verilator : Rk86_engine.Engine.S))
-let all = [ cyclesim; c; verilator ]
+let batched = ("batched", (module Rk86_engine_batched : Rk86_engine.Engine.S))
+let all = [ cyclesim; c; verilator; batched ]
 let create ~tier (name, m) = make name m ~tier
 
 (* the events of a batch *)

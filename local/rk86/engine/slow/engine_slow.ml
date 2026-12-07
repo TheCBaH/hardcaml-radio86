@@ -12,7 +12,7 @@ let die fmt =
 let () =
   match Array.to_list Sys.argv with
   | [ _; "--failing"; backend; work ] -> Failure.build backend work
-  | [ _; "--rom-scan"; rom_scan ] ->
+  | [ _; "--rom-scan"; rom_scan; "--summary-check"; summary_check; "--checker"; checker ] ->
       let private_tree = Out_root.private_tree () in
       (match Private.check_tmpdir ~private_tree with
       | Ok _ -> ()
@@ -20,5 +20,10 @@ let () =
       Failure.run ~private_tree ~rom_scan ~upload:(Filename.concat (Out_root.resolve ()) "upload");
       Constructors.run ();
       Parity.boundary ();
-      Parity.parity ()
-  | _ -> die "usage: engine_slow --rom-scan <rom-scan.sh>"
+      Parity.parity ();
+      Parity.stops ();
+      Throughput.run ~out:(Out_root.resolve ()) ~summary_check ~checker
+  | _ ->
+      die
+        "usage: engine_slow --rom-scan <rom-scan.sh> --summary-check <summary-check.sh> --checker \
+         <rk86_summary_check.exe>"

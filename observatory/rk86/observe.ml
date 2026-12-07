@@ -113,6 +113,20 @@ type video = {
   underrun : bool option;
 }
 
+let same_bool (a : bool option) (b : bool option) =
+  match (a, b) with Some x, Some y -> Bool.equal x y | None, None -> true | _ -> false
+
+let same_int (a : int option) (b : int option) =
+  match (a, b) with Some x, Some y -> Int.equal x y | None, None -> true | _ -> false
+
+(* equal but for the clock *)
+let same_dma (a : Events.dma) (b : Events.dma) =
+  same_bool a.drq b.drq && same_bool a.hrq b.hrq && same_bool a.hlda b.hlda
+  && same_int a.dack b.dack && same_bool a.tc b.tc
+
+let same_fill (a : Events.fill) (b : Events.fill) =
+  same_int a.buf b.buf && same_int a.field b.field && same_int a.row b.row
+
 (* the event of a PPI strobe in this master clock *)
 let ppi_events ~cycle (m : master) =
   let strobe write =
@@ -134,7 +148,7 @@ let ppi_events ~cycle (m : master) =
 (* the events of the CRTC in this master clock: its fill target where it changed, then its strobes *)
 let crtc_events ~cycle ~(last : Events.fill) (v : video) =
   let at = { v.at with cycle } and fill = { v.fill with cycle } in
-  let moved = { fill with cycle = last.cycle } <> last in
+  let moved = not (same_fill fill last) in
   let target = if moved then fill else last in
   let strobe s event =
     match s with
@@ -185,7 +199,7 @@ let step_with ~watching ~fetched ~cycle ~tick ~time st ((f : Frame.t), (m : mast
       }
   in
   let now = { Events.cycle; drq = v.drq; hrq = m.hrq; hlda = f.hlda; dack = m.dack; tc = m.tc } in
-  let changed = { now with cycle = st.handshake.cycle } <> st.handshake in
+  let changed = not (same_dma now st.handshake) in
   let handshake = if changed then now else st.handshake in
   let target, crtc = crtc_events ~cycle ~last:st.target v in
   let bouts =
@@ -247,18 +261,25 @@ let init snapshot =
 (* the frame and the roles of a record; a role the tier does not send takes the value of an idle
    machine, so it reports nothing *)
 let of_record (h : Samples.header) =
+  let index name = List.find_index (fun (n, _) -> n = name) h.roles in
   let num name default =
-    match List.find_index (fun (n, _) -> n = name) h.roles with
+    match index name with
     | Some i -> fun (r : Samples.record) -> r.values.(i)
     | None -> fun _ -> default
   in
   let some name default =
-    let v = num name default in
-    fun r -> Some (v r)
+    match index name with
+    | Some i -> fun (r : Samples.record) -> Some r.values.(i)
+    | None ->
+        let absent = Some default in
+        fun _ -> absent
   in
   let flag name default =
-    let v = num name default in
-    fun r -> Some (v r <> 0)
+    match index name with
+    | Some i -> fun (r : Samples.record) -> Some (r.values.(i) <> 0)
+    | None ->
+        let absent = Some (default <> 0) in
+        fun _ -> absent
   in
   let a = some "a" 0 and di = some "di" 0 and dout = num "dout" 0 and dout_en = num "dout_en" 0 in
   let sync = flag "sync" 0 and dbin = flag "dbin" 0 and wr_n = flag "wr_n" 1 in
@@ -281,8 +302,8 @@ let of_record (h : Samples.header) =
   let hlgt = flag "scan_hlgt" 0 and cursor = flag "scan_cursor" 0 in
   let buf = some "fill_buf" 0 and fill_field = some "fill_field" 0 in
   let fill_row = some "fill_row" 0 and frame = flag "frame" 0 and underrun = flag "underrun" 0 in
-  fun (r : Samples.record) ->
-    let regs =
+  let regs_of (r : Samples.record) =
+    Some
       {
         Frame.acc = acc r;
         bc = bc r;
@@ -298,7 +319,15 @@ let of_record (h : Samples.header) =
         ac = ac r;
         swap = Frame.Fixed;
       }
-    in
+  in
+  let regs_of =
+    let names = [ "acc"; "bc"; "de"; "hl"; "sp"; "pc"; "wz"; "z"; "s"; "p"; "c"; "ac" ] in
+    if List.exists (fun n -> index n <> None) names then regs_of
+    else
+      let idle = regs_of { cycle = 0; tags = 0; fetch = None; values = [||] } in
+      fun _ -> idle
+  in
+  fun (r : Samples.record) ->
     let f =
       {
         Frame.n = 0;
@@ -316,7 +345,7 @@ let of_record (h : Samples.header) =
         hold = hold r;
         int_ = int_ r;
         reset = reset r;
-        regs = Some regs;
+        regs = regs_of r;
       }
     in
     let m =

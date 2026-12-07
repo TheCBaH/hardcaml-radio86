@@ -1,4 +1,4 @@
-(* The engines against each other: the boundary fixture, the three engines on the boot to the first wait
+(* The engines against each other: the boundary fixture, the engines on the boot to the first wait
    for a key and ten fields more in both tiers, and the RAM at two checkpoints. *)
 module Events = Rk86_observe.Events
 module Stop = Rk86_engine.Stop
@@ -54,7 +54,7 @@ let boundary () =
       Runs.same ~what:"boundary fixture" ~reference:"cyclesim" ~other:name reference events;
       Printf.printf "boundary %s: %d events, identical, %.1f s\n%!" name (List.length events)
         seconds)
-    [ Runs.c; Runs.verilator ]
+    [ Runs.c; Runs.verilator; Runs.batched ]
 
 (* RAM bytes to compare: a stride over all of it, the monitor's variables and stack below the screen
    and the first two rows of the screen *)
@@ -67,15 +67,18 @@ let ram_reads r = match r.Runs.ram () with Some ram -> Some (List.map ram sample
 
 let ram_capability checkpoints =
   let cyclesim = List.assoc "cyclesim" checkpoints
-  and verilator = List.assoc "verilator" checkpoints in
+  and verilator = List.assoc "verilator" checkpoints
+  and batched = List.assoc "batched" checkpoints in
   let c = List.assoc "c" checkpoints in
   if c <> [ None; None ] then failwith "the hardcaml_c engine reads the RAM";
   match (cyclesim, verilator) with
   | [ Some a1; Some a2 ], [ Some b1; Some b2 ] ->
+      if batched <> cyclesim then failwith "the RAM of the batched engine differs from Cyclesim's";
       if a1 = a2 then failwith "the RAM did not change between the checkpoints";
       if a1 <> b1 || a2 <> b2 then
         failwith "the RAM of the verilator engine differs from Cyclesim's";
-      print_endline "ram: cyclesim and verilator equal at two checkpoints, hardcaml_c has none"
+      print_endline
+        "ram: cyclesim, verilator and batched equal at two checkpoints, hardcaml_c has none"
   | _ -> failwith "RAM read: cyclesim and verilator must have it"
 
 (* [fields] more than the wait for a key, in batches of [chunk] clocks *)
@@ -116,6 +119,39 @@ let parity () =
   List.iter
     (fun (label, tier) ->
       let total, seconds = Runs.time (fun () -> engines ~tier ~fields:10) in
-      Printf.printf "parity %s tier: %d clocks on 3 engines, identical, %.1f s\n%!" label total
-        seconds)
+      Printf.printf "parity %s tier: %d clocks on %d engines, identical, %.1f s\n%!" label total
+        (List.length Runs.all) seconds)
+    [ ("console", Samples.Console); ("full", Samples.Full) ]
+
+(* the batches that end at a watched fetch or a read of the keyboard end where Cyclesim's do, with the
+   same events *)
+let stops () =
+  let fe63, _ = Lazy.force landmarks in
+  let limit = fe63 + 300_000 in
+  let stop = Stop.of_list [ Watched_fetch; Ppi_read ] in
+  let session ~tier engine =
+    let r = Runs.create ~tier engine in
+    let batches = ref [] in
+    while r.cycle () < limit do
+      let events = Runs.decode r (r.run ~clocks:(limit - r.cycle ()) ~stop ()) in
+      batches := (r.cycle (), events) :: !batches
+    done;
+    List.rev ((r.cycle (), Runs.finish r) :: !batches)
+  in
+  List.iter
+    (fun (label, tier) ->
+      let reference = session ~tier Runs.cyclesim in
+      let other, seconds = Runs.time (fun () -> session ~tier Runs.batched) in
+      if List.length reference <> List.length other then
+        failwith "stops: a different number of batches";
+      List.iteri
+        (fun i ((end_a, a), (end_b, b)) ->
+          if end_a <> end_b then
+            failwith (Printf.sprintf "stops %s: batch %d ends at %d, not at %d" label i end_b end_a);
+          Runs.same
+            ~what:(Printf.sprintf "stops %s, batch %d" label i)
+            ~reference:"cyclesim" ~other:"batched" a b)
+        (List.combine reference other);
+      Printf.printf "stops %s tier: %d batches ended at the stops, identical, %.1f s\n%!" label
+        (List.length reference) seconds)
     [ ("console", Samples.Console); ("full", Samples.Full) ]

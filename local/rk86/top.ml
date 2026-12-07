@@ -44,6 +44,12 @@ module Simulation = struct
   type 'a t = { sys : 'a I.t; bench : 'a Bench.t; load : 'a Memory.Loader.t } [@@deriving hardcaml]
 end
 
+(** The inputs of a build that drives the keyboard and the RAM loader and nothing of the bench, whose
+    inputs are idle: Verilator folds them away. *)
+module Loaded = struct
+  type 'a t = { sys : 'a I.t; load : 'a Memory.Loader.t } [@@deriving hardcaml]
+end
+
 module Regs = struct
   type 'a t = {
     acc : 'a; [@bits 8]
@@ -241,6 +247,8 @@ let create ?(rom = Roms.monitor) ?loader ?bench ?frame_interrupt (i : t I.t) =
 let create_simulation ?rom ?frame_interrupt (i : t Simulation.t) =
   create ?rom ?frame_interrupt ~loader:i.load ~bench:i.bench i.sys
 
+let create_loaded ?rom (i : t Loaded.t) = create ?rom ~loader:i.load i.sys
+
 (** The circuit as Verilog is written from it: the simulation build, or without it the machine alone,
     for synthesis. *)
 let circuit ?rom ~simulation () =
@@ -250,3 +258,8 @@ let circuit ?rom ~simulation () =
   else
     let module C = Circuit.With_interface (I) (O) in
     C.create_exn ~name (create ?rom)
+
+(** The simulation build with an idle bench, as the batched Verilator engine runs it. *)
+let circuit_loaded ?rom () =
+  let module C = Circuit.With_interface (Loaded) (O) in
+  C.create_exn ~name (create_loaded ?rom)

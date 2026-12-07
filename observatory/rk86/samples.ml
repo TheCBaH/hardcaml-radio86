@@ -295,7 +295,8 @@ module Reader = struct
 
   let batch h ?(pos = 0) s ~f =
     let c = { s; pos } in
-    let widths = Array.of_list (List.map snd h.roles) in
+    let sizes = Array.of_list (List.map (fun (_, w) -> bytes_of w) h.roles) in
+    let roles = Array.length sizes in
     try
       let start = varint c in
       let rec entries prev =
@@ -307,16 +308,14 @@ module Reader = struct
             let cycle = prev + varint c in
             let tags = byte c in
             let fetch = if has tags Fetch then Some (uint16 c) else None in
-            let values =
-              Array.map
-                (fun w ->
-                  let v = ref 0 in
-                  for k = 0 to bytes_of w - 1 do
-                    v := !v lor (byte c lsl (8 * k))
-                  done;
-                  !v)
-                widths
-            in
+            let values = Array.make roles 0 in
+            for i = 0 to roles - 1 do
+              let v = ref 0 in
+              for k = 0 to Array.unsafe_get sizes i - 1 do
+                v := !v lor (byte c lsl (8 * k))
+              done;
+              Array.unsafe_set values i !v
+            done;
             f (Record { cycle; tags; fetch; values });
             entries cycle
         | k when k = k_marker ->

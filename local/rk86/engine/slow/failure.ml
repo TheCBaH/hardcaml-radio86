@@ -20,6 +20,10 @@ let build backend work =
         (module Rk86_engine_c.Make (struct
           let compiler_command = compiler_script work
         end))
+    | "batched" ->
+        (module Rk86_engine_batched.Make (struct
+          let options = { Rk86_engine_batched.cache = false }
+        end))
     | "verilator" ->
         (module Rk86_engine_verilator.Make (struct
           let options = { Rk86_engine_verilator.default with cache = false }
@@ -105,8 +109,9 @@ let run ~private_tree ~rom_scan ~upload =
             List.exists
               (String.starts_with ~prefix:"hardcaml_c")
               (listing (Filename.concat work "tmp"))
+        | "batched" -> listing (Filename.concat work "tmp/batched/build") <> []
         | _ -> listing (Filename.concat work "tmp/verilator/build") <> []);
       let scanned = List.filter Sys.file_exists [ out; err; upload ] in
       check "rom-scan" (Sys.command (String.concat " " (rom_scan :: scanned) ^ " > /dev/null") = 0);
       Printf.printf "failure path %s: ok\n%!" backend)
-    [ "c"; "verilator" ]
+    [ "c"; "verilator"; "batched" ]

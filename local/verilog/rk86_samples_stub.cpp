@@ -1,0 +1,358 @@
+// The simulation build of rk86_top with an idle bench (Rk86.Top.circuit_loaded) under Verilator as a producer of rk86-samples/1
+// batches, for rk86_engine_batched. It does what Rk86_engine.Cyclesim_api and Rk86_engine.Producer do
+// with a Cyclesim-API simulation, but steps, applies the scheduled actions, tags and encodes in C++:
+// one call per batch.
+//
+// A master clock is: the actions due at it are applied, RESET falls at its release clock, the
+// outputs settle with the clock low (the sample: their values before the rising edge, with the
+// inputs applied), the tier decides whether to send them, and the rising edge follows.
+//
+// Actions are queued with the clock they apply at and carry a kind; Keys is the only one so far, the
+// kinds after it are the places of Reset and Load (a later change adds their cases to apply_action and
+// the image they need).
+#include <cstdint>
+#include <cstring>
+#include <deque>
+#include <string>
+#include <vector>
+
+#include "Vrk86_top.h"
+#include "Vrk86_top___024root.h"
+#include "verilated.h"
+
+#define RK86_JOIN_(a, b) a##b
+#define RK86_JOIN(a, b) RK86_JOIN_(a, b)
+
+#ifndef RK86_RAM
+#error "RK86_RAM: the name of the RAM in the model"
+#endif
+
+namespace {
+
+// role, port of rk86_top, width: the order of Rk86_observe.Samples.roles Full
+#define RK86_ROLES(X)                                                                          \
+    X(tick, obs_tick, 1) X(rst_in, rst_in, 1) X(a, a, 16) X(dout, dout, 8)                     \
+    X(dout_en, dout_en, 1) X(di, obs_cpu_di, 8) X(sync, sync, 1) X(dbin, dbin, 1)              \
+    X(wr_n, wr_n, 1) X(wait, wait_, 1) X(hlda, hlda, 1) X(inte, inte, 1)                       \
+    X(ready, obs_ready, 1) X(hold, obs_hold, 1) X(int_req, obs_int, 1) X(acc, acc, 8)          \
+    X(bc, bc, 16) X(de, de, 16) X(hl, hl, 16) X(sp, sp, 16) X(pc, pc, 16) X(wz, wz, 16)        \
+    X(z, z, 1) X(s, s, 1) X(p, p, 1) X(c, c, 1) X(ac, ac, 1) X(bus_commit, bus_commit, 1)      \
+    X(bus_write, bus_write, 1) X(bus_addr, bus_addr, 16) X(bus_data, bus_data, 8)              \
+    X(bus_owner, bus_owner, 1) X(ppi_read, obs_ppi_read, 1) X(ppi_write, obs_ppi_write, 1)     \
+    X(ppi_pa, obs_ppi_pa, 8) X(ppi_pb, obs_ppi_pb, 8) X(ppi_pc, obs_ppi_pc, 8)                 \
+    X(hrq, obs_hrq, 1) X(dack, obs_dack, 4) X(tc, obs_tc, 1) X(drq, obs_drq, 1)                \
+    X(scan, obs_scan_strobe, 1) X(scan_field, obs_scan_field, 16)                              \
+    X(scan_row, obs_scan_row, 7) X(scan_line, obs_scan_line, 4)                                \
+    X(scan_column, obs_scan_column, 8) X(scan_char, obs_scan_char, 7)                          \
+    X(scan_attr, obs_scan_attr, 6) X(scan_vsp, obs_scan_vsp, 1) X(scan_lten, obs_scan_lten, 1) \
+    X(scan_rvv, obs_scan_rvv, 1) X(scan_hlgt, obs_scan_hlgt, 1)                                \
+    X(scan_cursor, obs_scan_cursor, 1) X(fill_buf, obs_fill_buf, 1)                            \
+    X(fill_field, obs_fill_field, 16) X(fill_row, obs_fill_row, 7) X(frame, obs_frame, 1)      \
+    X(underrun, obs_underrun, 1)
+
+enum Role : int {
+#define X(role, port, width) r_##role,
+    RK86_ROLES(X)
+#undef X
+        roles
+};
+
+constexpr int widths[roles] = {
+#define X(role, port, width) width,
+    RK86_ROLES(X)
+#undef X
+};
+
+const std::string role_list = [] {
+    std::string s;
+#define X(role, port, width) s += std::string(s.empty() ? "" : ",") + #role + ":" + #width;
+    RK86_ROLES(X)
+#undef X
+    return s;
+}();
+
+constexpr unsigned reset_clocks = 4;
+constexpr unsigned ram_words = 0x8000;
+
+// the tags of Rk86_observe.Samples
+enum Tag : unsigned { scan_tag = 1, frame_tag = 2, underrun_tag = 4, fill_tag = 8, ppi_tag = 16,
+                      reset_tag = 32, fetch_tag = 64 };
+
+// the entry kinds of the wire format, and the marker kind of Keys
+enum : unsigned { k_record = 0, k_marker = 1, k_end = 2, m_keys = 0 };
+
+enum Stop : int { stop_fetch = 1, stop_ppi_read = 2 };
+
+struct Action {
+    int64_t cycle;
+    int kind;  // 0: Keys (a: the keys, b: the modifiers)
+    int64_t a, b;
+};
+
+struct Engine {
+    VerilatedContext ctx;
+    Vrk86_top top{&ctx};
+    bool console = false;
+    std::vector<int> keep;
+    std::vector<uint16_t> watch;
+    std::deque<Action> actions;
+    std::vector<uint8_t> out;
+    uint64_t cycle = 0;
+    uint64_t start = 0, prev = 0;
+    bool recorded = false, started = false;
+    uint64_t last[roles] = {};
+    uint64_t d[roles] = {};
+    bool fetched = false, ppi_read = false;
+    bool dirty = true;  // an input changed since the last eval
+
+    void varint(uint64_t n) {
+        while (n >= 0x80) {
+            out.push_back(static_cast<uint8_t>(n | 0x80));
+            n >>= 7;
+        }
+        out.push_back(static_cast<uint8_t>(n));
+    }
+
+    uint64_t place(uint64_t at, bool record) {
+        const uint64_t delta = at - prev;
+        prev = at;
+        recorded = record;
+        return delta;
+    }
+
+    void settle() {
+        top.clock = 0;
+        top.eval();
+        dirty = false;
+    }
+
+    // The clock goes low for the sample. Verilator re-runs all the logic of the inputs in each eval and
+    // the outputs the last edge left are the sample when no input changed, so that eval is skipped and
+    // the edge detector is told the clock was low.
+    void sample_point() {
+        if (dirty) {
+            settle();
+        } else {
+            top.clock = 0;
+            top.rootp->__Vtrigprevexpr___TOP__clock__0 = 0;
+        }
+    }
+    void edge() {
+        top.clock = 1;
+        top.eval();
+    }
+
+    // the RAM goes in through the loader under RESET, as Rk86.Sim.load does it
+    void load(const uint8_t* image) {
+        top.rst_in = 1;
+        top.tape_in = 1;
+        top.load_en = 1;
+        for (unsigned a = 0; a < ram_words; a++) {
+            top.load_addr = a;
+            top.load_data = image[a];
+            settle();
+            edge();
+        }
+        top.load_en = 0;
+        top.load_addr = 0;
+        top.load_data = 0;
+        dirty = true;
+    }
+
+    // false for a kind this engine does not do
+    bool apply_action(const Action& act) {
+        switch (act.kind) {
+            case 0:
+                dirty = true;
+                top.keys = act.a;
+                top.modifiers = act.b;
+                out.push_back(k_marker);
+                varint(place(act.cycle, false));
+                out.push_back(m_keys);
+                varint(act.cycle);
+                varint(static_cast<uint64_t>(act.a));
+                varint(act.b);
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    void read() {
+        int k = 0;
+#define X(role, port, width) d[k++] = top.port;
+        RK86_ROLES(X)
+#undef X
+    }
+
+    uint64_t value(int i) const {
+        switch (i) {
+#define X(role, port, width) \
+    case r_##role:           \
+        return top.port;
+            RK86_ROLES(X)
+#undef X
+        }
+        return 0;
+    }
+
+    template <class Value>
+    void record(bool scan, bool frame, bool underrun, bool fill, bool ppi, bool reset, bool fetch,
+                Value get) {
+        out.push_back(k_record);
+        varint(place(cycle, true));
+        out.push_back(static_cast<uint8_t>((scan ? scan_tag : 0) | (frame ? frame_tag : 0) |
+                                           (underrun ? underrun_tag : 0) | (fill ? fill_tag : 0) |
+                                           (ppi ? ppi_tag : 0) | (reset ? reset_tag : 0) |
+                                           (fetch ? fetch_tag : 0)));
+        if (fetch) {
+            const uint64_t a = get(r_a);
+            out.push_back(a & 0xff);
+            out.push_back(a >> 8);
+        }
+        for (int i : keep) {
+            const uint64_t v = get(i);
+            for (int b = 0; b < (widths[i] + 7) / 8; b++)
+                out.push_back(static_cast<uint8_t>(v >> (8 * b)));
+        }
+    }
+
+    bool fetch_of(uint64_t a) const {
+        for (uint16_t w : watch)
+            if (w == a) return true;
+        return false;
+    }
+
+    // the console tier looks at the few outputs of its rules, and at the others only to send them
+    void observe_console() {
+        const bool fetch = top.dout_en && top.obs_tick && top.sync && top.dout == 0xa2 && fetch_of(top.a);
+        const bool scan = top.obs_scan_strobe, frame = top.obs_frame, underrun = top.obs_underrun;
+        const bool read_ = top.obs_ppi_read, ppi = read_ || top.obs_ppi_write;
+        const uint64_t rst = top.rst_in, fb = top.obs_fill_buf, ff = top.obs_fill_field,
+                       fr = top.obs_fill_row;
+        const bool reset = started && rst != last[r_rst_in];
+        const bool fill = started && (fb != last[r_fill_buf] || ff != last[r_fill_field] ||
+                                      fr != last[r_fill_row]);
+        if (!started || reset || scan || frame || underrun || ppi || fetch || fill)
+            record(scan, frame, underrun, fill, ppi, reset, fetch, [&](int i) { return value(i); });
+        last[r_rst_in] = rst;
+        last[r_fill_buf] = fb;
+        last[r_fill_field] = ff;
+        last[r_fill_row] = fr;
+        started = true;
+        fetched = fetch;
+        ppi_read = read_;
+    }
+
+    void observe_full() {
+        read();
+        const auto high = [&](int i) { return d[i] != 0; };
+        const auto differs = [&](int i) { return started && d[i] != last[i]; };
+        const bool fetch =
+            high(r_dout_en) && high(r_tick) && high(r_sync) && d[r_dout] == 0xa2 && fetch_of(d[r_a]);
+        const bool scan = high(r_scan), frame = high(r_frame), underrun = high(r_underrun);
+        const bool read_ = high(r_ppi_read), ppi = read_ || high(r_ppi_write);
+        const bool reset = differs(r_rst_in);
+        const bool fill = differs(r_fill_buf) || differs(r_fill_field) || differs(r_fill_row);
+        bool send = !started || reset || scan || frame || underrun || ppi || fetch || fill ||
+                    high(r_bus_commit);
+        for (int i = 0; !send && i < roles; i++) send = differs(i);
+        if (send) record(scan, frame, underrun, fill, ppi, reset, fetch, [&](int i) { return d[i]; });
+        std::memcpy(last, d, sizeof d);
+        started = true;
+        fetched = fetch;
+        ppi_read = read_;
+    }
+
+    void step() {
+        while (!actions.empty() && static_cast<uint64_t>(actions.front().cycle) <= cycle) {
+            apply_action(actions.front());
+            actions.pop_front();
+        }
+        if (cycle == reset_clocks) {
+            top.rst_in = 0;
+            dirty = true;
+        }
+        sample_point();
+        if (console) observe_console();
+        else observe_full();
+        edge();
+        cycle++;
+    }
+
+    uint64_t run(uint64_t clocks, int stop) {
+        out.clear();
+        varint(start);
+        prev = start;
+        recorded = false;
+        for (uint64_t n = 0; n < clocks; n++) {
+            step();
+            if (((stop & stop_fetch) && fetched) || ((stop & stop_ppi_read) && ppi_read)) break;
+        }
+        out.push_back(k_end);
+        varint(cycle - prev);
+        start = prev = cycle;
+        recorded = false;
+        return out.size();
+    }
+};
+
+}  // namespace
+
+extern "C" {
+
+const char* rk86_roles() { return role_list.c_str(); }
+
+// tier: 0 full, 1 console; keep: the Full index of each role the tier sends
+void* rk86_create(int tier, const int* keep, int nkeep, const uint16_t* watch, int nwatch,
+                  const uint8_t* image) {
+    auto* e = new Engine;
+    e->console = tier == 1;
+    e->keep.assign(keep, keep + nkeep);
+    e->watch.assign(watch, watch + nwatch);
+    e->load(image);
+    return e;
+}
+
+// 0 when queued, -1 for a kind this stub does not do
+int rk86_action(void* h, int64_t cycle, int kind, int64_t a, int64_t b) {
+    if (kind != 0) return -1;
+    static_cast<Engine*>(h)->actions.push_back({cycle, kind, a, b});
+    return 0;
+}
+
+// the length of the batch of up to [clocks] clocks, which rk86_batch holds until the next run
+int64_t rk86_run(void* h, int64_t clocks, int stop) {
+    return static_cast<Engine*>(h)->run(clocks, stop);
+}
+
+const uint8_t* rk86_batch(void* h) { return static_cast<Engine*>(h)->out.data(); }
+
+int64_t rk86_cycle(void* h) { return static_cast<Engine*>(h)->cycle; }
+
+int rk86_ram(void* h, unsigned address) {
+    auto* e = static_cast<Engine*>(h);
+    return address < ram_words ? e->top.rootp->RK86_JOIN(rk86_top__DOT__, RK86_RAM)[address] : -1;
+}
+
+void rk86_close(void* h) {
+    auto* e = static_cast<Engine*>(h);
+    e->top.final();
+    delete e;
+}
+
+}
+
+#ifdef RK86_TRAIN
+// the run that profiles the build: the boot in both tiers
+int main() {
+    std::vector<int> keep(roles);
+    for (int i = 0; i < roles; i++) keep[i] = i;
+    const std::vector<uint8_t> image(ram_words);
+    for (int tier = 0; tier < 2; tier++) {
+        void* h = rk86_create(tier, keep.data(), roles, nullptr, 0, image.data());
+        rk86_run(h, 6000000, 0);
+        rk86_close(h);
+    }
+}
+#endif

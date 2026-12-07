@@ -93,8 +93,10 @@ rk86-ref-test: build
 
 RK86_ROOT := $(abspath $(or $(RK86_OUT),out))
 
-# The native engines (hardcaml_c, hardcaml_verilator) build and fail under the private output tree: TMPDIR must
-# be there before dune starts, and the tests find the same root.
+# The native engines (hardcaml_c, hardcaml_verilator): their failure path, parity with Cyclesim and a
+# benchmark of 16 M clocks per engine and tier, whose summaries are checked. Over five minutes, so not part of
+# ci (a step of rk86.yml). They build under the private output tree: TMPDIR must be there before dune starts,
+# and the tests find the same root.
 rk86-engine-test: export RK86_OUT = $(RK86_ROOT)
 rk86-engine-test: export TMPDIR = $(RK86_ROOT)/rk86/private/tmp
 rk86-engine-test:

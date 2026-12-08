@@ -19,6 +19,7 @@ let () =
       Actions.tape_over_nonzero ()
   | [ _; "--tape" ] -> Actions.tape_over_nonzero ()
   | [ _; "--oracle" ] -> Oracle.run ()
+  | [ _; "--game-keys" ] -> Game_keys.run ()
   | [ _; "--measure" ] -> Console.measure ()
   | [ _; "--console" ] -> Console.run ()
   | [ _; "--console"; only ] -> Console.run ~only ()
@@ -37,6 +38,7 @@ let () =
       Actions.launch ();
       Actions.tape_over_nonzero ();
       Console.run ();
+      Game_keys.run ();
       Throughput.run ~out:(Out_root.resolve ()) ~summary_check ~checker
   | _ ->
       die

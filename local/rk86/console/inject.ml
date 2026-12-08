@@ -34,6 +34,7 @@ type request =
   | Reset
   | Load of { sha256 : string; entry : int }
   | Launch of key list
+  | Start of key list
   | Policy of policy
 
 type config = {
@@ -44,6 +45,7 @@ type config = {
   scans : int;
   fallback : int;
   hold : int;
+  game_on_launch : bool;
 }
 
 let ms n = n * 16_000
@@ -57,6 +59,7 @@ let default =
     scans = 2;
     fallback = ms 100;
     hold = ms 70;
+    game_on_launch = true;
   }
 
 type wait = Down | Up
@@ -69,6 +72,7 @@ type what =
   | Boot_failed of { dropped : int }
   | Stalled of { key : string }
   | Refused of string
+  | Game_keys
 
 type note = { cycle : int; what : what }
 
@@ -83,6 +87,7 @@ let note_to_string { cycle; what } =
     | Boot_failed { dropped } -> Printf.sprintf "the monitor did not boot, %d keys dropped" dropped
     | Stalled { key } -> Printf.sprintf "no watched fetch since %s was released" key
     | Refused m -> "refused: " ^ m
+    | Game_keys -> "the program started: game keys"
   in
   Printf.sprintf "@%d %s" cycle body
 
@@ -142,6 +147,7 @@ type t = {
   queue : key list;
   head_since : int;
   armed : bool;
+  launching : bool;
   emitted : Session.action option;
   notes : note list;
 }
@@ -160,6 +166,7 @@ let create ?(config = default) () =
     queue = [];
     head_since = 0;
     armed = false;
+    launching = false;
     emitted = None;
     notes = [];
   }
@@ -174,10 +181,10 @@ let drop_all t ~now why =
   List.fold_left (fun t k -> dropped t ~now why k) t keys
 
 (* nothing is pressed, held, queued or awaited; sent keys are still down *)
-let dismissed t = { t with slot = Idle; queue = []; held = []; armed = false }
+let dismissed t = { t with slot = Idle; queue = []; held = []; armed = false; launching = false }
 
-(* and the engine has zeroed the keyboard, or is about to *)
-let cleared t = { (dismissed t) with sent = (0L, 0) }
+(* and the engine has zeroed the keyboard, or is about to; a RESET starts the monitor again *)
+let cleared t = { (dismissed t) with sent = (0L, 0); policy = Monitor }
 
 let press t ~now = function
   | key :: rest ->
@@ -198,11 +205,15 @@ let settle t ~now =
   | Releasing { clear; _ } when clear >= t.config.scans -> { t with slot = Idle; armed = true }
   | _ -> t
 
+(* the program a launch typed has started: its keys are read by the program, not the monitor *)
+let start_game t ~now = note { (dismissed t) with policy = Game } ~now Game_keys
+
 let accepted t ~now addr =
   match t.slot with
   | Pressed { key; _ } ->
       let t = note t ~now (Accepted { key = name key; by = addr }) in
-      { t with slot = Releasing { key; at = now; clear = 0; until = now + t.config.mon } }
+      if t.launching && t.queue = [] then start_game t ~now
+      else { t with slot = Releasing { key; at = now; clear = 0; until = now + t.config.mon } }
   | _ -> t
 
 let fetch t ~now ~cycle addr =
@@ -218,9 +229,11 @@ let fetch t ~now ~cycle addr =
       let release t =
         settle { t with slot = Releasing { key; at; clear; until = now + t.config.mon } } ~now
       in
-      if late addr then note (release t) ~now (Late { key = name key; by = addr })
+      if late addr then
+        let t = note (release t) ~now (Late { key = name key; by = addr }) in
+        if t.launching && t.queue = [] then start_game t ~now else t
       else if (addr = getc || addr = putc) && cycle >= at then
-        let t = release t in
+        let t = { (release t) with launching = false } in
         if addr = getc then on_getc t ~now else t
       else t
 
@@ -316,7 +329,7 @@ let expire t ~now =
               match t.queue with
               | k :: rest ->
                   let t = dropped t ~now "no fresh poll of the monitor" k in
-                  { t with queue = rest; head_since = now }
+                  { t with queue = rest; head_since = now; launching = false }
               | [] -> t)
           | Down_wait, Pressed { key; _ } ->
               let t = note t ~now (Timeout { key = name key; wait = Down }) in
@@ -412,17 +425,19 @@ let game_request t ~now = function
           { t with held = { h with deferred = true } :: without t k }
       | Some { source = Kitty; _ } -> { t with held = without t k }
       | _ -> t)
-  | Reset | Load _ | Launch _ | Policy _ -> t
+  | Reset | Load _ | Launch _ | Start _ | Policy _ -> t
+
+let launch t ~now keys =
+  let t = List.fold_left (fun t k -> enqueue t ~now k) t keys in
+  { t with launching = t.config.game_on_launch && t.queue <> [] }
 
 let request t ~now r =
   match r with
   | Reset -> begin_window t ~now Session.Reset
   | Load { sha256; entry } -> begin_window t ~now (Session.Load { sha256; entry })
-  | Launch keys -> (
-      match t.emitted with
-      | Some (Session.Load _) -> List.fold_left (fun t k -> enqueue t ~now k) t keys
-      | _ -> t)
-  | Policy p when p = t.policy -> t
+  | Launch keys -> ( match t.emitted with Some (Session.Load _) -> launch t ~now keys | _ -> t)
+  | Start keys -> launch t ~now keys
+  | Policy p when p = t.policy -> { t with launching = false }
   | Policy p ->
       let t = drop_all t ~now "the key policy changed" in
       let t = dismissed t in
@@ -482,6 +497,7 @@ let stop t =
 
 let sent t = t.sent
 let queued t = List.length t.queue
+let policy t = t.policy
 
 let phase t =
   match (t.stage, t.slot) with

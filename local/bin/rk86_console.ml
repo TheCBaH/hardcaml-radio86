@@ -151,11 +151,44 @@ let measure =
           "Measure the loop: input latency and whole-loop throughput, logged privately and \
            summarised.")
 
+let speed =
+  Arg.(
+    value
+    & opt
+        (enum
+           [ ("100", Rk86_console_lib.Pacer.Real); ("x2", Times 2); ("x4", Times 4); ("max", Max) ])
+        Rk86_console_lib.Pacer.Real
+    & info [ "speed" ] ~docv:"SPEED"
+        ~doc:
+          "The speed to start at: $(b,100) (percent of real time), $(b,x2), $(b,x4) or $(b,max). \
+           Ctrl-] s cycles it.")
+
 let typed =
   Arg.(
     value & opt_all string []
     & info [ "type" ] ~docv:"TEXT"
         ~doc:"Text typed to the monitor from the start; a newline is Enter.")
+
+type policy = Auto | Monitor_keys | Game_keys
+
+let policy =
+  Arg.(
+    value
+    & opt (enum [ ("auto", Auto); ("monitor", Monitor_keys); ("game", Game_keys) ]) Auto
+    & info [ "policy" ] ~docv:"POLICY"
+        ~doc:
+          "The key policy: $(b,auto) (the monitor's, and the game's once a launch has started a \
+           program), $(b,monitor) (never the game's by itself) or $(b,game) (from the start; not \
+           with $(b,--load) or $(b,--type), which type to the monitor). Ctrl-] g changes it.")
+
+let play =
+  Arg.(
+    value & opt_all string []
+    & info [ "play" ] ~docv:"KEY@MS[+HOLD]"
+        ~doc:
+          "A key pressed at emulated millisecond MS from RESET and released HOLD ms later (100): a \
+           key of a program that reads the keyboard itself, so after the launch has started it. \
+           Names are those of the RK86's keys, $(b,left), $(b,f1), $(b,space), $(b,1).")
 
 let clocks_run =
   Arg.(
@@ -207,6 +240,32 @@ let key_of_text text =
   in
   if List.mem None keys then None else Some (List.filter_map Fun.id keys)
 
+(* the requests of a --play: a press and its release, at their clocks *)
+let play_script spec =
+  let fail () = Error (Printf.sprintf "--play %s: KEY@MS[+HOLD] with a key of the RK86" spec) in
+  match String.split_on_char '@' spec with
+  | [ name; times ] -> (
+      let ms_of = int_of_string_opt in
+      let at, hold =
+        match String.split_on_char '+' times with
+        | [ a ] -> (ms_of a, Some 100)
+        | [ a; h ] -> (ms_of a, ms_of h)
+        | _ -> (None, None)
+      in
+      let name =
+        List.find_opt (fun n -> Rk86.Keyboard.find n <> None) [ name; String.uppercase_ascii name ]
+      in
+      match (name, at, hold) with
+      | Some name, Some at, Some hold when at >= 0 && hold > 0 ->
+          let k = Rk86_console_lib.Inject.key name in
+          Ok
+            [
+              (Rk86_console_lib.Inject.ms at, Rk86_console_lib.Inject.Press k);
+              (Rk86_console_lib.Inject.ms (at + hold), Release k);
+            ]
+      | _ -> fail ())
+  | _ -> fail ()
+
 let write_summaries ~out ~engine m =
   Rk86_console_lib.Driver.log_measure ~dir:(Out_root.private_directory ?out "measure") ~engine m;
   match
@@ -227,18 +286,35 @@ let tape_launch ~lenient ~images ~session ~bundle file =
         Ok (Rk86.Tape.image t, Rk86_console_lib.Inject.launch_keys t.start)
 
 let console out engine headless session bundle images load_file lenient frames_dir print_text record
-    kitty measure typed clocks check_env print_out_root =
+    kitty speed measure typed policy play clocks check_env print_out_root =
   guarded ~out ~engine ~check_env ~print_out_root (fun () ->
+      let played = List.map play_script play in
       match
         Option.map (tape_launch ~lenient ~images ~session ~bundle) load_file
         |> Option.value ~default:(Ok ("", []))
       with
       | Error e -> refuse ("rk86_console: " ^ e)
+      | Ok _ when policy = Game_keys && (load_file <> None || typed <> []) ->
+          refuse "rk86_console: --policy game is for a guest that is not typed to"
+      | Ok _ when List.exists Result.is_error played ->
+          refuse
+            (List.find_map (function Error e -> Some ("rk86_console: " ^ e) | Ok _ -> None) played
+            |> Option.get)
       | Ok (tape_image, launch) ->
+          let config = { Rk86_console_lib.Inject.default with game_on_launch = policy = Auto } in
           let (module E) = Option.get (engine_module engine) in
           let module D = Rk86_console_lib.Driver.Make (E) in
           let module L = Rk86_console_lib.Loop.Make (E) in
           let name = name_of engine in
+          let script l =
+            if policy = Game_keys then L.request l (Policy Game);
+            if launch <> [] then L.request l (Start launch);
+            List.iter
+              (function
+                | Ok keys -> List.iter (fun (at, r) -> L.script l ~at (Request r)) keys
+                | Error _ -> ())
+              played
+          in
           let save l ~dir = Rk86_engine.Bundle.save ~dir (L.session l) ~images:(L.images l) in
           let finish l m =
             let code =
@@ -266,8 +342,8 @@ let console out engine headless session bundle images load_file lenient frames_d
                     Printf.eprintf
                       "rk86_console: starting the %s engine; a native build can take minutes\n%!"
                       name;
-                  let l = L.create ~image ~images:(image_table images) () in
-                  List.iter (fun k -> L.request l (Tap k)) launch;
+                  let l = L.create ~adaptive:false ~config ~image ~images:(image_table images) () in
+                  script l;
                   List.iter
                     (fun t ->
                       match key_of_text t with
@@ -283,7 +359,7 @@ let console out engine headless session bundle images load_file lenient frames_d
                     | Ok () -> Ok n
                     | Error e -> Error e
                   in
-                  let m = D.interactive ~kitty ~on_save ~lenient l ~measuring:measure in
+                  let m = D.interactive ~kitty ~on_save ~lenient ~speed l ~measuring:measure in
                   let code = finish l m in
                   Printf.printf "rk86_console: ended at %d ms of the machine\n" (L.cycle l / 16_000);
                   code
@@ -317,8 +393,8 @@ let console out engine headless session bundle images load_file lenient frames_d
                             image_table images,
                             [] )
                     in
-                    let l = L.create ~image ~images:resolve () in
-                    List.iter (fun k -> L.request l (Tap k)) launch;
+                    let l = L.create ~config ~image ~images:resolve () in
+                    script l;
                     let stop_at = ref clocks in
                     List.iter
                       (fun ({ cycle; action } : Rk86_engine.Session.line) ->
@@ -421,7 +497,7 @@ let () =
           ~default:
             Term.(
               const console $ out $ engine $ headless $ session_file $ bundle_dir $ image_files
-              $ load_file $ lenient $ frames_dir $ print_text $ record $ kitty $ measure $ typed
-              $ clocks_run $ check_env $ print_out_root)
+              $ load_file $ lenient $ frames_dir $ print_text $ record $ kitty $ speed $ measure
+              $ typed $ policy $ play $ clocks_run $ check_env $ print_out_root)
           (Cmd.info "rk86_console" ~doc:"The Radio-86RK in a terminal.")
           [ bench_cmd; replay_cmd ]))

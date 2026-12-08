@@ -148,9 +148,13 @@ let%expect_test "modifiers_are_keys_of_their_own" =
 let%expect_test "reset_and_policy" =
   let s = game () in
   at s ~requests:[ press "A"; press "B" ] 100;
-  (* a reset of ours: nothing is pressed over its window, the keys are dropped *)
+  (* a reset of ours: the keys are dropped, and the monitor has the keys again *)
   at s ~requests:[ Inject.Reset ] 200;
   at s ~requests:[ press "C" ] 201;
+  state s;
+  (* the game policy asked for in the window: nothing is pressed over it *)
+  at s ~requests:[ Inject.Policy Game ] 202;
+  at s ~requests:[ press "D" ] 203;
   at s ~events:[ reset 200; release 204 ] 300;
   at s ~requests:[ press "C" ] 301;
   state s;
@@ -164,7 +168,9 @@ let%expect_test "reset_and_policy" =
     @200 reset
     @200 B dropped: reset
     @200 A dropped: reset
-    @201 C dropped: RESET is held
+      [booting, 1 queued, sent none, deadline 16000204]
+    @202 C dropped: the key policy changed
+    @203 D dropped: RESET is held
     @301 keys C
       [game, 0 queued, sent C, deadline 1600301]
     @400 keys none
@@ -182,5 +188,143 @@ let%expect_test "guest_reset" =
     {|
     @100 keys A
     @160 A dropped: reset
+      [booting, 0 queued, sent none, deadline -]
+    |}]
+
+(* the keys of a launch typed to the monitor: A, then B, the last taken at 2001 *)
+let launched ?config requests =
+  let s = boot ?config () in
+  at s ~requests 1002;
+  at s ~events:[ fetch 1100 getc ] 1101;
+  at s ~events:[ fetch 1200 taken ] 1201;
+  at s ~events:[ scan 1300; scan 1310; fetch 1400 getc ] 1401;
+  s
+
+let%expect_test "a_launch_ends_in_the_game_policy" =
+  let ab = [ key "A"; key "B" ] in
+  let s = launched [ Inject.Start ab ] in
+  state s;
+  at s ~events:[ fetch 2000 taken ] 2001;
+  state s;
+  (* the program reads the keys itself: a press goes through at once *)
+  at s ~requests:[ press "left" ] 2100;
+  state s;
+  Printf.printf "policy %s\n"
+    (match Inject.policy s.inj with Monitor -> "monitor" | Game -> "game");
+  [%expect
+    {|
+    @1101 keys A
+    @1201 keys none
+    @1201 accepted A at fe6a
+    @1401 keys B
+      [pressed, 0 queued, sent B, deadline 4001401]
+    @2001 keys none
+    @2001 accepted B at fe6a
+    @2001 the program started: game keys
       [game, 0 queued, sent none, deadline -]
+    @2100 keys left
+      [game, 0 queued, sent left, deadline 1602100]
+    policy game
+    |}]
+
+let%expect_test "a_launch_after_a_load_ends_in_the_game_policy" =
+  let s = boot () in
+  let load = Inject.Load { sha256 = Rk86_engine.Session.digest "x"; entry = 0x100 } in
+  at s ~requests:[ load; Launch [ key "A" ] ] 2000;
+  at s ~events:[ reset 2000; release 34772; fetch 40000 getc ] 40001;
+  at s ~events:[ fetch 41000 taken ] 41001;
+  state s;
+  [%expect
+    {|
+    @2000 load 100
+    @40001 keys A
+    @41001 keys none
+    @41001 accepted A at fe6a
+    @41001 the program started: game keys
+      [game, 0 queued, sent none, deadline -]
+    |}]
+
+let%expect_test "a_launch_stays_in_the_monitor_policy_when_asked" =
+  let config = { Inject.default with game_on_launch = false } in
+  let s = launched ~config [ Inject.Start [ key "A"; key "B" ] ] in
+  at s ~events:[ fetch 2000 taken ] 2001;
+  state s;
+  [%expect
+    {|
+    @1101 keys A
+    @1201 keys none
+    @1201 accepted A at fe6a
+    @1401 keys B
+    @2001 keys none
+    @2001 accepted B at fe6a
+      [releasing, 0 queued, sent none, deadline 4002001]
+    |}]
+
+let%expect_test "a_reset_or_a_load_returns_to_the_monitor_policy" =
+  let s = launched [ Inject.Start [ key "A"; key "B" ] ] in
+  at s ~events:[ fetch 2000 taken ] 2001;
+  at s ~requests:[ Inject.Reset ] 3000;
+  state s;
+  let s = launched [ Inject.Start [ key "A"; key "B" ] ] in
+  at s ~events:[ fetch 2000 taken ] 2001;
+  at s ~requests:[ Inject.Load { sha256 = Rk86_engine.Session.digest "x"; entry = 0 } ] 3000;
+  state s;
+  [%expect
+    {|
+    @1101 keys A
+    @1201 keys none
+    @1201 accepted A at fe6a
+    @1401 keys B
+    @2001 keys none
+    @2001 accepted B at fe6a
+    @2001 the program started: game keys
+    @3000 reset
+      [booting, 0 queued, sent none, deadline 16003004]
+    @1101 keys A
+    @1201 keys none
+    @1201 accepted A at fe6a
+    @1401 keys B
+    @2001 keys none
+    @2001 accepted B at fe6a
+    @2001 the program started: game keys
+    @3000 load 0
+      [booting, 0 queued, sent none, deadline 16035772]
+    |}]
+
+let%expect_test "a_monitor_request_ends_the_launchs_choice" =
+  (* a key typed to the monitor after the launch is not a launch *)
+  let s = launched [ Inject.Start [ key "A"; key "B" ] ] in
+  at s ~requests:[ Inject.Policy Monitor ] 1500;
+  at s ~events:[ fetch 2000 taken ] 2001;
+  state s;
+  [%expect
+    {|
+    @1101 keys A
+    @1201 keys none
+    @1201 accepted A at fe6a
+    @1401 keys B
+    @2001 keys none
+    @2001 accepted B at fe6a
+      [releasing, 0 queued, sent none, deadline 4002001]
+    |}]
+
+let%expect_test "keys_dropped_for_want_of_a_poll_end_the_launch" =
+  let admit = Inject.default.admit in
+  let s = boot () in
+  at s ~requests:[ Inject.Start [ key "A"; key "B" ] ] 1002;
+  at s (1002 + admit);
+  at s (1002 + (2 * admit));
+  (* a key typed later is the monitor's, not the launch's *)
+  at s ~requests:[ tap "C" ] (1002 + (2 * admit) + 100);
+  at s ~events:[ fetch (1002 + (2 * admit) + 200) getc ] (1002 + (2 * admit) + 201);
+  at s ~events:[ fetch (1002 + (2 * admit) + 300) taken ] (1002 + (2 * admit) + 301);
+  state s;
+  [%expect
+    {|
+    @80001002 A dropped: no fresh poll of the monitor
+    @160001002 B dropped: no fresh poll of the monitor
+    @160001203 keys C
+    @160001303 keys none
+    @160001303 accepted C at fe6a
+      [releasing, 0 queued, sent none, deadline 164001303]
     |}]

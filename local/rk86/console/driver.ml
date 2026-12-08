@@ -10,10 +10,16 @@ type measure = {
   clocks : int;
   wall_ns : int;
   rounds : int;
+  engine_ns : int;
+  round_ns : int;
+  draw_ns : int;
+  write_ns : int;
+  pace_ns : int;
   keys : int;
   missed : int;
   scan_ns : int list;
   frame_ns : int list;
+  input : string;
 }
 
 type headless = {
@@ -34,14 +40,19 @@ let summary ~engine m : Rk86_summary.t =
     counts =
       [
         ("clocks", m.clocks);
+        ("draw_ns", m.draw_ns);
+        ("engine_ns", m.engine_ns);
         ("frame_max_ns", greatest m.frame_ns);
         ("frame_p50_ns", median m.frame_ns);
         ("keys", m.keys);
         ("missed", m.missed);
+        ("pace_ns", m.pace_ns);
+        ("round_ns", m.round_ns);
         ("rounds", m.rounds);
         ("scan_max_ns", greatest m.scan_ns);
         ("scan_p50_ns", median m.scan_ns);
         ("wall_ns", m.wall_ns);
+        ("write_ns", m.write_ns);
       ];
     matched = true;
     ranges = [];
@@ -63,6 +74,9 @@ let log_measure ~dir ~engine m =
       Printf.fprintf oc "loop: %d clocks in %d ns, %d rounds, %d clocks/s\n" m.clocks m.wall_ns
         m.rounds
         (m.clocks * 1_000_000_000 / max 1 m.wall_ns);
+      Printf.fprintf oc "time: engine %d, round %d, draw %d, write %d, pace %d ns\n" m.engine_ns
+        m.round_ns m.draw_ns m.write_ns m.pace_ns;
+      Printf.fprintf oc "input: %s\n" m.input;
       Printf.fprintf oc "keys: %d measured, %d missed\n" m.keys m.missed;
       List.iteri
         (fun i s ->
@@ -135,10 +149,16 @@ module Make (E : Rk86_engine.Engine.S) = struct
           clocks = L.cycle l - cycle0;
           wall_ns = now_ns () - start;
           rounds = !rounds;
+          engine_ns = 0;
+          round_ns = 0;
+          draw_ns = 0;
+          write_ns = 0;
+          pace_ns = 0;
           keys = 0;
           missed = 0;
           scan_ns = [];
           frame_ns = [];
+          input = "none";
         };
     }
 
@@ -161,12 +181,13 @@ module Make (E : Rk86_engine.Engine.S) = struct
   let probe_bound_ns = 10_000_000_000
 
   let interactive ?(kitty = Term.Kitty.Auto) ?(on_save = fun _ -> Error "no session to save")
-      ?(lenient = false) l ~measuring =
+      ?(lenient = false) ?(speed = Pacer.Real) l ~measuring =
     let quit = ref false in
     let note = ref "" in
     let km = ref None in
     let tap_pressed = ref false in
     let prompt = ref None in
+    let pacer = ref None in
     let load path =
       let tape =
         match In_channel.with_open_bin path In_channel.input_all with
@@ -218,8 +239,18 @@ module Make (E : Rk86_engine.Engine.S) = struct
                         note := "load: _";
                         None
                     | Command Speed ->
-                        note := "speed: not yet";
+                        let p = Option.get !pacer in
+                        Pacer.set_speed p ~cycle:(L.cycle l) (Pacer.next (Pacer.speed p));
+                        note := "speed: " ^ Pacer.speed_to_string (Pacer.speed p);
                         None
+                    | Command Policy ->
+                        let next =
+                          match Inject.policy (L.inject l) with
+                          | Inject.Monitor -> Inject.Game
+                          | Game -> Monitor
+                        in
+                        (note := match next with Monitor -> "monitor keys" | Game -> "game keys");
+                        Some (Inject.Policy next)
                     | Command Save ->
                         (note :=
                            match on_save l with
@@ -241,7 +272,15 @@ module Make (E : Rk86_engine.Engine.S) = struct
     Term.run ~kitty (fun term ->
         let early = ref (Term.settle term) in
         let releases = match Term.keys term with Some (Term.Kitty.Kitty _) -> true | _ -> false in
+        let input =
+          match Term.keys term with
+          | Some (Term.Kitty.Kitty flags) -> Printf.sprintf "kitty, flags %d" flags
+          | Some Term.Kitty.Legacy -> "legacy"
+          | None -> "undecided"
+        in
         km := Some (Keymap.create ~releases ());
+        let p = Pacer.create ~speed ~cycle:(L.cycle l) () in
+        pacer := Some p;
         let screen = ref (Screen.create ()) in
         let drawn = ref ("", (0, 0)) in
         let probe = ref None in
@@ -265,6 +304,17 @@ module Make (E : Rk86_engine.Engine.S) = struct
         in
         let start = now_ns () and cycle0 = L.cycle l in
         let rounds = ref 0 in
+        let engine_ns = ref 0 and round_ns = ref 0 and draw_ns = ref 0 in
+        let write_ns = ref 0 and pace_ns = ref 0 in
+        let timed total f =
+          if not measuring then f ()
+          else begin
+            let t = now_ns () in
+            let r = f () in
+            total := !total + (now_ns () - t);
+            r
+          end
+        in
         let measure_round (b : L.batch) =
           match !probe with
           | None -> ()
@@ -292,8 +342,10 @@ module Make (E : Rk86_engine.Engine.S) = struct
               end
         in
         while (not !quit) && not (Term.eof term) do
-          let b = L.round ~poll l in
+          L.set_slice l (Pacer.slice p);
+          let b = timed round_ns (fun () -> L.round ~poll l) in
           incr rounds;
+          engine_ns := !engine_ns + b.ns;
           if measuring then measure_round b;
           ignore (Term.take_winch term);
           let rows, columns = Term.size term in
@@ -303,19 +355,25 @@ module Make (E : Rk86_engine.Engine.S) = struct
               if !note <> "" then !note
               else match List.rev (L.notes l) with n :: _ -> Inject.note_to_string n | [] -> ""
             in
-            Printf.sprintf " %d.%d s  %s  Ctrl-] q quit, r reset, l load, w save" (ms / 1000)
+            let policy =
+              match Inject.policy (L.inject l) with Monitor -> "monitor" | Game -> "game"
+            in
+            Printf.sprintf " %d.%d s  %s  keys: %s  policy: %s  %s  Ctrl-] q r l s w g" (ms / 1000)
               (ms mod 1000 / 100)
-              last
+              (Pacer.label p) input policy last
           in
           let fresh = L.take_fresh l in
-          if fresh <> None || (status, (rows, columns)) <> !drawn then
-            match L.cells l with
-            | Some c ->
-                let s, bytes = Screen.draw !screen ~rows ~columns ~status c in
-                screen := s;
-                drawn := (status, (rows, columns));
-                Term.write term bytes
-            | None -> ()
+          (if fresh <> None || (status, (rows, columns)) <> !drawn then
+             match L.cells l with
+             | Some c ->
+                 let s, bytes =
+                   timed draw_ns (fun () -> Screen.draw !screen ~rows ~columns ~status c)
+                 in
+                 screen := s;
+                 drawn := (status, (rows, columns));
+                 timed write_ns (fun () -> Term.write term bytes)
+             | None -> ());
+          timed pace_ns (fun () -> Pacer.after_round p ~cycle:(L.cycle l) ~clocks:b.clocks ~ns:b.ns)
         done;
         if measuring then
           Some
@@ -323,10 +381,16 @@ module Make (E : Rk86_engine.Engine.S) = struct
               clocks = L.cycle l - cycle0;
               wall_ns = now_ns () - start;
               rounds = !rounds;
+              engine_ns = !engine_ns;
+              round_ns = !round_ns;
+              draw_ns = !draw_ns;
+              write_ns = !write_ns;
+              pace_ns = !pace_ns;
               keys = !keys;
               missed = !missed;
               scan_ns = List.rev !scans;
               frame_ns = List.rev !frames;
+              input;
             }
         else None)
 

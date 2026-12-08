@@ -47,7 +47,9 @@ end
 type header = {
   image : string;  (** The digest of the initial image. *)
   rom : string;  (** The ROMs, see {!rom_identity}. *)
-  policy : string;  (** The key delivery policy, one word. *)
+  policy : string;
+      (** The key delivery policy the session started with, one word. A change of policy is not
+          logged: a replay applies the [keys] lines as they are. *)
 }
 
 val rom_identity : string

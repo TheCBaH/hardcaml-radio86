@@ -13,7 +13,8 @@
   test_keymap
   test_render
   test_glyphs
-  test_prompt)
+  test_prompt
+  test_pacer)
  (inline_tests)
  (preprocess
   (pps ppx_expect))

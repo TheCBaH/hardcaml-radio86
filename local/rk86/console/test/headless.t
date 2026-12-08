@@ -52,3 +52,14 @@ The frames of a run go under the private tree, a text file for each change of th
   headless: 400000 clocks, 1 frames, 1 written, 0 key lines, screen HASH
   $ ls out/rk86/private/frames | head -1
   frame-00000.txt
+
+The key policy and the keys played: refused forms, and a game key pressed and released over a run:
+
+  $ $console --headless --clocks 100 --policy game --type A
+  rk86_console: --policy game is for a guest that is not typed to
+  [2]
+  $ $console --headless --clocks 100 --play nokey@10
+  rk86_console: --play nokey@10: KEY@MS[+HOLD] with a key of the RK86
+  [2]
+  $ $console --headless --clocks 2100000 --policy game --play space@1+5 | sed 's/screen .*/screen HASH/'
+  headless: 2100000 clocks, 6 frames, 0 written, 2 key lines, screen HASH

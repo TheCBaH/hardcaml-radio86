@@ -325,8 +325,8 @@ module Make (E : Rk86_engine.Engine.S) = struct
     let c = 200_000 in
     scenario ~name:"a game press during a split load" ~extra:[ c ]
       ~setup:(fun h ->
-        at h 100_000 (Policy Game);
         at h c (Load { sha256 = Fixture.program_sha; entry = 0 });
+        at h (c + 1_000) (Policy Game);
         at h (c + 5_000) (Press (key "B"));
         at h (c + 7_000) (Load { sha256 = Fixture.program_sha; entry = 0 }))
       ~until:(fun h -> H.cycle h >= c + Session.load_clocks + Session.reset_clocks + 20_000)
@@ -502,10 +502,10 @@ module Make (E : Rk86_engine.Engine.S) = struct
         = Fixture.marker
     | None -> true
 
-  (* the three launch keys are taken, and the program has had time to run *)
+  (* the three launch keys are taken, which selects the game policy, and the program has had time to run *)
   let launched h =
     n_accepted h = 3
-    && idle h
+    && Inject.policy (H.inject h) = Game
     && match List.rev (H.accepted h) with (c, _, _) :: _ -> H.cycle h >= c + 200_000 | [] -> false
 
   let loads h =
@@ -518,7 +518,7 @@ module Make (E : Rk86_engine.Engine.S) = struct
   let startup_tape () =
     let image = Fixture.tape_image in
     scenario ~image ~name:"a tape as the initial image"
-      ~setup:(fun h -> List.iter (fun k -> at h 0 (Tap k)) (Inject.launch_keys 0))
+      ~setup:(fun h -> at h 0 (Start (Inject.launch_keys 0)))
       ~until:launched
       ~verify:(fun h ->
         let s = L.session (H.loop h) in
@@ -526,6 +526,7 @@ module Make (E : Rk86_engine.Engine.S) = struct
         check "no load line" (loads h = []);
         check "a press and a release for each of G, 0 and Enter" (List.length (key_lines h) = 6);
         check "the program ran" (marker_shown h);
+        check "the launch ended in the game policy" (Inject.policy (H.inject h) = Game);
         check "the image is in the bundle" (List.mem image (L.images (H.loop h))))
       ()
 
@@ -548,6 +549,7 @@ module Make (E : Rk86_engine.Engine.S) = struct
           (List.length (key_lines h) = 6
           && List.for_all (fun (cy, _, _) -> cy > release) (key_lines h));
         check "the program ran" (marker_shown h);
+        check "the launch ended in the game policy" (Inject.policy (H.inject h) = Game);
         check "the image is in the bundle" (List.mem image (L.images (H.loop h))))
       ()
 

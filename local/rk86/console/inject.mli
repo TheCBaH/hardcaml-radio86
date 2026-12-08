@@ -31,9 +31,12 @@ type request =
   | Load of { sha256 : string; entry : int }
   | Launch of key list
       (** Monitor keys typed after the [Load] requested before it at the same boundary, only if that
-          load was taken: a refused one leaves the monitor alone. *)
+          load was taken: a refused one leaves the monitor alone. With [game_on_launch] the policy
+          becomes [Game] when the guest has taken the last of them. *)
+  | Start of key list  (** The same keys for a program already in the image, as with [--load]. *)
   | Policy of policy
-      (** The other policy, from this boundary: whatever is held or queued is released and dropped. *)
+      (** That policy from this boundary: whatever is held or queued is released and dropped, and a
+          launch under way no longer selects one. A [Reset] or [Load] selects [Monitor]. *)
 
 type config = {
   boot : int;  (** The boot deadline, from the release of RESET. *)
@@ -43,6 +46,7 @@ type config = {
   scans : int;  (** M: scans that must not see a released key before the next press. *)
   fallback : int;  (** The game policy's T: a key not read in this time is released. *)
   hold : int;  (** The game policy's hold window for a [Tap]. *)
+  game_on_launch : bool;  (** The keys of a [Launch] or [Start] end in the [Game] policy. *)
 }
 
 val ms : int -> int
@@ -60,6 +64,7 @@ type what =
   | Boot_failed of { dropped : int }
   | Stalled of { key : string }  (** A drain with no watched fetch. *)
   | Refused of string
+  | Game_keys  (** A launch's last key was taken: the program has the keys now. *)
 
 type note = { cycle : int; what : what }
 
@@ -100,6 +105,7 @@ val next_deadline : t -> int option
 val sent : t -> int64 * int
 (** The keyboard inputs the injector has applied. *)
 
+val policy : t -> policy
 val phase : t -> string
 val queued : t -> int
 

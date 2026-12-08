@@ -38,6 +38,22 @@ let%expect_test "the console on a terminal" =
   let typed s = contains (String.sub s mark (String.length s - mark)) "\027[0mA" in
   let out = wait_for pty ~seconds:90. out typed in
   Printf.printf "the key reaches the screen: %b\n" (typed out);
+  (* Ctrl-] s cycles the speed, and the status line follows *)
+  let out =
+    List.fold_left
+      (fun out (name, label) ->
+        let mark = String.length out in
+        Pty.send pty "\029s";
+        let shown s =
+          let s = String.sub s mark (String.length s - mark) in
+          contains s ("speed: " ^ name) && contains s label
+        in
+        let out = wait_for pty ~seconds:60. out shown in
+        Printf.printf "speed %s: %b\n" name (shown out);
+        out)
+      out
+      [ ("x2", "% x2"); ("x4", "% x4"); ("max", "% max"); ("100%", "%  keys") ]
+  in
   (* Ctrl-] l asks for a tape file, loads it into the running machine and starts it *)
   let tape = Filename.concat (Sys.getcwd ()) "launch.rk" in
   Out_channel.with_open_bin tape (fun oc -> output_string oc Rk86_engine_fixture.Fixture.tape);
@@ -48,6 +64,14 @@ let%expect_test "the console on a terminal" =
   let marker = Rk86_engine_fixture.Fixture.marker in
   let out = wait_for pty ~seconds:240. out (fun s -> contains s marker) in
   Printf.printf "the program's screen is drawn: %b\n" (contains out marker);
+  (* the launch ended in the game policy, and Ctrl-] g changes it back *)
+  let out = wait_for pty ~seconds:60. out (fun s -> contains s "policy: game") in
+  Printf.printf "the launch selects the game policy: %b\n" (contains out "policy: game");
+  let mark = String.length out in
+  Pty.send pty "\029g";
+  let monitor s = contains (String.sub s mark (String.length s - mark)) "policy: monitor" in
+  let out = wait_for pty ~seconds:60. out monitor in
+  Printf.printf "Ctrl-] g selects the monitor policy: %b\n" (monitor out);
   Pty.send pty "\029q";
   let out = wait_for pty ~seconds:30. out (fun s -> contains s "\027[?1049l") in
   Printf.printf "alternate screen left: %b\n" (contains out "\027[?1049l");
@@ -82,8 +106,14 @@ let%expect_test "the console on a terminal" =
     raw: true
     the prompt is drawn: true
     the key reaches the screen: true
+    speed x2: true
+    speed x4: true
+    speed max: true
+    speed 100%: true
     the file is asked for: true
     the program's screen is drawn: true
+    the launch selects the game policy: true
+    Ctrl-] g selects the monitor policy: true
     alternate screen left: true
     exit: true
     restored: true

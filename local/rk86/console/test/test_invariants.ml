@@ -142,7 +142,8 @@ let step r sp =
         | Dropped _ -> "dropped"
         | Boot_failed _ -> "boot failed"
         | Stalled _ -> "stalled"
-        | Refused _ -> "refused"))
+        | Refused _ -> "refused"
+        | Game_keys -> "game keys"))
     out.notes;
   List.iter
     (function

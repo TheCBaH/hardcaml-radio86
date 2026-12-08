@@ -3,7 +3,7 @@
     serves the legacy bytes and the kitty events: a character comes from the event's text, else its
     shifted alternate key, else the base key with the modifiers as they are. *)
 
-type command = Quit | Reset | Load | Speed | Save  (** The session. *)
+type command = Quit | Reset | Load | Speed | Save | Policy  (** The session. *)
 
 type config = {
   clear : Term.Parser.code;  (** The key of STR. *)

@@ -118,7 +118,8 @@ let show_out = function
       | Reset -> "reset"
       | Load -> "load"
       | Speed -> "speed"
-      | Save -> "save")
+      | Save -> "save"
+      | Policy -> "policy")
   | Cancelled -> "cancelled"
   | Unsupported s -> "unsupported " ^ s
 
@@ -352,6 +353,7 @@ let%expect_test "ctrl-] commands" =
   both "load" [ "\029l" ] [ "\027[93;5u\027[108u" ];
   both "speed" [ "\029s" ] [ "\027[93;5u\027[115u" ];
   both "save" [ "\029w" ] [ "\027[93;5u\027[119u" ];
+  both "policy" [ "\029g" ] [ "\027[93;5u\027[103u" ];
   both "literal" [ "\029\029" ] [ "\027[93;5u\027[93;5u" ];
   both "cancelled" [ "\029x" ] [ "\027[93;5u\027[120u" ];
   both "after a command" [ "\029qa" ] [ "\027[93;5u\027[113u\027[97;;97u" ];
@@ -373,6 +375,9 @@ let%expect_test "ctrl-] commands" =
     save
       command save
       command save
+    policy
+      command policy
+      command policy
     literal
       tap ctrl+]
       press ctrl+]

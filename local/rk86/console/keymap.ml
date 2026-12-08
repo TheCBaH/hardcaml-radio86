@@ -1,6 +1,6 @@
 module P = Term.Parser
 
-type command = Quit | Reset | Load | Speed | Save
+type command = Quit | Reset | Load | Speed | Save | Policy
 type config = { clear : P.code; ruslat : P.code }
 
 let default = { clear = F 6; ruslat = F 7 }
@@ -110,6 +110,7 @@ let command_of = function
   | 'l' -> Some Load
   | 's' -> Some Speed
   | 'w' -> Some Save
+  | 'g' -> Some Policy
   | _ -> None
 
 let taps cps =

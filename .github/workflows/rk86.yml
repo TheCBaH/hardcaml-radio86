@@ -57,7 +57,7 @@ jobs:
         run: ${{ steps.container.outputs.exec }} local/scripts/summary-check.sh
       - name: Summaries
         if: always() && steps.summaries.outcome == 'success'
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@v7
         with:
           name: rk86-summary
           path: out/rk86/summary/*.json
@@ -97,7 +97,7 @@ jobs:
         run: ${{ steps.container.outputs.exec }} local/scripts/summary-check.sh
       - name: Summaries
         if: always() && steps.summaries.outcome == 'success'
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@v7
         with:
           name: rk86-engine-summary
           path: out/rk86/summary/*.json

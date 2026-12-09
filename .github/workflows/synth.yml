@@ -63,7 +63,7 @@ jobs:
         run: ${{ steps.container.outputs.exec }} make stage-uploads
       - name: Logs
         if: always() && steps.stage.outcome == 'success'
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@v7
         with:
           name: synth
           path: out/upload/
@@ -74,7 +74,7 @@ jobs:
         run: ${{ steps.container.outputs.exec }} local/scripts/summary-check.sh
       - name: Summaries
         if: always() && steps.summaries.outcome == 'success'
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@v7
         with:
           name: synth-summary
           path: out/rk86/summary/*.json

@@ -1,0 +1,155 @@
+// The Node driver of the call scripts (local/rk86/engine/callscript), over the WebAssembly build of
+// the engine. It prints what rk86_callscript replay prints for the native build.
+// usage: node callscript.mjs [--time] [--dump <line> <directory>] [--corrupt-read] <rk86.mjs> <script>
+import { createHash } from 'node:crypto';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+
+const ramWords = 0x8000;
+const args = process.argv.slice(2);
+let time = false;
+let dump = null;
+let corruptRead = false;
+while (args[0]?.startsWith('--')) {
+    const flag = args.shift();
+    if (flag === '--time') time = true;
+    else if (flag === '--dump') dump = { line: Number(args.shift()), dir: args.shift() };
+    else if (flag === '--corrupt-read') corruptRead = true;
+    else throw new Error(`unknown flag ${flag}`);
+}
+const [modulePath, scriptPath] = args;
+const createRk86 = (await import(pathToFileURL(resolve(modulePath)))).default;
+const M = await createRk86();
+
+// HEAPU8 is replaced when the memory grows: it is read from the module at each use
+const alloc = (bytes) => {
+    const p = M._malloc(bytes.length || 1);
+    M.HEAPU8.set(bytes, p);
+    return p;
+};
+const withMemory = (buffers, f) => {
+    const pointers = buffers.map(alloc);
+    try {
+        return f(...pointers);
+    } finally {
+        pointers.forEach((p) => M._free(p));
+    }
+};
+const cString = (s) => Buffer.from(`${s}\0`, 'latin1');
+const readCString = (p) => {
+    let end = p;
+    while (M.HEAPU8[end] !== 0) end++;
+    return Buffer.from(M.HEAPU8.slice(p, end)).toString('latin1');
+};
+const words = (Type, list) => new Uint8Array(Type.from(list).buffer);
+const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
+
+const varint = (out, n) => {
+    for (; n >= 0x80; n = Math.floor(n / 0x80)) out.push((n % 0x80) | 0x80);
+    out.push(n);
+};
+// the header of rk86-samples/1, from the roles the module names
+function header(tier, keep, watch) {
+    const roles = readCString(M._rk86_roles()).split(',').map((r) => r.split(':'));
+    const out = [...Buffer.from('rk86-samples/1\n'), tier === 'full' ? 0 : 1];
+    varint(out, keep.length);
+    for (const i of keep) {
+        const [name, width] = roles[i];
+        varint(out, name.length);
+        out.push(...Buffer.from(name));
+        varint(out, Number(width));
+    }
+    varint(out, watch.length);
+    for (const a of watch) out.push(a & 0xff, a >> 8);
+    return Uint8Array.from(out);
+}
+
+const list = (word) => {
+    const values = word.slice(word.indexOf('=') + 1);
+    return values === '' ? [] : values.split(',').map(Number);
+};
+const image = (file) => {
+    const out = new Uint8Array(ramWords);
+    if (file !== 'zero') out.set(readFileSync(join(dirname(scriptPath), file)));
+    return out;
+};
+
+let engine = 0;
+let runClocks = 0;
+let runNs = 0n;
+let corrupted = false;
+const live = () => {
+    if (!engine) throw new Error('there is no engine');
+    return engine;
+};
+
+const operations = {
+    create(tier, keepWord, watchWord, imageWord) {
+        const keep = list(keepWord);
+        const watch = list(watchWord);
+        engine = withMemory(
+            [words(Int32Array, keep), words(Uint16Array, watch), image(imageWord.slice(6))],
+            (k, w, i) => M._rk86_create(tier === 'full' ? 0 : 1, k, keep.length, w, watch.length, i),
+        );
+        const bytes = header(tier, keep, watch);
+        return [`create ${sha256(bytes)} ${readCString(M._rk86_roles())}`, bytes];
+    },
+    stage(digest, file) {
+        const h = live();
+        const index = withMemory([image(file), cString(digest)], (i, d) => M._rk86_stage(h, i, d));
+        return [`stage ${index}`];
+    },
+    action(cycle, kind, a, b) {
+        const rc = M._rk86_action(live(), BigInt(cycle), Number(kind), BigInt(a), BigInt(b));
+        return [`action ${rc}`];
+    },
+    run(clocks, stop) {
+        const h = live();
+        const from = M._rk86_cycle(h);
+        const start = process.hrtime.bigint();
+        const length = Number(M._rk86_run(h, BigInt(clocks), Number(stop)));
+        runNs += process.hrtime.bigint() - start;
+        const cycle = M._rk86_cycle(h);
+        runClocks += Number(cycle - from);
+        const p = M._rk86_batch(h);
+        const bytes = M.HEAPU8.slice(p, p + length);
+        return [`run ${length} ${sha256(bytes)} ${cycle}`, bytes];
+    },
+    ram(addr, len) {
+        const h = live();
+        const out = [];
+        for (let i = 0; i < Number(len); i++) {
+            const v = M._rk86_ram(h, Number(addr) + i);
+            if (v < 0) break;
+            out.push(v);
+        }
+        const bytes = Uint8Array.from(out);
+        if (corruptRead && !corrupted && bytes.length > 0) {
+            bytes[0] ^= 1;
+            corrupted = true;
+        }
+        return [`ram ${bytes.length} ${sha256(bytes)}`, bytes];
+    },
+    close() {
+        M._rk86_close(live());
+        engine = 0;
+        return ['close'];
+    },
+};
+
+const lines = readFileSync(scriptPath, 'utf8').split('\n');
+if (lines.at(-1) === '') lines.pop();
+lines.forEach((line, i) => {
+    const [op, ...rest] = line.split(' ');
+    if (!Object.hasOwn(operations, op)) throw new Error(`line ${i + 1}: unknown operation`);
+    const [result, bytes = new Uint8Array()] = operations[op](...rest);
+    process.stdout.write(`${result}\n`);
+    if (dump?.line === i + 1) writeFileSync(join(dump.dir, `wasm-${dump.line}.bin`), bytes);
+});
+if (time) {
+    const seconds = Number(runNs) / 1e9;
+    console.error(
+        `wasm: ${runClocks} clocks in ${seconds.toFixed(2)} s, ${Math.round(runClocks / seconds)} clocks/s`,
+    );
+}

@@ -6,7 +6,7 @@ RIVET_TOOL = scripts/rivet-tool.sh
 SEEDS ?= 24
 UNITS ?= 150
 
-.PHONY: deps versions build test test-observatory test-vm80a test-local test-workloads workloads-vm80a fmt fmt-check fetch observe-test rtl-test verilog-test exerciser-test synth-stat lockstep-test rtl-lockstep-test pin-check signals-check stage-uploads rom-scan rk86-test rk86-verilog-test rk86-long-test rk86-bounded-test rk86-ref-test rk86-engine-test rk86-oracle-test ci clean
+.PHONY: deps versions build test test-observatory test-vm80a test-local test-workloads workloads-vm80a fmt fmt-check fetch observe-test rtl-test verilog-test exerciser-test synth-stat lockstep-test rtl-lockstep-test pin-check signals-check stage-uploads rom-scan rk86-test rk86-verilog-test rk86-long-test rk86-bounded-test rk86-ref-test rk86-engine-test rk86-oracle-test web-wasm web-callscript ci clean
 
 deps:
 	opam install . --deps-only --with-test -y
@@ -111,6 +111,16 @@ rk86-oracle-test: build
 	mkdir -p $(TMPDIR)
 	$(DUNE) exec --no-print-directory -- local/rk86/engine/slow/engine_slow.exe --oracle
 
+# The batched engine as a WebAssembly module, _build/web/rk86.mjs (emcc and node of the image).
+web-wasm:
+	local/scripts/web-wasm.sh
+
+# Call scripts: every operation of the engine's C ABI, the native library against the WebAssembly module
+# under Node.
+web-callscript: export RK86_OUT = $(RK86_ROOT)
+web-callscript: web-wasm
+	local/scripts/web-callscript.sh
+
 # 8080EX1 on the emitted Verilog under Verilator: about half an hour of one core, so not part of ci.
 exerciser-test: build
 	local/scripts/exerciser-test.sh "$$($(FETCH) $(RETROCPU))"
@@ -139,7 +149,7 @@ rom-scan:
 	local/scripts/summary-check.sh
 	local/scripts/rom-scan.sh out/upload
 
-# The Rivet commit is named in four places.
+# The Rivet and err_trace pins are named in several places.
 pin-check:
 	scripts/pin-check.sh
 

@@ -8,9 +8,8 @@ type options = { cache : bool }
 
 let default = { cache = true }
 
-(* the commands that build the library, from its directory: the model, then the stub with it. A
-   profiled build of the stub's own main runs the boot, and the library is built again from the
-   profile. *)
+(* the commands that build the library, from the directory of the verilated model. A profiled build
+   of the stub's own main runs the boot, and the library is built again from the profile. *)
 let build_commands ~ram_member =
   let objects =
     "obj/verilated.o obj/verilated_threads.o obj/rk86_samples_stub.o obj/Vrk86_top__ALL.a"
@@ -22,8 +21,6 @@ let build_commands ~ram_member =
       ram_member cflags
   in
   [
-    "verilator --cc --top-module rk86_top -O3 -Wno-fatal -Wno-COMBDLY -Wno-CMPCONST -Wno-UNSIGNED \
-     --Mdir obj rk86_top.v rk86_samples_stub.cpp";
     make "-DRK86_TRAIN -fprofile-generate -fprofile-update=single";
     "g++ -fprofile-generate -o train " ^ objects ^ " -lpthread";
     "./train";
@@ -40,34 +37,21 @@ let rec mkdir_p dir =
 
 let remove_tree dir = ignore (Sys.command (Printf.sprintf "rm -rf %s" (Filename.quote dir)))
 
-(* the simulation build with an idle bench, the RAM readable from C++ *)
-let verilog () =
-  let circuit = Rk86.Top.circuit_loaded () in
-  Hardcaml.Signal_graph.filter (Hardcaml.Circuit.signal_graph circuit) ~f:(fun s ->
-      (not (Hardcaml.Signal.is_empty s)) && List.mem Rk86.Ram.name (Hardcaml.Signal.names s))
-  |> List.iter (fun s -> ignore (Hardcaml.Signal.set_comment s "verilator public_flat_rd"));
-  let b = Buffer.create (1 lsl 20) in
-  Hardcaml.Rtl.output ~output_mode:(To_buffer b) Verilog circuit;
-  Buffer.contents b
-
-let write file text = Out_channel.with_open_bin file (fun oc -> output_string oc text)
-
 let build ~cache =
   let root = Filename.concat (Sys.getenv "TMPDIR") "batched" in
   let builds = Filename.concat root "build" and cache_dir = Filename.concat root "cache" in
   mkdir_p builds;
   mkdir_p cache_dir;
-  let ram_member = Rk86.Ram.name in
-  let commands = build_commands ~ram_member in
-  let verilog = verilog () in
+  let commands = build_commands ~ram_member:Rk86_model.ram_member in
+  let verilog = Rk86_model.verilog () in
   let key =
-    Digest.to_hex (Digest.string (String.concat "\000" (verilog :: Stub_source.text :: commands)))
+    let inputs = verilog :: Rk86_model.stub :: Rk86_model.command :: commands in
+    Digest.to_hex (Digest.string (String.concat "\000" inputs))
   in
   let library = Filename.concat cache_dir (key ^ ".so") in
   if not (cache && Sys.file_exists library) then begin
     let dir = Filename.temp_dir ~temp_dir:builds "b" "" in
-    write (Filename.concat dir "rk86_top.v") verilog;
-    write (Filename.concat dir "rk86_samples_stub.cpp") Stub_source.text;
+    Rk86_model.generate ~dir ~verilog;
     List.iter
       (fun command ->
         let full = Printf.sprintf "cd %s && %s" (Filename.quote dir) command in
@@ -78,34 +62,39 @@ let build ~cache =
   end;
   library
 
-type lib = {
-  roles : unit -> string;
-  create : int -> int ptr -> int -> Unsigned.uint16 ptr -> int -> char ptr -> unit ptr;
-  stage : unit ptr -> char ptr -> string -> int;
-  action : unit ptr -> int64 -> int -> int64 -> int64 -> int;
-  run : unit ptr -> int64 -> int -> int64;
-  batch : unit ptr -> char ptr;
-  cycle : unit ptr -> int64;
-  ram : unit ptr -> int -> int;
-  close : unit ptr -> unit;
-}
-
-let bind path =
-  let from = Dl.dlopen ~filename:path ~flags:[ Dl.RTLD_NOW ] in
-  let f name typ = Foreign.foreign ~from name typ in
-  {
-    roles = f "rk86_roles" (void @-> returning string);
-    create =
-      f "rk86_create"
-        (int @-> ptr int @-> int @-> ptr uint16_t @-> int @-> ptr char @-> returning (ptr void));
-    stage = f "rk86_stage" (ptr void @-> ptr char @-> string @-> returning int);
-    action = f "rk86_action" (ptr void @-> int64_t @-> int @-> int64_t @-> int64_t @-> returning int);
-    run = f "rk86_run" (ptr void @-> int64_t @-> int @-> returning int64_t);
-    batch = f "rk86_batch" (ptr void @-> returning (ptr char));
-    cycle = f "rk86_cycle" (ptr void @-> returning int64_t);
-    ram = f "rk86_ram" (ptr void @-> int @-> returning int);
-    close = f "rk86_close" (ptr void @-> returning void);
+module Abi = struct
+  type t = {
+    roles : unit -> string;
+    create : int -> int ptr -> int -> Unsigned.uint16 ptr -> int -> char ptr -> unit ptr;
+    stage : unit ptr -> char ptr -> string -> int;
+    action : unit ptr -> int64 -> int -> int64 -> int64 -> int;
+    run : unit ptr -> int64 -> int -> int64;
+    batch : unit ptr -> char ptr;
+    cycle : unit ptr -> int64;
+    ram : unit ptr -> int -> int;
+    close : unit ptr -> unit;
   }
+
+  let bind path =
+    let from = Dl.dlopen ~filename:path ~flags:[ Dl.RTLD_NOW ] in
+    let f name typ = Foreign.foreign ~from name typ in
+    {
+      roles = f "rk86_roles" (void @-> returning string);
+      create =
+        f "rk86_create"
+          (int @-> ptr int @-> int @-> ptr uint16_t @-> int @-> ptr char @-> returning (ptr void));
+      stage = f "rk86_stage" (ptr void @-> ptr char @-> string @-> returning int);
+      action =
+        f "rk86_action" (ptr void @-> int64_t @-> int @-> int64_t @-> int64_t @-> returning int);
+      run = f "rk86_run" (ptr void @-> int64_t @-> int @-> returning int64_t);
+      batch = f "rk86_batch" (ptr void @-> returning (ptr char));
+      cycle = f "rk86_cycle" (ptr void @-> returning int64_t);
+      ram = f "rk86_ram" (ptr void @-> int @-> returning int);
+      close = f "rk86_close" (ptr void @-> returning void);
+    }
+
+  let load ~cache = bind (build ~cache)
+end
 
 (* a C array of at least one element, so that an empty list still has an address *)
 let array typ l =
@@ -122,7 +111,7 @@ module Make (O : sig
 end) =
 struct
   type t = {
-    lib : lib;
+    lib : Abi.t;
     h : unit ptr;
     header : Samples.header;
     header_bytes : string;
@@ -137,7 +126,7 @@ struct
     let header = Samples.header ~tier ~watch in
     let lib =
       Private.with_captured_output ~log:(Private.log "engine-batched") (fun () ->
-          let lib = bind (build ~cache:O.options.cache) in
+          let lib = Abi.load ~cache:O.options.cache in
           if lib.roles () <> roles_text Samples.Full then
             failwith "the stub's roles differ from the sample stream's";
           lib)

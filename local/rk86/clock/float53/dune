@@ -1,0 +1,9 @@
+(library
+ (name rk86_clock_float53)
+ (public_name hardcaml-radio86.rk86_clock.float53)
+ (modes byte native melange)
+ (implements hardcaml-radio86.rk86_clock))
+
+(rule
+ (action
+  (copy# ../src/float53.ml rk86_clock.ml)))

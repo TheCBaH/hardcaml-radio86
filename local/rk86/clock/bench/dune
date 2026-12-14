@@ -1,0 +1,5 @@
+; dune exec --profile release local/rk86/clock/bench/clock_bench.exe
+
+(executable
+ (name clock_bench)
+ (libraries rk86_clock rk86_stream))

@@ -1,0 +1,11 @@
+; The master clock. Virtual: int63 natively, a float (a JavaScript number) where int is 32 bits, so
+; every js_of_ocaml executable and melange.emit names the float53 implementation. Under
+; --profile float53 the native default is the float one too (make test-float53). Implementations use
+; the public name in (implements ...), as i8080_decode's do.
+
+(library
+ (name rk86_clock)
+ (public_name hardcaml-radio86.rk86_clock)
+ (modes byte native melange)
+ (virtual_modules rk86_clock)
+ (default_implementation rk86_clock_native))

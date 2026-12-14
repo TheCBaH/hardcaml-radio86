@@ -1,3 +1,4 @@
+module Clock = Rk86_clock
 module Samples = Rk86_stream.Samples
 module Tape = Rk86_spec.Tape
 module Session = Rk86_session.Session
@@ -92,7 +93,21 @@ let action : Session.action -> string = function
   | Stop -> "stop"
   | Checkpoint _ -> "checkpoint"
 
+(* the range the clock implementations share: past 2^31, past 2^32 and up to 2^53 - 1 *)
+let clocks () =
+  let past31 = Clock.add_int (Clock.of_int 0x7fff_ffff) 1 in
+  let past32 = Clock.mul_int (Clock.of_int 0x10000) 0x10000 in
+  let top = Option.get (Clock.of_string "9007199254740991") in
+  List.iter
+    (fun t -> print_endline (Clock.to_string (Clock.of_int64 (Clock.to_int64 t))))
+    [ past31; past32; Clock.add past31 past32; Clock.delta top past32; top ];
+  Printf.printf "%d %d %b\n"
+    (Clock.diff past31 (Clock.of_int 1))
+    (Clock.capped top past32 ~cap:1000)
+    Clock.O.(past31 < past32)
+
 let run () =
+  clocks ();
   let t = ok (Tape.parse tape) in
   let image = Tape.image t in
   Printf.printf "tape %04x-%04x\n" t.start t.end_;

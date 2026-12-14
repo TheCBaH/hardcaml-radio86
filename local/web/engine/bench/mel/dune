@@ -1,0 +1,11 @@
+(melange.emit
+ (target out)
+ (module_systems
+  (esm mjs))
+ (preprocess
+  (pps melange.ppx))
+ (libraries
+  rk86_engine_bench
+  rk86_wasm_engine_mel
+  hardcaml-radio86.i8080_decode.melange
+  hardcaml-radio86.rk86_clock.float53))

@@ -5,15 +5,16 @@
 
 type op =
   | Create of {
-      tier : Rk86_observe.Samples.tier;
+      tier : Rk86_stream.Samples.tier;
       keep : int list;  (** The index of each role the tier sends among those of [Full]. *)
       watch : int list;
       image : string option;  (** A file next to the script; none is a zero RAM. *)
     }
   | Stage of { sha256 : string; image : string }
-  | Action of { cycle : int; kind : int; a : int64; b : int64 }
+  | Action of { cycle : Rk86_clock.t; kind : int; a : int64; b : int64 }
   | Run of { clocks : int; stop : int }
   | Ram of { addr : int; len : int }
+  | Seed of Rk86_clock.t  (** Of a test build of the engine. *)
   | Close
 
 val print : op -> string
@@ -28,13 +29,14 @@ module type Abi = sig
   val roles : unit -> string
 
   val create :
-    tier:Rk86_observe.Samples.tier -> keep:int list -> watch:int list -> image:string -> engine
+    tier:Rk86_stream.Samples.tier -> keep:int list -> watch:int list -> image:string -> engine
 
   val stage : engine -> image:string -> sha256:string -> int
-  val action : engine -> cycle:int -> kind:int -> a:int64 -> b:int64 -> int
+  val action : engine -> cycle:Rk86_clock.t -> kind:int -> a:int64 -> b:int64 -> int
   val run : engine -> clocks:int -> stop:int -> string
-  val cycle : engine -> int
+  val cycle : engine -> Rk86_clock.t
   val ram : engine -> int -> int
+  val seed : engine -> cycle:Rk86_clock.t -> unit
   val close : engine -> unit
 end
 
@@ -53,8 +55,28 @@ module Make (A : Abi) : sig
   (** Runs one operation and records it. Raises [Invalid_argument] for one that needs an engine
       before [Create] or after [Close]. *)
 
-  val cycle : t -> int
+  val cycle : t -> Rk86_clock.t
 
   val script : t -> string
   (** The operations run so far, as a script. *)
+end
+
+(** The same script over an engine's own interface, to compare its adapters. Lines hold what the
+    interface gives: no role names, stage indices or return codes. *)
+module type Seeded = sig
+  include Rk86_session.Engine.S
+
+  val seed : t -> Rk86_clock.t -> unit
+  (** Moves a test build to a later clock without stepping the machine. *)
+end
+
+module Adapter (E : Seeded) : sig
+  type t
+
+  val create : images:(string -> string) -> t
+
+  val step : t -> op -> reply
+  (** Runs one operation. An action must be at the engine's clock; a kind or an image index the
+      engine cannot be asked for is refused without a call, and a run is cut to the longest an
+      engine takes. *)
 end

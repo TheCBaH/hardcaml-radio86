@@ -1,11 +1,13 @@
-module Samples = Rk86_observe.Samples
+module Clock = Rk86_clock
+module Samples = Rk86_stream.Samples
 
 type op =
   | Create of { tier : Samples.tier; keep : int list; watch : int list; image : string option }
   | Stage of { sha256 : string; image : string }
-  | Action of { cycle : int; kind : int; a : int64; b : int64 }
+  | Action of { cycle : Clock.t; kind : int; a : int64; b : int64 }
   | Run of { clocks : int; stop : int }
   | Ram of { addr : int; len : int }
+  | Seed of Clock.t
   | Close
 
 let numbers l = String.concat "," (List.map string_of_int l)
@@ -17,9 +19,11 @@ let print = function
         (numbers keep) (numbers watch)
         (Option.value image ~default:"zero")
   | Stage { sha256; image } -> Printf.sprintf "stage %s %s" sha256 image
-  | Action { cycle; kind; a; b } -> Printf.sprintf "action %d %d %Ld %Ld" cycle kind a b
+  | Action { cycle; kind; a; b } ->
+      Printf.sprintf "action %s %d %Ld %Ld" (Clock.to_string cycle) kind a b
   | Run { clocks; stop } -> Printf.sprintf "run %d %d" clocks stop
   | Ram { addr; len } -> Printf.sprintf "ram %d %d" addr len
+  | Seed c -> "seed " ^ Clock.to_string c
   | Close -> "close"
 
 exception Bad of string
@@ -31,6 +35,17 @@ let number s =
   match if digits s then int_of_string_opt s else None with
   | Some n -> n
   | None -> bad "not a number: %S" s
+
+(* a run may be longer than an int of 32 bits holds, and ends at its stop anyway *)
+let length s =
+  match if digits s then int_of_string_opt s else None with
+  | Some n -> n
+  | None -> if digits s then max_int else bad "not a number: %S" s
+
+let clock s =
+  match if digits s then Clock.of_string s else None with
+  | Some c -> c
+  | None -> bad "not a clock: %S" s
 
 let int64 s =
   let unsigned =
@@ -69,9 +84,10 @@ let op_of_words = function
       Create { tier; keep = list "keep" keep; watch = list "watch" watch; image }
   | [ "stage"; sha256; image ] -> Stage { sha256; image = file image }
   | [ "action"; cycle; kind; a; b ] ->
-      Action { cycle = number cycle; kind = number kind; a = int64 a; b = int64 b }
-  | [ "run"; clocks; stop ] -> Run { clocks = number clocks; stop = number stop }
+      Action { cycle = clock cycle; kind = number kind; a = int64 a; b = int64 b }
+  | [ "run"; clocks; stop ] -> Run { clocks = length clocks; stop = number stop }
   | [ "ram"; addr; len ] -> Ram { addr = number addr; len = number len }
+  | [ "seed"; c ] -> Seed (clock c)
   | [ "close" ] -> Close
   | w -> bad "unknown operation %S" (String.concat " " w)
 
@@ -93,14 +109,18 @@ module type Abi = sig
   val roles : unit -> string
   val create : tier:Samples.tier -> keep:int list -> watch:int list -> image:string -> engine
   val stage : engine -> image:string -> sha256:string -> int
-  val action : engine -> cycle:int -> kind:int -> a:int64 -> b:int64 -> int
+  val action : engine -> cycle:Clock.t -> kind:int -> a:int64 -> b:int64 -> int
   val run : engine -> clocks:int -> stop:int -> string
-  val cycle : engine -> int
+  val cycle : engine -> Clock.t
   val ram : engine -> int -> int
+  val seed : engine -> cycle:Clock.t -> unit
   val close : engine -> unit
 end
 
 type reply = { line : string; bytes : string }
+
+let digested name length bytes rest =
+  { line = Printf.sprintf "%s %d %s%s" name length (I8080_core.Sha256.hex bytes) rest; bytes }
 
 module Make (A : Abi) = struct
   type t = {
@@ -117,21 +137,17 @@ module Make (A : Abi) = struct
   let cycle t = A.cycle (engine t)
   let script t = String.concat "" (List.rev_map (fun op -> print op ^ "\n") t.ran)
   let plain line = { line; bytes = "" }
-
-  let digested name length bytes rest =
-    { line = Printf.sprintf "%s %d %s%s" name length (I8080_trace.Sha256.hex bytes) rest; bytes }
-
-  let image t file = Rk86.Sim.image (t.images file)
+  let image t file = Rk86_spec.Ram.image (t.images file)
 
   let exec t = function
     | Create { tier; keep; watch; image = file } ->
         let roles = Samples.roles Samples.Full in
         let header = { Samples.tier; roles = List.map (List.nth roles) keep; watch } in
         let header = Samples.Writer.header (Samples.Writer.create header) in
-        let image = match file with Some f -> image t f | None -> Rk86.Sim.image "" in
+        let image = match file with Some f -> image t f | None -> Rk86_spec.Ram.image "" in
         t.engine <- Some (A.create ~tier ~keep ~watch ~image);
         {
-          line = Printf.sprintf "create %s %s" (I8080_trace.Sha256.hex header) (A.roles ());
+          line = Printf.sprintf "create %s %s" (I8080_core.Sha256.hex header) (A.roles ());
           bytes = header;
         }
     | Stage { sha256; image = file } ->
@@ -141,7 +157,8 @@ module Make (A : Abi) = struct
     | Run { clocks; stop } ->
         let e = engine t in
         let batch = A.run e ~clocks ~stop in
-        digested "run" (String.length batch) batch (Printf.sprintf " %d" (A.cycle e))
+        digested "run" (String.length batch) batch
+          (Printf.sprintf " %s" (Clock.to_string (A.cycle e)))
     | Ram { addr; len } ->
         let e = engine t in
         let b = Buffer.create len in
@@ -155,6 +172,10 @@ module Make (A : Abi) = struct
         in
         go 0;
         digested "ram" (Buffer.length b) (Buffer.contents b) ""
+    | Seed cycle ->
+        let e = engine t in
+        A.seed e ~cycle;
+        plain ("seed " ^ Clock.to_string (A.cycle e))
     | Close ->
         A.close (engine t);
         t.engine <- None;
@@ -164,4 +185,92 @@ module Make (A : Abi) = struct
     let r = exec t op in
     t.ran <- op :: t.ran;
     r
+end
+
+module type Seeded = sig
+  include Rk86_session.Engine.S
+
+  val seed : t -> Clock.t -> unit
+end
+
+module Adapter (E : Seeded) = struct
+  module Session = Rk86_session.Session
+
+  type t = {
+    images : string -> string;
+    mutable staged : (string * string) list;  (** digest and image, by stage index *)
+    mutable engine : E.t option;
+  }
+
+  let create ~images = { images; staged = []; engine = None }
+
+  let engine t =
+    match t.engine with Some e -> e | None -> invalid_arg "Callscript: there is no engine"
+
+  let contents t = function Some f -> t.images f | None -> ""
+
+  (* the session's action for a kind of the C ABI; none for what an engine cannot be asked *)
+  let action t ~kind ~a ~b : Session.action option =
+    match kind with
+    | 0 -> Some (Keys { keys = a; modifiers = Int64.to_int b })
+    | 1 -> Some Reset
+    | 2 ->
+        Option.map
+          (fun (sha256, _) -> Session.Load { sha256; entry = 0 })
+          (List.nth_opt t.staged (Int64.to_int a))
+    | _ -> None
+
+  let step t = function
+    | Create { tier; keep; watch; image } ->
+        let roles = List.map fst (Samples.roles Samples.Full) in
+        if List.map (List.nth roles) keep <> List.map fst (Samples.roles tier) then
+          invalid_arg "Callscript: an engine sends the roles of its tier";
+        let images ~sha256 = List.assoc sha256 t.staged in
+        let e = E.create ~tier ~watch ~images ~image:(contents t image) () in
+        t.engine <- Some e;
+        t.staged <- [];
+        let header = E.header_bytes e in
+        { line = "create " ^ I8080_core.Sha256.hex header; bytes = header }
+    | Stage { sha256; image } ->
+        t.staged <- t.staged @ [ (sha256, t.images image) ];
+        { line = "stage"; bytes = "" }
+    | Action { cycle; kind; a; b } -> (
+        let e = engine t in
+        if not (Clock.equal cycle (E.cycle e)) then
+          invalid_arg
+            (Printf.sprintf "Callscript: an action at clock %s, the engine is at %s"
+               (Clock.to_string cycle)
+               (Clock.to_string (E.cycle e)));
+        match action t ~kind ~a ~b with
+        | Some action ->
+            E.apply e action;
+            { line = "action"; bytes = "" }
+        | None -> { line = "refused"; bytes = "" })
+    | Run { clocks; stop } ->
+        let e = engine t in
+        let stop =
+          Rk86_session.Stop.of_list
+            ((if stop land 1 <> 0 then [ Rk86_session.Stop.Watched_fetch ] else [])
+            @ if stop land 2 <> 0 then [ Ppi_read ] else [])
+        in
+        let batch = E.run e ~clocks:(min clocks 0x7fff_ffff) ~stop () in
+        digested "run" (String.length batch) batch
+          (Printf.sprintf " %s" (Clock.to_string (E.cycle e)))
+    | Ram { addr; len } ->
+        let read =
+          match E.ram (engine t) with
+          | Some read -> read
+          | None -> failwith "Callscript: the engine reads no RAM"
+        in
+        let len = max 0 (min len (Rk86_spec.Ram.words - addr)) in
+        let bytes = String.init len (fun i -> Char.chr (read (addr + i))) in
+        digested "ram" len bytes ""
+    | Seed cycle ->
+        let e = engine t in
+        E.seed e cycle;
+        { line = "seed " ^ Clock.to_string (E.cycle e); bytes = "" }
+    | Close ->
+        E.close (engine t);
+        t.engine <- None;
+        { line = "close"; bytes = "" }
 end

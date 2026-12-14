@@ -310,20 +310,41 @@ module Reader = struct
     in
     go 0 0L
 
+  (* a number of four bytes at most, without Int64; or -1 with the cursor where it was, at [start] *)
+  let rec short_from c start shift acc =
+    let v = byte c in
+    let acc = acc lor ((v land 0x7f) lsl shift) in
+    if v land 0x80 = 0 then acc
+    else if shift < 21 then short_from c start (shift + 7) acc
+    else begin
+      c.pos <- start;
+      -1
+    end
+
+  let short c = short_from c c.pos 0 0
+  let out_of_range c = bad "number out of range at byte %d" c.pos
+
   let varint c =
+    let n = short c in
+    if n >= 0 then n
+    else
+      let v = varint64 c in
+      if Int64.compare v 0L < 0 || Int64.compare v (Int64.of_int max_int) > 0 then out_of_range c;
+      Int64.to_int v
+
+  let wide c =
     let v = varint64 c in
-    if Int64.compare v 0L < 0 || Int64.compare v (Int64.of_int max_int) > 0 then
-      bad "number out of range at byte %d" c.pos;
-    Int64.to_int v
+    try Clock.of_int64 v with Invalid_argument _ -> out_of_range c
 
   let clock c =
-    let v = varint64 c in
-    try Clock.of_int64 v with Invalid_argument _ -> bad "number out of range at byte %d" c.pos
+    let n = short c in
+    if n >= 0 then Clock.of_int n else wide c
 
-  (* the clock the next varint of clocks is after [prev] *)
+  (* the clock the next number of clocks is after [prev] *)
   let after c prev =
-    let n = varint c in
-    try Clock.add_int prev n with Invalid_argument _ -> bad "number out of range at byte %d" c.pos
+    let n = short c in
+    try if n >= 0 then Clock.add_int prev n else Clock.add prev (wide c)
+    with Invalid_argument _ -> out_of_range c
 
   let uint16 c =
     let lo = byte c in
@@ -331,7 +352,7 @@ module Reader = struct
 
   let string c =
     let n = varint c in
-    if c.pos + n > String.length c.s then bad "truncated at byte %d" c.pos;
+    if n > String.length c.s - c.pos then bad "truncated at byte %d" c.pos;
     let s = String.sub c.s c.pos n in
     c.pos <- c.pos + n;
     s

@@ -278,3 +278,45 @@ let%expect_test "reset_release" =
     @25 end tstates=0 first_t1=none
     --
     |}]
+
+(* the sizes of a number: of the reader's short path, of an int of 32 bits and of a float's range *)
+let%expect_test "wide_clocks" =
+  let h = header Console in
+  let big s = Option.get (Rk86_clock.of_string s) in
+  let gaps = [ "127"; "128"; "268435455"; "268435456"; "2147483647"; "2147483648"; "4294967296" ] in
+  let cycle = ref Rk86_clock.zero in
+  let entries =
+    List.map
+      (fun gap ->
+        cycle := Rk86_clock.add !cycle (big gap);
+        S.Marker { cycle = !cycle; marker = Keys { applied = !cycle; keys = -1L; modifiers = 0 } })
+      gaps
+  in
+  let last = big "9007199254740991" in
+  let split =
+    List.map (fun e -> ([ e ], Rk86_clock.add_int (S.entry_cycle e) 1)) entries @ [ ([], last) ]
+  in
+  List.iter
+    (fun batches ->
+      let out = stream h batches in
+      let back =
+        List.map
+          (fun b -> match read h b with Ok (seen, r) -> (seen, r.end_) | Error e -> failwith e)
+          out
+      in
+      Printf.printf "%d batches: read back %b, encoded again %b\n" (List.length batches)
+        (back = batches)
+        (stream h back = out))
+    [ [ (entries, last) ]; split; [ ([], big "4294967296") ] ];
+  (* past every clock's range, and a number of eleven bytes *)
+  List.iter
+    (fun b -> match read h b with Ok _ -> print_endline "accepted" | Error e -> print_endline e)
+    [ "\x00\x00\xff\xff\xff\xff\xff\xff\xff\xff\xff\x01"; "\x00\x00" ^ String.make 10 '\x80' ];
+  [%expect
+    {|
+    1 batches: read back true, encoded again true
+    8 batches: read back true, encoded again true
+    1 batches: read back true, encoded again true
+    number out of range at byte 12
+    number too long at byte 12
+    |}]

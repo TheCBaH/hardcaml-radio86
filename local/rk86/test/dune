@@ -8,6 +8,7 @@
    ../gen/gen_roms.exe
    %{project_root}/thirdparty/emu80v4/dist/rk86/rk86.rom
    %{project_root}/PROVENANCE.md
+   %{project_root}/local/verilog/rk86_samples_stub.cpp
    (glob_files
     %{project_root}/thirdparty/emu80v4/dist/rk86/sdcard/GAMES/{TETRIS1,XONIX,XONIX-S,TETR2,TETRIS4,XONIX1,KLAD,PITON}.RK)
    %{project_root}/thirdparty/emu80v4/dist/rk86/sgr.bin))

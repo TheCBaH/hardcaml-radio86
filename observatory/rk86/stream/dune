@@ -1,0 +1,7 @@
+; The sample stream of an engine and the events of the observation, without a waveform, Hardcaml or
+; JSON: what the web console's pure libraries share with rk86_observe, which re-exports them.
+
+(library
+ (name rk86_stream)
+ (public_name hardcaml-radio86.rk86_stream)
+ (libraries i8080_core))

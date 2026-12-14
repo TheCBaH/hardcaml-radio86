@@ -12,7 +12,8 @@
   rivet.compute
   jsont
   jsont.bytesrw
-  i8080_trace))
+  i8080_trace
+  rk86_stream))
 
 (rule
  (with-stdout-to

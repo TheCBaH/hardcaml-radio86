@@ -5,17 +5,18 @@ module Clock = Rk86_clock
 module Producer = Rk86_engine.Producer
 module Stop = Rk86_engine.Stop
 
-type options = { cache : bool }
+type options = { cache : bool; test : bool }
 
-let default = { cache = true }
+let default = { cache = true; test = false }
 
 (* the commands that build the library, from the directory of the verilated model. A profiled build
    of the stub's own main runs the boot, and the library is built again from the profile. *)
-let build_commands ~ram_member =
+let build_commands ~ram_member ~test =
   let objects =
     "obj/verilated.o obj/verilated_threads.o obj/rk86_samples_stub.o obj/Vrk86_top__ALL.a"
   in
   let make cflags =
+    let cflags = if test then "-DRK86_TEST " ^ cflags else cflags in
     Printf.sprintf
       "make -C obj -f Vrk86_top.mk OPT_FAST=-O3 VM_USER_CFLAGS='-fPIC -O3 -DRK86_RAM=%s %s' \
        Vrk86_top__ALL.a verilated.o verilated_threads.o rk86_samples_stub.o"
@@ -38,12 +39,12 @@ let rec mkdir_p dir =
 
 let remove_tree dir = ignore (Sys.command (Printf.sprintf "rm -rf %s" (Filename.quote dir)))
 
-let build ~cache =
+let build ~cache ~test =
   let root = Filename.concat (Sys.getenv "TMPDIR") "batched" in
   let builds = Filename.concat root "build" and cache_dir = Filename.concat root "cache" in
   mkdir_p builds;
   mkdir_p cache_dir;
-  let commands = build_commands ~ram_member:Rk86_model.ram_member in
+  let commands = build_commands ~ram_member:Rk86_model.ram_member ~test in
   let verilog = Rk86_model.verilog () in
   let key =
     let inputs = verilog :: Rk86_model.stub :: Rk86_model.command :: commands in
@@ -74,9 +75,10 @@ module Abi = struct
     cycle : unit ptr -> int64;
     ram : unit ptr -> int -> int;
     close : unit ptr -> unit;
+    set_cycle : (unit ptr -> int64 -> int) option;  (** of a test build *)
   }
 
-  let bind path =
+  let bind ~test path =
     let from = Dl.dlopen ~filename:path ~flags:[ Dl.RTLD_NOW ] in
     let f name typ = Foreign.foreign ~from name typ in
     {
@@ -92,9 +94,12 @@ module Abi = struct
       cycle = f "rk86_cycle" (ptr void @-> returning int64_t);
       ram = f "rk86_ram" (ptr void @-> int @-> returning int);
       close = f "rk86_close" (ptr void @-> returning void);
+      set_cycle =
+        (if test then Some (f "rk86_test_set_cycle" (ptr void @-> int64_t @-> returning int))
+         else None);
     }
 
-  let load ~cache = bind (build ~cache)
+  let load ~cache ~test = bind ~test (build ~cache ~test)
 end
 
 (* a C array of at least one element, so that an empty list still has an address *)
@@ -127,7 +132,7 @@ struct
     let header = Samples.header ~tier ~watch in
     let lib =
       Private.with_captured_output ~log:(Private.log "engine-batched") (fun () ->
-          let lib = Abi.load ~cache:O.options.cache in
+          let lib = Abi.load ~cache:O.options.cache ~test:O.options.test in
           if lib.roles () <> roles_text Samples.Full then
             failwith "the stub's roles differ from the sample stream's";
           lib)
@@ -197,6 +202,11 @@ struct
     string_from_ptr (t.lib.batch t.h) ~length
 
   let cycle t = t.cycle
+
+  let seed t cycle =
+    match t.lib.set_cycle with
+    | Some set when set t.h (Clock.to_int64 cycle) = 0 -> t.cycle <- cycle
+    | _ -> invalid_arg "Rk86_engine_batched.seed"
 
   let ram t =
     Some

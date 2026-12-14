@@ -175,6 +175,19 @@ let chord () =
       Printf.printf "chord samples: %016Lx, %s\n" k.keys (hex batch)
   | _ -> print_endline "chord samples: lost"
 
+(* a batch of many events that give no record: a stack of JavaScript holds no frame for each *)
+let long_batch () =
+  let h = Samples.header ~tier:Console ~watch:[] in
+  let w = Samples.Writer.create h in
+  for i = 0 to 99_999 do
+    let cycle = Clock.of_int i in
+    Samples.Writer.marker w ~cycle (Keys { applied = cycle; keys = 0L; modifiers = 0 })
+  done;
+  let d = Decode.create ~resolve:(fun ~sha256 -> failwith sha256) h in
+  let out = ok (Decode.batch d (Samples.Writer.finish w ~end_:(Clock.of_int 100_000))) in
+  Printf.printf "long batch: %d events, %d records\n" (List.length out.events)
+    (List.length out.records)
+
 (* a run of ticks 9 clocks apart whose stride product passes 2^31 *)
 let stride () =
   let module T = Observe.Ticks in
@@ -248,6 +261,7 @@ let run () =
   deadlines two31;
   deadlines two32;
   chord ();
+  long_batch ();
   stride ();
   ticks_seed ();
   pipeline_seed ~count:seed ();

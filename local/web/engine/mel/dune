@@ -1,0 +1,8 @@
+; The WebAssembly engine under Melange: globalThis.rk86 is the shim's object.
+
+(library
+ (name rk86_wasm_engine_mel)
+ (modes melange)
+ (preprocess
+  (pps melange.ppx))
+ (libraries rk86_wasm_engine))

@@ -4,14 +4,20 @@
 
 (library
  (name rk86_engine_check)
- (modules rk86_engine_check)
+ (modules rk86_engine_check rk86_loop_check)
  (modes byte native melange)
- (libraries callscript rk86_session))
+ (libraries
+  callscript
+  rk86_console_core
+  rk86_session
+  rk86_stream
+  i8080_core
+  hardcaml-radio86.rk86_clock))
 
 (executable
  (name engine_check_native)
  (modules engine_check_native)
- (libraries rk86_engine_check rk86_engine_batched))
+ (libraries rk86_engine_check rk86_engine_batched unix))
 
 (executable
  (name engine_check_js)

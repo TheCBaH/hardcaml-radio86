@@ -66,3 +66,56 @@ for kind in jsoo mel; do
         exit 1
     fi
 done
+
+# the console's loop over each adapter against the native one, at several slices: the script's clocks
+# are matched, so the outputs are equal. The runs go in batches of the machine's cores.
+pids=
+running=0
+join() {
+    for pid in $pids; do wait "$pid"; done
+    pids=
+    running=0
+}
+spawn() { # output, then the arguments of run
+    out=$1
+    shift
+    run "$@" > "$out" &
+    pids="$pids $!"
+    running=$((running + 1))
+    [ $running -lt "$(nproc)" ] || join
+}
+
+spawn "$dir/loop.native" native rk86 loop 160000 fixed
+for boundary in 31 32; do
+    spawn "$dir/loop$boundary.native" native rk86-test loop-seeded $boundary 160000 fixed
+done
+for kind in jsoo mel; do
+    for slice in 1000 160000 1000000; do
+        for mode in fixed adaptive; do
+            spawn "$dir/loop.$kind.$slice.$mode" $kind rk86 loop $slice $mode
+        done
+    done
+    for boundary in 31 32; do
+        for mode in fixed adaptive; do
+            spawn "$dir/loop$boundary.$kind.$mode" $kind rk86-test loop-seeded $boundary 160000 $mode
+        done
+    done
+done
+join
+
+for kind in jsoo mel; do
+    for slice in 1000 160000 1000000; do
+        for mode in fixed adaptive; do
+            same "loop at $slice $mode: the native and $kind builds" \
+                "$dir/loop.native" "$dir/loop.$kind.$slice.$mode"
+        done
+    done
+    echo "web-node-test: loop: $kind identical at slices 1000, 160000 and 1000000, fixed and adaptive"
+    for boundary in 31 32; do
+        for mode in fixed adaptive; do
+            same "loop across 2^$boundary, $mode: the native and $kind builds" \
+                "$dir/loop$boundary.native" "$dir/loop$boundary.$kind.$mode"
+        done
+        echo "web-node-test: loop: $kind identical across 2^$boundary"
+    done
+done

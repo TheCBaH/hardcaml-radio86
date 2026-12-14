@@ -3,9 +3,13 @@ module type Env = sig
 
   val read : string -> string
   (** A whole file, one byte a character. *)
+
+  val now_ms : unit -> float
 end
 
 module Make (E : Callscript.Seeded) (Env : Env) = struct
+  module Loop_check = Rk86_loop_check.Make (E) (Env)
+
   (* a call script (§ callscript) over the engine; with [corrupt], a byte read from RAM is wrong *)
   let adapter ~corrupt path =
     let module Damaged = struct
@@ -34,9 +38,25 @@ module Make (E : Callscript.Seeded) (Env : Env) = struct
     let t = Runner.create ~images in
     List.iter (fun op -> print_endline (Runner.step t op).line) ops
 
+  let adaptive = function
+    | "fixed" -> false
+    | "adaptive" -> true
+    | m -> failwith ("not a mode: " ^ m)
+
   let main () =
     match Env.args with
     | [ "adapter"; script ] -> adapter ~corrupt:false script
     | [ "adapter"; "--corrupt-read"; script ] -> adapter ~corrupt:true script
-    | _ -> failwith "usage: adapter [--corrupt-read] <script>"
+    | [ "loop"; slice; mode ] ->
+        Loop_check.session ~slice:(int_of_string slice) ~adaptive:(adaptive mode)
+    | [ "loop-seeded"; boundary; slice; mode ] ->
+        let boundary =
+          match boundary with
+          | "31" -> 0x8000_0000L
+          | "32" -> 0x1_0000_0000L
+          | b -> failwith ("not a boundary: " ^ b)
+        in
+        Loop_check.seeded ~boundary ~slice:(int_of_string slice) ~adaptive:(adaptive mode)
+    | _ ->
+        failwith "usage: adapter [--corrupt-read] <script> | loop[-seeded <31|32>] <slice> <mode>"
 end

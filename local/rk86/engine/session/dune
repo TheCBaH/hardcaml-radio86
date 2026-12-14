@@ -1,0 +1,6 @@
+; The session log, the engine's signature, the decode fold and a bundle in memory, without Hardcaml
+; or files: what the web console's pure libraries share with rk86_engine, which re-exports them.
+
+(library
+ (name rk86_session)
+ (libraries rk86_spec rk86_stream i8080_core))

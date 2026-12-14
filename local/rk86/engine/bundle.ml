@@ -1,20 +1,7 @@
-type t = { session : Session.t; images : (string, string) Hashtbl.t }
+include Rk86_session.Bundle
 
 let ( let* ) = Result.bind
 let directory ~private_tree ~name = Filename.concat (Filename.concat private_tree "sessions") name
-let session t = t.session
-
-let resolve t ~sha256 =
-  match Hashtbl.find_opt t.images sha256 with
-  | Some image -> image
-  | None -> invalid_arg ("Bundle.resolve: no image " ^ sha256)
-
-let make session ~images =
-  let table = Hashtbl.create 8 in
-  List.iter (fun image -> Hashtbl.replace table (Session.digest image) image) images;
-  match List.find_opt (fun d -> not (Hashtbl.mem table d)) (Session.digests session) with
-  | Some d -> Error ("image " ^ d ^ " is missing")
-  | None -> Ok { session; images = table }
 
 let read file =
   try Ok (In_channel.with_open_bin file In_channel.input_all) with Sys_error m -> Error m
@@ -22,9 +9,8 @@ let read file =
 let open_ dir =
   let* text = read (Filename.concat dir "session.log") in
   let* session = Session.parse text in
-  let table = Hashtbl.create 8 in
-  let rec images = function
-    | [] -> Ok { session; images = table }
+  let rec images acc = function
+    | [] -> make session ~images:acc
     | d :: rest ->
         let file = Filename.concat (Filename.concat dir "images") (d ^ ".bin") in
         if not (Sys.file_exists file) then Error ("image " ^ d ^ " is missing")
@@ -32,12 +18,9 @@ let open_ dir =
           let* image = read file in
           if Session.digest image <> d then
             Error (Printf.sprintf "image %s is corrupt: its digest is %s" d (Session.digest image))
-          else begin
-            Hashtbl.replace table d image;
-            images rest
-          end
+          else images (image :: acc) rest
   in
-  images (Session.digests session)
+  images [] (Session.digests session)
 
 let of_files ~session ~images =
   let* text = read session in
@@ -64,13 +47,12 @@ let save ~dir session ~images =
       mkdir_p dir;
       let sub = Filename.concat dir "images" in
       Sys.mkdir sub 0o700;
-      Hashtbl.iter
-        (fun d image ->
-          if List.mem d (Session.digests session) then
-            Out_channel.with_open_bin
-              (Filename.concat sub (d ^ ".bin"))
-              (fun oc -> output_string oc image))
-        t.images;
+      List.iter
+        (fun d ->
+          Out_channel.with_open_bin
+            (Filename.concat sub (d ^ ".bin"))
+            (fun oc -> output_string oc (resolve t ~sha256:d)))
+        (Session.digests session);
       Out_channel.with_open_bin (Filename.concat dir "session.log") (fun oc ->
           output_string oc (Session.print session));
       Ok ()

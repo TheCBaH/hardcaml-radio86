@@ -1,6 +1,7 @@
 (* The native driver of the call scripts, over the shared library of the batched engine. *)
 open Ctypes
 module Abi = Rk86_engine_batched.Abi
+module Clock = Rk86_clock
 module Private = Rk86_engine.Private
 
 let lib =
@@ -38,15 +39,15 @@ module Native = struct
       (CArray.start image)
 
   let stage h ~image ~sha256 = (lib ()).stage h (CArray.start (bytes image)) sha256
-  let action h ~cycle ~kind ~a ~b = (lib ()).action h (Int64.of_int cycle) kind a b
-  let cycle h = Int64.to_int ((lib ()).cycle h)
+  let action h ~cycle ~kind ~a ~b = (lib ()).action h (Clock.to_int64 cycle) kind a b
+  let cycle h = Clock.of_int64 ((lib ()).cycle h)
 
   let run h ~clocks ~stop =
     let lib = lib () in
     let from = cycle h and start = Unix.gettimeofday () in
     let length = Int64.to_int (lib.run h (Int64.of_int clocks) stop) in
     run_seconds := !run_seconds +. (Unix.gettimeofday () -. start);
-    run_clocks := !run_clocks + cycle h - from;
+    run_clocks := !run_clocks + Clock.diff (cycle h) from;
     string_from_ptr (lib.batch h) ~length
 
   let ram h address = (lib ()).ram h address

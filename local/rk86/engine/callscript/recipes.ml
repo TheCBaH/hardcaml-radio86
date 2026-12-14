@@ -6,7 +6,7 @@ module Watch = Rk86_observe.Observe.Watch
 
 type session = {
   exec : Callscript.op -> unit;
-  cycle : unit -> int;
+  cycle : unit -> Rk86_clock.t;
   image : string -> string;  (** Writes an image next to the script and gives its name. *)
 }
 

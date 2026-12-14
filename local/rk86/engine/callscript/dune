@@ -4,7 +4,8 @@
 (library
  (name callscript)
  (modules callscript)
- (libraries rk86 rk86_observe i8080_trace))
+ (modes byte native melange)
+ (libraries rk86_spec rk86_stream i8080_core hardcaml-radio86.rk86_clock))
 
 (executable
  (name rk86_callscript)

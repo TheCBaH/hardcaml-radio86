@@ -5,13 +5,13 @@
 
 type op =
   | Create of {
-      tier : Rk86_observe.Samples.tier;
+      tier : Rk86_stream.Samples.tier;
       keep : int list;  (** The index of each role the tier sends among those of [Full]. *)
       watch : int list;
       image : string option;  (** A file next to the script; none is a zero RAM. *)
     }
   | Stage of { sha256 : string; image : string }
-  | Action of { cycle : int; kind : int; a : int64; b : int64 }
+  | Action of { cycle : Rk86_clock.t; kind : int; a : int64; b : int64 }
   | Run of { clocks : int; stop : int }
   | Ram of { addr : int; len : int }
   | Close
@@ -28,12 +28,12 @@ module type Abi = sig
   val roles : unit -> string
 
   val create :
-    tier:Rk86_observe.Samples.tier -> keep:int list -> watch:int list -> image:string -> engine
+    tier:Rk86_stream.Samples.tier -> keep:int list -> watch:int list -> image:string -> engine
 
   val stage : engine -> image:string -> sha256:string -> int
-  val action : engine -> cycle:int -> kind:int -> a:int64 -> b:int64 -> int
+  val action : engine -> cycle:Rk86_clock.t -> kind:int -> a:int64 -> b:int64 -> int
   val run : engine -> clocks:int -> stop:int -> string
-  val cycle : engine -> int
+  val cycle : engine -> Rk86_clock.t
   val ram : engine -> int -> int
   val close : engine -> unit
 end
@@ -53,7 +53,7 @@ module Make (A : Abi) : sig
   (** Runs one operation and records it. Raises [Invalid_argument] for one that needs an engine
       before [Create] or after [Close]. *)
 
-  val cycle : t -> int
+  val cycle : t -> Rk86_clock.t
 
   val script : t -> string
   (** The operations run so far, as a script. *)

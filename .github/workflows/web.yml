@@ -43,3 +43,5 @@ jobs:
         run: ${{ steps.container.outputs.exec }} make web-check
       - name: Adapters over the WebAssembly engine under Node
         run: ${{ steps.container.outputs.exec }} make web-node-test
+      - name: Throughput and size of each build
+        run: ${{ steps.container.outputs.exec }} make web-bench

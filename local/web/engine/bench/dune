@@ -1,0 +1,23 @@
+; The throughput of the console's loop over each build of the engine (make web-bench). Its JavaScript
+; builds link what the web worker will.
+
+(library
+ (name rk86_engine_bench)
+ (modules rk86_engine_bench)
+ (modes byte native melange)
+ (libraries rk86_console_core rk86_session hardcaml-radio86.rk86_clock))
+
+(executable
+ (name engine_bench_native)
+ (modules engine_bench_native)
+ (libraries rk86_engine_bench rk86_engine_batched unix))
+
+(executable
+ (name engine_bench_js)
+ (modules engine_bench_js)
+ (modes js)
+ (libraries
+  rk86_engine_bench
+  rk86_wasm_engine_jsoo
+  js_of_ocaml
+  hardcaml-radio86.rk86_clock.float53))

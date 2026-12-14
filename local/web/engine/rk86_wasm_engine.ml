@@ -1,0 +1,99 @@
+module Clock = Rk86_clock
+module Samples = Rk86_stream.Samples
+module Engine = Rk86_session.Engine
+module Session = Rk86_session.Session
+module Stop = Rk86_session.Stop
+
+module type Shim = sig
+  type handle
+
+  val roles : unit -> string
+  val create : tier:int -> keep:int array -> watch:int array -> image:string -> handle
+  val stage : handle -> image:string -> sha256:string -> int
+  val keys : handle -> cycle:float -> low:int -> high:int -> modifiers:int -> int
+  val reset : handle -> cycle:float -> int
+  val load : handle -> cycle:float -> index:int -> int
+  val run : handle -> clocks:int -> stop:int -> string
+  val cycle : handle -> float
+  val ram : handle -> int -> int
+  val close : handle -> unit
+end
+
+(* a clock as the shim takes it, a number of JavaScript *)
+let number c = Int64.to_float (Clock.to_int64 c)
+let clock n = Clock.of_int64 (Int64.of_float n)
+
+let roles_text roles =
+  String.concat "," (List.map (fun (name, width) -> Printf.sprintf "%s:%d" name width) roles)
+
+module Make (S : Shim) : Engine.S = struct
+  type t = {
+    h : S.handle;
+    header : Samples.header;
+    images : sha256:string -> string;
+    mutable schedule : Session.Schedule.t;
+    mutable cycle : Clock.t;
+    mutable closed : bool;
+  }
+
+  let create ~tier ?(watch = Rk86_stream.Observe.Watch.monitor) ?(images = Engine.no_images) ~image
+      () =
+    if S.roles () <> roles_text (Samples.roles Samples.Full) then
+      failwith "the stub's roles differ from the sample stream's";
+    let header = Samples.header ~tier ~watch in
+    let full = List.map fst (Samples.roles Samples.Full) in
+    let keep =
+      List.map (fun (name, _) -> Option.get (List.find_index (String.equal name) full)) header.roles
+    in
+    let h =
+      S.create
+        ~tier:(match tier with Samples.Full -> 0 | Console -> 1)
+        ~keep:(Array.of_list keep) ~watch:(Array.of_list header.watch)
+        ~image:(Rk86_spec.Ram.image image)
+    in
+    { h; header; images; schedule = Session.Schedule.initial; cycle = Clock.zero; closed = false }
+
+  let header t = t.header
+  let header_bytes t = Samples.Writer.header (Samples.Writer.create t.header)
+  let queued rc = if rc <> 0 then invalid_arg "Rk86_wasm_engine.apply"
+
+  let apply t (action : Session.action) =
+    let admit () = t.schedule <- Engine.admit t.schedule ~at:t.cycle action in
+    match action with
+    | Stop | Checkpoint _ -> ()
+    | Keys { keys; modifiers } ->
+        admit ();
+        (* an int of JavaScript holds 32 bits of the matrix *)
+        let low = Int64.to_int (Int64.logand keys 0xffff_ffffL)
+        and high = Int64.to_int (Int64.shift_right_logical keys 32) in
+        queued (S.keys t.h ~cycle:(number t.cycle) ~low ~high ~modifiers)
+    | Reset ->
+        admit ();
+        queued (S.reset t.h ~cycle:(number t.cycle))
+    | Load { sha256; _ } ->
+        let image = Engine.load_image ~images:t.images ~sha256 in
+        admit ();
+        let index = S.stage t.h ~image ~sha256 in
+        queued (S.load t.h ~cycle:(number t.cycle) ~index)
+
+  let run t ~clocks ?(stop = Stop.none) () =
+    if clocks < 1 then invalid_arg "Rk86_engine.run: clocks must be at least 1";
+    let mask =
+      (if Stop.mem stop Watched_fetch then 1 else 0) lor if Stop.mem stop Ppi_read then 2 else 0
+    in
+    let batch = S.run t.h ~clocks ~stop:mask in
+    t.cycle <- clock (S.cycle t.h);
+    batch
+
+  let cycle t = t.cycle
+
+  let ram t =
+    Some
+      (fun address -> match S.ram t.h address with -1 -> invalid_arg "Rk86_engine.ram" | v -> v)
+
+  let close t =
+    if not t.closed then begin
+      t.closed <- true;
+      S.close t.h
+    end
+end

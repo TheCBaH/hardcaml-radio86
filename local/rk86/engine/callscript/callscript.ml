@@ -178,3 +178,80 @@ module Make (A : Abi) = struct
     t.ran <- op :: t.ran;
     r
 end
+
+module Adapter (E : Rk86_session.Engine.S) = struct
+  module Session = Rk86_session.Session
+
+  type t = {
+    images : string -> string;
+    mutable staged : (string * string) list;  (** digest and image, by stage index *)
+    mutable engine : E.t option;
+  }
+
+  let create ~images = { images; staged = []; engine = None }
+
+  let engine t =
+    match t.engine with Some e -> e | None -> invalid_arg "Callscript: there is no engine"
+
+  let contents t = function Some f -> t.images f | None -> ""
+
+  (* the session's action for a kind of the C ABI; none for what an engine cannot be asked *)
+  let action t ~kind ~a ~b : Session.action option =
+    match kind with
+    | 0 -> Some (Keys { keys = a; modifiers = Int64.to_int b })
+    | 1 -> Some Reset
+    | 2 ->
+        Option.map
+          (fun (sha256, _) -> Session.Load { sha256; entry = 0 })
+          (List.nth_opt t.staged (Int64.to_int a))
+    | _ -> None
+
+  let step t = function
+    | Create { tier; keep; watch; image } ->
+        let roles = List.map fst (Samples.roles Samples.Full) in
+        if List.map (List.nth roles) keep <> List.map fst (Samples.roles tier) then
+          invalid_arg "Callscript: an engine sends the roles of its tier";
+        let images ~sha256 = List.assoc sha256 t.staged in
+        let e = E.create ~tier ~watch ~images ~image:(contents t image) () in
+        t.engine <- Some e;
+        let header = E.header_bytes e in
+        { line = "create " ^ I8080_core.Sha256.hex header; bytes = header }
+    | Stage { sha256; image } ->
+        t.staged <- t.staged @ [ (sha256, t.images image) ];
+        { line = "stage"; bytes = "" }
+    | Action { cycle; kind; a; b } -> (
+        let e = engine t in
+        if not (Clock.equal cycle (E.cycle e)) then
+          invalid_arg
+            (Printf.sprintf "Callscript: an action at clock %s, the engine is at %s"
+               (Clock.to_string cycle)
+               (Clock.to_string (E.cycle e)));
+        match action t ~kind ~a ~b with
+        | Some action ->
+            E.apply e action;
+            { line = "action"; bytes = "" }
+        | None -> { line = "refused"; bytes = "" })
+    | Run { clocks; stop } ->
+        let e = engine t in
+        let stop =
+          Rk86_session.Stop.of_list
+            ((if stop land 1 <> 0 then [ Rk86_session.Stop.Watched_fetch ] else [])
+            @ if stop land 2 <> 0 then [ Ppi_read ] else [])
+        in
+        let batch = E.run e ~clocks:(min clocks 0x7fff_ffff) ~stop () in
+        digested "run" (String.length batch) batch
+          (Printf.sprintf " %s" (Clock.to_string (E.cycle e)))
+    | Ram { addr; len } ->
+        let read =
+          match E.ram (engine t) with
+          | Some read -> read
+          | None -> failwith "Callscript: the engine reads no RAM"
+        in
+        let len = max 0 (min len (Rk86_spec.Ram.words - addr)) in
+        let bytes = String.init len (fun i -> Char.chr (read (addr + i))) in
+        digested "ram" len bytes ""
+    | Close ->
+        E.close (engine t);
+        t.engine <- None;
+        { line = "close"; bytes = "" }
+end

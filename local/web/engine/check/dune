@@ -1,0 +1,24 @@
+; The checks of the engine adapters: one program, built over the native batched engine and over the
+; WebAssembly one by js_of_ocaml and by Melange (mel/), whose outputs must be equal
+; (make web-node-test).
+
+(library
+ (name rk86_engine_check)
+ (modules rk86_engine_check)
+ (modes byte native melange)
+ (libraries callscript rk86_session))
+
+(executable
+ (name engine_check_native)
+ (modules engine_check_native)
+ (libraries rk86_engine_check rk86_engine_batched))
+
+(executable
+ (name engine_check_js)
+ (modules engine_check_js)
+ (modes js)
+ (libraries
+  rk86_engine_check
+  rk86_wasm_engine_jsoo
+  js_of_ocaml
+  hardcaml-radio86.rk86_clock.float53))

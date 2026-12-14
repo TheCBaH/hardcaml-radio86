@@ -1,0 +1,6 @@
+; The WebAssembly engine under js_of_ocaml: globalThis.rk86 is the shim's object.
+
+(library
+ (name rk86_wasm_engine_jsoo)
+ (modes byte)
+ (libraries rk86_wasm_engine js_of_ocaml))

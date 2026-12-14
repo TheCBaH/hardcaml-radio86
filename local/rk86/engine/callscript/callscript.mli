@@ -58,3 +58,16 @@ module Make (A : Abi) : sig
   val script : t -> string
   (** The operations run so far, as a script. *)
 end
+
+(** The same script over an engine's own interface, to compare its adapters. Lines hold what the
+    interface gives: no role names, stage indices or return codes. *)
+module Adapter (E : Rk86_session.Engine.S) : sig
+  type t
+
+  val create : images:(string -> string) -> t
+
+  val step : t -> op -> reply
+  (** Runs one operation. An action must be at the engine's clock; a kind or an image index the
+      engine cannot be asked for is refused without a call, and a run is cut to the longest an
+      engine takes. *)
+end

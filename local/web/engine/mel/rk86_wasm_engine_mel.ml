@@ -1,0 +1,32 @@
+module Shim = struct
+  type handle
+  type shim
+
+  external shim : shim = "rk86" [@@mel.scope "globalThis"]
+  external roles : shim -> string = "roles" [@@mel.send]
+
+  external create : shim -> int -> int array -> int array -> string -> handle = "create"
+  [@@mel.send]
+
+  external stage : shim -> handle -> string -> string -> int = "stage" [@@mel.send]
+  external keys : shim -> handle -> float -> int -> int -> int -> int = "keys" [@@mel.send]
+  external reset : shim -> handle -> float -> int = "reset" [@@mel.send]
+  external load : shim -> handle -> float -> int -> int = "load" [@@mel.send]
+  external run : shim -> handle -> int -> int -> string = "run" [@@mel.send]
+  external cycle : shim -> handle -> float = "cycle" [@@mel.send]
+  external ram : shim -> handle -> int -> int = "ram" [@@mel.send]
+  external close : shim -> handle -> unit = "close" [@@mel.send]
+
+  let roles () = roles shim
+  let create ~tier ~keep ~watch ~image = create shim tier keep watch image
+  let stage h ~image ~sha256 = stage shim h image sha256
+  let keys h ~cycle ~low ~high ~modifiers = keys shim h cycle low high modifiers
+  let reset h ~cycle = reset shim h cycle
+  let load h ~cycle ~index = load shim h cycle index
+  let run h ~clocks ~stop = run shim h clocks stop
+  let cycle h = cycle shim h
+  let ram h address = ram shim h address
+  let close h = close shim h
+end
+
+include Rk86_wasm_engine.Make (Shim)

@@ -35,6 +35,7 @@
   (hardcaml_verilator
    (= v0.17.0))
   hwfrp
+  js_of_ocaml
   js_of_ocaml-compiler
   jsont
   melange

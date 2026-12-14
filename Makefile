@@ -133,7 +133,9 @@ web-callscript: export RK86_OUT = $(RK86_ROOT)
 web-callscript: web-wasm
 	local/scripts/web-callscript.sh
 
-# The Node tests of the WebAssembly engine's shim.
+# The Node tests of the WebAssembly engine: its shim, and its adapters under js_of_ocaml and Melange against
+# the native batched engine.
+web-node-test: export RK86_OUT = $(RK86_ROOT)
 web-node-test: web-wasm
 	local/scripts/web-node-test.sh
 

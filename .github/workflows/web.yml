@@ -41,3 +41,5 @@ jobs:
         run: ${{ steps.container.outputs.exec }} make web-wasm web-callscript
       - name: Pure libraries under js_of_ocaml and Melange
         run: ${{ steps.container.outputs.exec }} make web-check
+      - name: Node tests of the WebAssembly engine
+        run: ${{ steps.container.outputs.exec }} make web-node-test

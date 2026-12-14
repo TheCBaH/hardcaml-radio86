@@ -1,0 +1,5 @@
+; make decode-bench
+
+(executable
+ (name decode_bench)
+ (libraries rk86_engine rk86_engine_batched rk86_observe))

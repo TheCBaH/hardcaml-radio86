@@ -6,7 +6,7 @@ RIVET_TOOL = scripts/rivet-tool.sh
 SEEDS ?= 24
 UNITS ?= 150
 
-.PHONY: deps versions build test test-observatory test-vm80a test-local test-workloads test-float53 workloads-vm80a fmt fmt-check fetch observe-test rtl-test verilog-test exerciser-test synth-stat lockstep-test rtl-lockstep-test pin-check signals-check stage-uploads rom-scan rk86-test rk86-verilog-test rk86-long-test rk86-bounded-test rk86-ref-test rk86-engine-test rk86-oracle-test web-wasm web-callscript web-check allowlist-check ci clean
+.PHONY: deps versions build test test-observatory test-vm80a test-local test-workloads test-float53 decode-bench workloads-vm80a fmt fmt-check fetch observe-test rtl-test verilog-test exerciser-test synth-stat lockstep-test rtl-lockstep-test pin-check signals-check stage-uploads rom-scan rk86-test rk86-verilog-test rk86-long-test rk86-bounded-test rk86-ref-test rk86-engine-test rk86-oracle-test web-wasm web-callscript web-check allowlist-check ci clean
 
 deps:
 	opam install . --deps-only --with-test -y
@@ -25,6 +25,14 @@ test:
 # Every dune test with the float clock of the JavaScript builds as the native one.
 test-float53:
 	$(DUNE) build @runtest --profile float53 --build-dir _build-float53
+
+# The CPU time to read and decode a recorded stream of each tier, to compare two builds of the decoder on the
+# same files: BENCH_FILE names them.
+BENCH_FILE ?= /tmp/rk86-decode
+
+decode-bench:
+	TMPDIR="$${TMPDIR:-/tmp}" $(DUNE) exec --no-print-directory --profile release --build-dir _build-release -- \
+	  local/rk86/engine/bench/decode_bench.exe $(BENCH_FILE)
 
 # The unit tests of one part: the common observatory, the third-party RTL, the locally generated RTL.
 test-observatory:

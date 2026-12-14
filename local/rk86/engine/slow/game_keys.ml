@@ -36,8 +36,9 @@ type run = {
 }
 
 let advance l c =
-  while L.cycle l < c do
-    ignore (L.round ~stop_at:c l)
+  let stop_at = Rk86_clock.of_int c in
+  while Rk86_clock.O.(L.cycle l < stop_at) do
+    ignore (L.round ~stop_at l)
   done
 
 let digest l (lo, hi) =
@@ -54,9 +55,9 @@ let launched ~game ~config =
   let limit = ms 6000 in
   let seen = ref None in
   while !seen = None do
-    if L.cycle l >= limit then
+    if Rk86_clock.to_int (L.cycle l) >= limit then
       fail "%s: no wait for a key after the launch by %d ms (%s; %s)" game.name
-        (L.cycle l / 16_000)
+        (Rk86_clock.to_int (L.cycle l) / 16_000)
         (Inject.phase (L.inject l))
         (String.concat "; " (List.map Inject.note_to_string (L.notes l)));
     let b = L.round l in
@@ -64,7 +65,8 @@ let launched ~game ~config =
     if started then
       List.iter
         (function
-          | Events.Fetch { cycle; addr } when addr = getc && !seen = None -> seen := Some cycle
+          | Events.Fetch { cycle; addr } when addr = getc && !seen = None ->
+              seen := Some (Rk86_clock.to_int cycle)
           | _ -> ())
         b.events
   done;
@@ -72,11 +74,12 @@ let launched ~game ~config =
 
 let send l ~input ~at ~hold name =
   let k = Inject.key name in
+  let script at r = L.script l ~at:(Rk86_clock.of_int at) (Request r) in
   match input with
   | Press_release ->
-      L.script l ~at (Request (Press k));
-      L.script l ~at:(at + hold) (Request (Release k))
-  | Tap -> L.script l ~at (Request (Tap k))
+      script at (Press k);
+      script (at + hold) (Release k)
+  | Tap -> script at (Tap k)
 
 let key_ms = 70
 let config = Inject.default

@@ -25,32 +25,32 @@ val phase_name : phase -> string
 type line_end = Enter | Dot
 
 type out =
-  | Phase of { cycle : int; phase : phase }  (** From the first fetch of its anchor. *)
+  | Phase of { cycle : Rk86_clock.t; phase : phase }  (** From the first fetch of its anchor. *)
   | Routine of {
       name : string;  (** The symbol at its address, or the address in hex. *)
       addr : int;
-      first : int;
-      last : int;
+      first : Rk86_clock.t;
+      last : Rk86_clock.t;
       depth : int;  (** Routines open around it. *)
       returned : bool;  (** [false]: cut off by RESET or the end of the capture. *)
     }
-  | Line of { cycle : int; text : string; ended : line_end }
+  | Line of { cycle : Rk86_clock.t; text : string; ended : line_end }
       (** The line buffer as the input ends; [text] up to the carriage return, bytes that are not
           printable ASCII as [\xNN]. *)
   | Command_line of {
-      cycle : int;
+      cycle : Rk86_clock.t;
       letter : char;
       parameters : (int option * int option * int option) option;
           (** At 7627-762c; [None] for the commands that take none. *)
       second : bool option;  (** The flag at 762d: a second parameter was typed. *)
     }
-  | Refused of { cycle : int }  (** The monitor prints its error mark. *)
-  | Planted of { cycle : int; addr : int; saved : int option }  (** A breakpoint. *)
-  | Restored of { cycle : int; addr : int; value : int option; original : bool }
+  | Refused of { cycle : Rk86_clock.t }  (** The monitor prints its error mark. *)
+  | Planted of { cycle : Rk86_clock.t; addr : int; saved : int option }  (** A breakpoint. *)
+  | Restored of { cycle : Rk86_clock.t; addr : int; value : int option; original : bool }
       (** The write to a planted breakpoint on return from it. *)
-  | Cursor of { cycle : int; addr : int option; x : int option; y : int option }
+  | Cursor of { cycle : Rk86_clock.t; addr : int option; x : int option; y : int option }
       (** At 7600 and 7602, after the instruction that changes them. *)
-  | Ruslat of { cycle : int; rus : bool option }  (** At 7606. *)
+  | Ruslat of { cycle : Rk86_clock.t; rus : bool option }  (** At 7606. *)
 
 type t
 

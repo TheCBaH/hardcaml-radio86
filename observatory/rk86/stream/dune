@@ -5,7 +5,7 @@
  (name rk86_stream)
  (public_name hardcaml-radio86.rk86_stream)
  (modes byte native melange)
- (libraries i8080_core))
+ (libraries i8080_core hardcaml-radio86.rk86_clock))
 
 (rule
  (with-stdout-to

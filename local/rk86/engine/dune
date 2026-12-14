@@ -2,4 +2,11 @@
 
 (library
  (name rk86_engine)
- (libraries rk86 rk86_observe rk86_session rk86_summary hardcaml unix))
+ (libraries
+  rk86
+  rk86_observe
+  rk86_session
+  rk86_summary
+  hardcaml
+  hardcaml-radio86.rk86_clock
+  unix))

@@ -2,7 +2,7 @@ open Rk86_observe
 
 let sample cycle ~dbin : Commits.sample =
   {
-    cycle;
+    cycle = Rk86_clock.of_int cycle;
     reset = Some false;
     a = Some 0x1234;
     dbin = Some dbin;
@@ -22,9 +22,10 @@ let%expect_test "finish_stamps_from_last" =
       List.iter
         (function
           | Commits.Discarded d ->
-              Printf.printf "last %d: discarded at %d since %d: %s\n" last d.cycle d.since d.why
+              Printf.printf "last %d: discarded at %s since %s: %s\n" last
+                (Rk86_clock.to_string d.cycle) (Rk86_clock.to_string d.since) d.why
           | _ -> ())
-        (Commits.finish ~last t))
+        (Commits.finish ~last:(Rk86_clock.of_int last) t))
     [ 6; 40 ];
   [%expect
     {|

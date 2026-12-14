@@ -62,7 +62,9 @@ let schedule () =
       let reference, ram = drive ~tier ~image:initial Runs.cyclesim ~stop steps in
       let marked =
         List.exists
-          (function Events.Action { cycle; marker = Load_done _ } -> cycle = release | _ -> false)
+          (function
+            | Events.Action { cycle; marker = Load_done _ } -> Rk86_clock.to_int cycle = release
+            | _ -> false)
           reference
       in
       if not marked then failwith "schedule: the load is not done at the release clock";
@@ -94,7 +96,9 @@ let idle () =
   in
   let frames events =
     List.length
-      (List.filter (function Events.Crtc (Frame { cycle; _ }) -> cycle > up | _ -> false) events)
+      (List.filter
+         (function Events.Crtc (Frame { cycle; _ }) -> Rk86_clock.to_int cycle > up | _ -> false)
+         events)
   in
   let reference, _ = drive ~tier:Console ~image:"" Runs.cyclesim ~stop steps in
   if frames reference = 0 then failwith "idle: no frame in the tail";
@@ -141,13 +145,16 @@ let launch () =
     (fun ((name, engine) as e) ->
       ignore e;
       let (summary, decoded), seconds = Runs.time (fun () -> replay ~tier:Console engine) in
-      if summary.end_ <> stop then failwith (name ^ ": the replay does not end at the stop");
+      if Rk86_clock.O.(summary.end_ <> stop) then
+        failwith (name ^ ": the replay does not end at the stop");
       if decoded.events <> reference.decoded.events then
         failwith (Printf.sprintf "launch: the events of %s differ from Cyclesim's" name);
       if decoded.records <> reference.decoded.records then
         failwith (Printf.sprintf "launch: the records of %s differ from Cyclesim's" name);
-      Printf.printf "launch %s replay: %d events, %d records identical, ends at %d, %.1f s\n%!" name
-        (List.length decoded.events) (List.length decoded.records) summary.end_ seconds)
+      Printf.printf "launch %s replay: %d events, %d records identical, ends at %s, %.1f s\n%!" name
+        (List.length decoded.events) (List.length decoded.records)
+        (Rk86_clock.to_string summary.end_)
+        seconds)
     [ Runs.verilator; Runs.batched ];
   (* the program's writes to the screen are in the records of a Full stream *)
   let _, decoded = replay ~tier:Full (snd Runs.batched) in
@@ -181,8 +188,8 @@ let tape_over_nonzero () =
     let d = Decode.create ~image:initial ~resolve:Fixture.images (E.header e) in
     let feed, finish = Fixture.fold_decode d in
     let run_to c =
-      while E.cycle e < c do
-        ignore (feed (E.run e ~clocks:(min 250_000 (c - E.cycle e)) ()))
+      while Rk86_clock.to_int (E.cycle e) < c do
+        ignore (feed (E.run e ~clocks:(min 250_000 (c - Rk86_clock.to_int (E.cycle e))) ()))
       done
     in
     run_to at;

@@ -1,3 +1,5 @@
+module Clock = Rk86_clock
+
 (* The table of MAME's radio86 (mamedev/mame src/mame/ussr/radio86.cpp, INPUT_PORTS radio86: LINE0-7
    are the scan lines and their bits the rows, bits 5-7 of LINE8 the modifiers). A key that types a
    character is named by the one it types in Latin without a modifier, the others by what they are. *)
@@ -16,14 +18,21 @@ let matrix =
 let modifiers = [| "shift"; "ctrl"; "ruslat" |]
 
 type out =
-  | Down of { cycle : int; key : string }
-  | Up of { cycle : int; key : string; since : int; reads : int }
-  | Scans of { first : int; last : int; reads : int; single : int; held : string list }
+  | Down of { cycle : Clock.t; key : string }
+  | Up of { cycle : Clock.t; key : string; since : Clock.t; reads : int }
+  | Scans of { first : Clock.t; last : Clock.t; reads : int; single : int; held : string list }
 
-type seen = { since : int; reads : int }
-type t = { down : (string * seen) list; reads : int; single : int; first : int option; last : int }
+type seen = { since : Clock.t; reads : int }
 
-let init = { down = []; reads = 0; single = 0; first = None; last = 0 }
+type t = {
+  down : (string * seen) list;
+  reads : int;
+  single : int;
+  first : Clock.t option;
+  last : Clock.t;
+}
+
+let init = { down = []; reads = 0; single = 0; first = None; last = Clock.zero }
 
 (* [key] is seen [now] or not, by a read at [cycle] *)
 let observe t ~cycle key now =

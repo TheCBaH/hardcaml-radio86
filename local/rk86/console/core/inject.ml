@@ -1,3 +1,4 @@
+module Clock = Rk86_clock
 module Events = Rk86_stream.Events
 module Session = Rk86_session.Session
 module Stop = Rk86_session.Stop
@@ -74,7 +75,7 @@ type what =
   | Refused of string
   | Game_keys
 
-type note = { cycle : int; what : what }
+type note = { cycle : Clock.t; what : what }
 
 let note_to_string { cycle; what } =
   let body =
@@ -89,7 +90,7 @@ let note_to_string { cycle; what } =
     | Refused m -> "refused: " ^ m
     | Game_keys -> "the program started: game keys"
   in
-  Printf.sprintf "@%d %s" cycle body
+  Printf.sprintf "@%s %s" (Clock.to_string cycle) body
 
 type out = { actions : Session.action list; notes : note list }
 
@@ -115,23 +116,23 @@ let completes k addr =
 
 let late addr = addr = taken || addr = f4_at || addr = ruslat_at
 
-type stage = Booting of int option | Boot_failed | Ready
+type stage = Booting of Clock.t option | Boot_failed | Ready
 
 type slot =
   | Idle
-  | Pressed of { key : key; at : int; until : int }
-  | Releasing of { key : key; at : int; clear : int; until : int }
-  | Draining of { key : key; at : int; clear : int; stall : int option }
+  | Pressed of { key : key; at : Clock.t; until : Clock.t }
+  | Releasing of { key : key; at : Clock.t; clear : int; until : Clock.t }
+  | Draining of { key : key; at : Clock.t; clear : int; stall : Clock.t option }
 
 type source = Kitty | Synthetic
 
 type held = {
   key : key;
   source : source;
-  at : int;
-  first : int option;  (** the clock of its first qualifying read *)
+  at : Clock.t;
+  first : Clock.t option;  (** the clock of its first qualifying read *)
   deferred : bool;  (** a kitty release that came before it *)
-  expires : int option;  (** a synthetic press: the end of its hold window *)
+  expires : Clock.t option;  (** a synthetic press: the end of its hold window *)
 }
 
 type t = {
@@ -139,13 +140,13 @@ type t = {
   policy : policy;
   held : held list;
   schedule : Session.Schedule.t;
-  window_end : int;
-  own_reset : int option;
+  window_end : Clock.t;
+  own_reset : Clock.t option;
   sent : int64 * int;
   stage : stage;
   slot : slot;
   queue : key list;
-  head_since : int;
+  head_since : Clock.t;
   armed : bool;
   launching : bool;
   emitted : Session.action option;
@@ -158,13 +159,13 @@ let create ?(config = default) () =
     policy = Monitor;
     held = [];
     schedule = Session.Schedule.initial;
-    window_end = Session.reset_clocks;
-    own_reset = Some 0;
+    window_end = Clock.of_int Session.reset_clocks;
+    own_reset = Some Clock.zero;
     sent = (0L, 0);
-    stage = Booting (Some Session.reset_clocks);
+    stage = Booting (Some (Clock.of_int Session.reset_clocks));
     slot = Idle;
     queue = [];
-    head_since = 0;
+    head_since = Clock.zero;
     armed = false;
     launching = false;
     emitted = None;
@@ -190,7 +191,7 @@ let press t ~now = function
   | key :: rest ->
       {
         t with
-        slot = Pressed { key; at = now; until = now + t.config.mon };
+        slot = Pressed { key; at = now; until = Clock.add_int now t.config.mon };
         queue = rest;
         head_since = now;
         armed = false;
@@ -213,26 +214,31 @@ let accepted t ~now addr =
   | Pressed { key; _ } ->
       let t = note t ~now (Accepted { key = name key; by = addr }) in
       if t.launching && t.queue = [] then start_game t ~now
-      else { t with slot = Releasing { key; at = now; clear = 0; until = now + t.config.mon } }
+      else
+        {
+          t with
+          slot = Releasing { key; at = now; clear = 0; until = Clock.add_int now t.config.mon };
+        }
   | _ -> t
 
 let fetch t ~now ~cycle addr =
   match (t.stage, t.slot) with
-  | Booting (Some s), _ when addr = getc && cycle >= s -> ready t ~now
+  | Booting (Some s), _ when addr = getc && Clock.O.(cycle >= s) -> ready t ~now
   | Boot_failed, _ when addr = getc -> ready t ~now
   | (Booting _ | Boot_failed), _ -> t
   | Ready, Idle -> if addr = getc then on_getc t ~now else t
   | Ready, Pressed { key; at; _ } ->
-      if cycle >= at && completes key addr then accepted t ~now addr else t
+      if Clock.O.(cycle >= at) && completes key addr then accepted t ~now addr else t
   | Ready, Releasing _ -> t
   | Ready, Draining { key; at; clear; _ } ->
       let release t =
-        settle { t with slot = Releasing { key; at; clear; until = now + t.config.mon } }
+        settle
+          { t with slot = Releasing { key; at; clear; until = Clock.add_int now t.config.mon } }
       in
       if late addr then
         let t = note (release t) ~now (Late { key = name key; by = addr }) in
         if t.launching && t.queue = [] then start_game t ~now else t
-      else if (addr = getc || addr = putc) && cycle >= at then
+      else if (addr = getc || addr = putc) && Clock.O.(cycle >= at) then
         let t = { (release t) with launching = false } in
         if addr = getc then on_getc t ~now else t
       else t
@@ -243,9 +249,9 @@ let scan t ~cycle ~pa ~data =
     match key.key with Keyboard.Matrix n -> data land (1 lsl (n mod 8)) <> 0 | Modifier _ -> true
   in
   match t.slot with
-  | Releasing r when cycle >= r.at && pa land 0xff = 0 && clear_row r.key ->
+  | Releasing r when Clock.O.(cycle >= r.at) && pa land 0xff = 0 && clear_row r.key ->
       Some { t with slot = Releasing { r with clear = r.clear + 1 } }
-  | Draining r when cycle >= r.at && pa land 0xff = 0 && clear_row r.key ->
+  | Draining r when Clock.O.(cycle >= r.at) && pa land 0xff = 0 && clear_row r.key ->
       Some { t with slot = Draining { r with clear = r.clear + 1 } }
   | _ -> None
 
@@ -260,10 +266,11 @@ let qualifies h (e : Events.t) =
 let game_read t e =
   let cycle = Events.cycle e in
   let see h =
-    if h.first = None && cycle >= h.at && qualifies h e then
+    if h.first = None && Clock.O.(cycle >= h.at) && qualifies h e then
       match h.source with
       | Kitty -> if h.deferred then None else Some { h with first = Some cycle }
-      | Synthetic -> Some { h with first = Some cycle; expires = Some (cycle + t.config.hold) }
+      | Synthetic ->
+          Some { h with first = Some cycle; expires = Some (Clock.add_int cycle t.config.hold) }
     else Some h
   in
   { t with held = List.filter_map see t.held }
@@ -294,13 +301,14 @@ let deadlines t =
       List.concat_map
         (fun h ->
           match (h.first, h.expires) with
-          | None, _ -> [ (h.at + c.fallback, Fallback h.key) ]
+          | None, _ -> [ (Clock.add_int h.at c.fallback, Fallback h.key) ]
           | Some _, Some e -> [ (e, Hold_over h.key) ]
           | Some _, None -> [])
         t.held
   | Monitor -> (
-      (match t.stage with Booting (Some s) -> [ (s + c.boot, Boot) ] | _ -> [])
-      @ (if t.stage = Ready && t.queue <> [] then [ (t.head_since + c.admit, Admit) ] else [])
+      (match t.stage with Booting (Some s) -> [ (Clock.add_int s c.boot, Boot) ] | _ -> [])
+      @ (if t.stage = Ready && t.queue <> [] then [ (Clock.add_int t.head_since c.admit, Admit) ]
+         else [])
       @
       match t.slot with
       | Pressed { until; _ } -> [ (until, Down_wait) ]
@@ -310,7 +318,8 @@ let deadlines t =
 
 let earliest t =
   List.fold_left
-    (fun best (d, k) -> match best with Some (b, _) when b <= d -> best | _ -> Some (d, k))
+    (fun best (d, k) ->
+      match best with Some (b, _) when Clock.O.(b <= d) -> best | _ -> Some (d, k))
     None (deadlines t)
 
 let next_deadline t = Option.map fst (earliest t)
@@ -318,7 +327,7 @@ let next_deadline t = Option.map fst (earliest t)
 let expire t ~now =
   let rec go t =
     match earliest t with
-    | Some (d, kind) when d <= now ->
+    | Some (d, kind) when Clock.O.(d <= now) ->
         let t =
           match (kind, t.slot) with
           | Boot, _ ->
@@ -335,7 +344,9 @@ let expire t ~now =
               let t = note t ~now (Timeout { key = name key; wait = Down }) in
               {
                 t with
-                slot = Draining { key; at = now; clear = 0; stall = Some (now + t.config.drain) };
+                slot =
+                  Draining
+                    { key; at = now; clear = 0; stall = Some (Clock.add_int now t.config.drain) };
               }
           | Up_wait, Releasing { key; _ } ->
               let t = note t ~now (Timeout { key = name key; wait = Up }) in
@@ -384,7 +395,7 @@ let held_of t k = List.find_opt (fun h -> h.key = k) t.held
 let without t k = List.filter (fun h -> h.key <> k) t.held
 
 let game_request t ~now = function
-  | (Tap k | Press k) when now <= t.window_end -> dropped t ~now "RESET is held" k
+  | (Tap k | Press k) when Clock.O.(now <= t.window_end) -> dropped t ~now "RESET is held" k
   | Press k -> (
       match held_of t k with
       | Some ({ source = Synthetic; _ } as h) ->
@@ -414,8 +425,9 @@ let game_request t ~now = function
             match h.first with
             | None -> { h with at = now }
             | Some _ ->
-                let e = Option.value h.expires ~default:0 in
-                { h with expires = Some (max e (now + t.config.hold)) }
+                let e = Option.value h.expires ~default:Clock.zero in
+                let again = Clock.add_int now t.config.hold in
+                { h with expires = Some (if Clock.O.(e >= again) then e else again) }
           in
           { t with held = h :: without t k }
       | Some _ -> t)

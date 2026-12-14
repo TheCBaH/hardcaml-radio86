@@ -35,10 +35,11 @@ module Schedule : sig
   val initial : t
   (** The cold boot: RESET from clock 0, released at {!reset_clocks}. *)
 
-  val release : action -> at:int -> int option
-  (** The release clock of a [Reset] or [Load] at [at]. *)
+  val release : action -> at:Rk86_clock.t -> Rk86_clock.t option
+  (** The release clock of a [Reset] or [Load] at [at]. Raises [Invalid_argument] past the clock's
+      range. *)
 
-  val admit : t -> at:int -> action -> (t, string) result
+  val admit : t -> at:Rk86_clock.t -> action -> (t, string) result
   (** The schedule after [action] at clock [at], or why it is refused: [at] before an earlier
       action, a [Keys], [Reset] or [Load] inside a RESET window or at the clock of other keys it
       would overrule, a [Stop] at the clock of an action that would never run. *)
@@ -55,7 +56,7 @@ type header = {
 val rom_identity : string
 (** The Emu80 pin and the digests of the monitor and the font the machine is built with. *)
 
-type line = { cycle : int; action : action }
+type line = { cycle : Rk86_clock.t; action : action }
 type t = { header : header; lines : line list }
 
 val print : t -> string

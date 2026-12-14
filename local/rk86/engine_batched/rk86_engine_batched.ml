@@ -1,6 +1,7 @@
 open Ctypes
 module Private = Rk86_engine.Private
 module Samples = Rk86_observe.Samples
+module Clock = Rk86_clock
 module Producer = Rk86_engine.Producer
 module Stop = Rk86_engine.Stop
 
@@ -117,7 +118,7 @@ struct
     header_bytes : string;
     images : sha256:string -> string;
     mutable schedule : Rk86_engine.Session.Schedule.t;
-    mutable cycle : int;
+    mutable cycle : Clock.t;
     mutable closed : bool;
   }
 
@@ -153,7 +154,7 @@ struct
         header_bytes = Producer.header_bytes (Producer.create header);
         images;
         schedule = Rk86_engine.Session.Schedule.initial;
-        cycle = 0;
+        cycle = Clock.zero;
         closed = false;
       }
     in
@@ -167,7 +168,7 @@ struct
   let header_bytes t = t.header_bytes
 
   let queue t kind a b =
-    if t.lib.action t.h (Int64.of_int t.cycle) kind a b <> 0 then
+    if t.lib.action t.h (Clock.to_int64 t.cycle) kind a b <> 0 then
       invalid_arg "Rk86_engine_batched.apply"
 
   let apply t (action : Rk86_engine.Session.action) =
@@ -192,7 +193,7 @@ struct
       (if Stop.mem stop Watched_fetch then 1 else 0) lor if Stop.mem stop Ppi_read then 2 else 0
     in
     let length = Int64.to_int (t.lib.run t.h (Int64.of_int clocks) mask) in
-    t.cycle <- Int64.to_int (t.lib.cycle t.h);
+    t.cycle <- Clock.of_int64 (t.lib.cycle t.h);
     string_from_ptr (t.lib.batch t.h) ~length
 
   let cycle t = t.cycle

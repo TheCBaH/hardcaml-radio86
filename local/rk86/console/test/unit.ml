@@ -1,6 +1,7 @@
 (* Shared by the tests on synthetic events: the events, and a boundary that prints what it gives. *)
 module Events = Rk86_observe.Events
 module Session = Rk86_engine.Session
+module Clock = Rk86_clock
 open Rk86_console_lib
 
 let getc = 0xfe63
@@ -8,13 +9,21 @@ let taken = 0xfe6a
 let ruslat_at = 0xfe51
 let f4_at = 0xf9aa
 let putc = 0xfcba
-let fetch cycle addr = Events.Fetch { cycle; addr }
-let reset cycle = Events.Bus (Rk86_observe.Commits.Reset { cycle; epoch = 1 })
-let release cycle = Events.Reset_release { cycle }
+let fetch cycle addr = Events.Fetch { cycle = Clock.of_int cycle; addr }
+let reset cycle = Events.Bus (Rk86_observe.Commits.Reset { cycle = Clock.of_int cycle; epoch = 1 })
+let release cycle = Events.Reset_release { cycle = Clock.of_int cycle }
 
 let read ?(port = 1) cycle ~pa ~data =
   Events.Ppi
-    { cycle; write = false; port = Some port; data = Some data; pa = Some pa; pb = None; pc = None }
+    {
+      cycle = Clock.of_int cycle;
+      write = false;
+      port = Some port;
+      data = Some data;
+      pa = Some pa;
+      pb = None;
+      pc = None;
+    }
 
 (* a scan: all lines selected, the row of the key high *)
 let scan cycle = read cycle ~pa:0 ~data:0xff
@@ -27,6 +36,7 @@ let down cycle k =
   | Modifier _ -> invalid_arg "Unit.down"
 
 let key = Inject.key
+let next_deadline inj = Option.map Clock.to_int (Inject.next_deadline inj)
 let tap name = Inject.Tap (key name)
 
 let names (keys, mods) =
@@ -64,7 +74,7 @@ type s = { mutable inj : Inject.t; mutable now : int }
 let start ?config () = { inj = Inject.create ?config (); now = 0 }
 
 let at s ?final ?(events = []) ?(requests = []) now =
-  let inj, out = Inject.step s.inj ~now ?final ~events ~requests in
+  let inj, out = Inject.step s.inj ~now:(Clock.of_int now) ?final ~events ~requests in
   s.inj <- inj;
   s.now <- now;
   show_out ~now out
@@ -73,7 +83,7 @@ let state s =
   Printf.printf "  [%s, %d queued, sent %s, deadline %s]\n" (Inject.phase s.inj)
     (Inject.queued s.inj)
     (names (Inject.sent s.inj))
-    (match Inject.next_deadline s.inj with Some d -> string_of_int d | None -> "-")
+    (match Inject.next_deadline s.inj with Some d -> Clock.to_string d | None -> "-")
 
 (* the cold boot up to the first wait for a key at clock [c] *)
 let boot ?config ?(c = 1000) () =

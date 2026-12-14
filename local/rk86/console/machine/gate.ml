@@ -49,8 +49,10 @@ module Make (E : Rk86_engine.Engine.S) = struct
     let observe (events : Events.t list) =
       List.iter
         (function
-          | Events.Crtc (Fill { cycle; field; _ }) -> fills := (cycle, field) :: !fills
-          | Fetch { cycle; addr } when cycle >= !pressed ->
+          | Events.Crtc (Fill { cycle; field; _ }) ->
+              fills := (Rk86_clock.to_int cycle, field) :: !fills
+          | Fetch { cycle; addr } when Rk86_clock.to_int cycle >= !pressed ->
+              let cycle = Rk86_clock.to_int cycle in
               if addr = prompt_loop && !prompt = None then prompt := Some cycle
               else if addr = getc && !prompt <> None && !checkpoint = None then
                 checkpoint := Some cycle
@@ -60,7 +62,8 @@ module Make (E : Rk86_engine.Engine.S) = struct
       List.iter
         (function
           | Analysis.Field f -> frames := f :: !frames
-          | Monitor (Phase { phase = Breakpoint_return _; cycle }) when cycle >= !pressed ->
+          | Monitor (Phase { phase = Breakpoint_return _; cycle })
+            when Rk86_clock.to_int cycle >= !pressed ->
               returned := true
           | _ -> ())
         h.batch_records
@@ -89,6 +92,7 @@ module Make (E : Rk86_engine.Engine.S) = struct
     let up =
       List.fold_left
         (fun m ({ cycle; action } : Rk86_engine.Session.line) ->
+          let cycle = Rk86_clock.to_int cycle in
           match action with
           | Keys { keys = 0L; modifiers = 0 } when cycle > !pressed -> max m cycle
           | _ -> m)
@@ -159,7 +163,7 @@ module Make (E : Rk86_engine.Engine.S) = struct
                 Array.to_list
                   (Array.sub (Raster.codes f ~row) column (String.length Fixture.marker))
               in
-              if cells = ascii Fixture.marker then shown := f.cycle :: !shown
+              if cells = ascii Fixture.marker then shown := Rk86_clock.to_int f.cycle :: !shown
           | _ -> ())
         h.batch_records
     in

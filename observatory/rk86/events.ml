@@ -4,6 +4,8 @@ include Rk86_stream.Events
 
 module J = Hwfrp_sinks.Json
 
+let clock c = J.Int (Rk86_clock.to_int c)
+
 let header (b : Profile.binding) =
   J.to_string
     (J.Obj
@@ -15,7 +17,7 @@ let hex w = function None -> J.Null | Some v -> J.Str (Printf.sprintf "0x%0*x" w
 let flag = function None -> J.Null | Some b -> J.Bool b
 
 let bus_value o =
-  let ev name rest = J.Obj (("ev", J.Str name) :: ("cycle", J.Int (Commits.cycle o)) :: rest) in
+  let ev name rest = J.Obj (("ev", J.Str name) :: ("cycle", clock (Commits.cycle o)) :: rest) in
   match o with
   | Commits.Commit c ->
       ev "commit"
@@ -31,7 +33,7 @@ let bus_value o =
       ev "discarded"
         [
           ("epoch", J.Int d.epoch);
-          ("since", J.Int d.since);
+          ("since", clock d.since);
           ("write", J.Bool d.write);
           ("addr", hex 4 d.addr);
           ("why", J.Str d.why);
@@ -42,7 +44,7 @@ let ppi_value (p : ppi) =
   J.Obj
     [
       ("ev", J.Str "ppi");
-      ("cycle", J.Int p.cycle);
+      ("cycle", clock p.cycle);
       ("write", J.Bool p.write);
       ("port", Option.fold p.port ~none:J.Null ~some:(fun a -> J.Str (port_name a)));
       ("data", hex 2 p.data);
@@ -55,7 +57,7 @@ let dma_value (d : dma) =
   J.Obj
     [
       ("ev", J.Str "dma");
-      ("cycle", J.Int d.cycle);
+      ("cycle", clock d.cycle);
       ("drq", flag d.drq);
       ("hrq", flag d.hrq);
       ("hlda", flag d.hlda);
@@ -66,7 +68,7 @@ let dma_value (d : dma) =
 let number = function None -> J.Null | Some n -> J.Int n
 
 let crtc_value c =
-  let ev name rest = J.Obj (("ev", J.Str name) :: ("cycle", J.Int (crtc_cycle c)) :: rest) in
+  let ev name rest = J.Obj (("ev", J.Str name) :: ("cycle", clock (crtc_cycle c)) :: rest) in
   let row (f : fill) =
     [ ("buf", number f.buf); ("field", number f.field); ("row", number f.row) ]
   in
@@ -98,14 +100,14 @@ let to_json = function
   | Fetch f ->
       Some
         (J.to_string
-           (J.Obj [ ("ev", J.Str "fetch"); ("cycle", J.Int f.cycle); ("addr", hex 4 (Some f.addr)) ]))
+           (J.Obj [ ("ev", J.Str "fetch"); ("cycle", clock f.cycle); ("addr", hex 4 (Some f.addr)) ]))
   | Reset_release r ->
-      Some (J.to_string (J.Obj [ ("ev", J.Str "reset_release"); ("cycle", J.Int r.cycle) ]))
+      Some (J.to_string (J.Obj [ ("ev", J.Str "reset_release"); ("cycle", clock r.cycle) ]))
   | Action _ -> None
   | Cpu { first; cycle; ev } ->
       let at =
-        ("cycle", J.Int cycle)
-        :: Option.to_list (Option.map (fun c -> ("first_cycle", J.Int c)) first)
+        ("cycle", clock cycle)
+        :: Option.to_list (Option.map (fun c -> ("first_cycle", clock c)) first)
       in
       Option.map
         (function

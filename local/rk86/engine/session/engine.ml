@@ -32,7 +32,7 @@ module type S = sig
       {!Rk86_stream.Samples.Writer.finish} gives it. A run may end inside a load, and the next one
       goes on with it. *)
 
-  val cycle : t -> int
+  val cycle : t -> Rk86_clock.t
   (** The next master clock to run: the exclusive end of the last batch. *)
 
   val ram : t -> (int -> int) option

@@ -2,6 +2,7 @@
    edge: a simulator that keeps both views of its outputs in the same refs (hardcaml_c) shows the
    values after the edge by the time a cycle returns. *)
 open Hardcaml
+module Clock = Rk86_clock
 module Samples = Rk86_observe.Samples
 module Sim = Rk86.Sim
 module Memory = Rk86.Ram
@@ -16,8 +17,8 @@ end
 module Make (B : Backend) = struct
   (* the RESET window being run: its clocks, and the image a load writes *)
   type window = {
-    start : int;
-    release : int;
+    start : Clock.t;
+    release : Clock.t;
     load : (string * string) option;  (** digest, image *)
   }
 
@@ -30,7 +31,7 @@ module Make (B : Backend) = struct
     dense : int array;
     producer : Producer.t;
     images : sha256:string -> string;
-    mutable cycle : int;
+    mutable cycle : Clock.t;
     mutable schedule : Session.Schedule.t;
     mutable window : window option;
   }
@@ -52,9 +53,9 @@ module Make (B : Backend) = struct
       dense = Array.make (List.length (Samples.roles Samples.Full)) 0;
       producer = Producer.create (Samples.header ~tier ~watch);
       images;
-      cycle = 0;
+      cycle = Clock.zero;
       schedule = Session.Schedule.initial;
-      window = Some { start = 0; release = Session.reset_clocks; load = None };
+      window = Some { start = Clock.zero; release = Clock.of_int Session.reset_clocks; load = None };
     }
 
   let header t = Producer.header t.producer
@@ -70,7 +71,7 @@ module Make (B : Backend) = struct
           Sim.set t.loader.load_addr a;
           Sim.set t.loader.load_data d
         in
-        if t.cycle >= w.release then begin
+        if Clock.O.(t.cycle >= w.release) then begin
           Sim.set t.i.rst_in 0;
           Option.iter
             (fun (sha256, _) -> Producer.marker t.producer ~cycle:t.cycle (Load_done { sha256 }))
@@ -80,7 +81,7 @@ module Make (B : Backend) = struct
         else
           Option.iter
             (fun (_, image) ->
-              let k = t.cycle - w.start in
+              let k = Clock.diff t.cycle w.start in
               if k < Session.load_clocks then load 1 k (Char.code image.[k]) else load 0 0 0)
             w.load
 
@@ -121,7 +122,7 @@ module Make (B : Backend) = struct
     Producer.observe t.producer ~cycle:t.cycle t.dense;
     Cyclesim.cycle_at_clock_edge t.sim;
     Cyclesim.cycle_after_clock_edge t.sim;
-    t.cycle <- t.cycle + 1
+    t.cycle <- Clock.add_int t.cycle 1
 
   let run t ~clocks ?(stop = Stop.none) () =
     if clocks < 1 then invalid_arg "Rk86_engine.run: clocks must be at least 1";

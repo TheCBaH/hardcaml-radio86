@@ -6,7 +6,7 @@
 type owner = Cpu | Dma
 
 type sample = {
-  cycle : int;  (** The master cycle: 0 at the first sample of the capture. *)
+  cycle : Rk86_clock.t;  (** The master cycle: 0 at the first sample of the capture. *)
   reset : bool option;
   a : int option;  (** The CPU's address pins. *)
   dbin : bool option;
@@ -19,7 +19,7 @@ type sample = {
 }
 
 type commit = {
-  cycle : int;
+  cycle : Rk86_clock.t;
   epoch : int;
   write : bool option;
   addr : int option;
@@ -28,34 +28,34 @@ type commit = {
 }
 
 type reset = {
-  cycle : int;
+  cycle : Rk86_clock.t;
   epoch : int;
       (** The epoch that starts. A reset at the first sample is the capture's own and starts epoch
           0. *)
 }
 
 type discarded = {
-  cycle : int;
+  cycle : Rk86_clock.t;
   epoch : int;
-  since : int;  (** The master cycle its strobe was first seen. *)
+  since : Rk86_clock.t;  (** The master cycle its strobe was first seen. *)
   write : bool;
   addr : int option;
   why : string;
 }
 (** A CPU transfer that did not commit. *)
 
-type note = { cycle : int; msg : string }
+type note = { cycle : Rk86_clock.t; msg : string }
 type out = Commit of commit | Reset of reset | Discarded of discarded | Note of note
 type t
 
 val init : t
 val step : t -> sample -> t * out list
 
-val finish : last:int -> t -> out list
+val finish : last:Rk86_clock.t -> t -> out list
 (** End of the capture: a pending transfer is discarded, at the cycle [last] of the last clock run,
     which a sparse stream may not have sampled. *)
 
-val cycle : out -> int
+val cycle : out -> Rk86_clock.t
 val owner_name : owner -> string
 
 (** A byte image: a baseline and the write commits since. RESET does not change it. *)

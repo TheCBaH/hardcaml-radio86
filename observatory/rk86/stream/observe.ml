@@ -1,3 +1,4 @@
+module Clock = Rk86_clock
 module Frame = I8080_core.Frame
 module Cpu_events = I8080_core.Events
 module Cpu_bus = I8080_core.Bus
@@ -7,7 +8,7 @@ module Pipeline = I8080_core.Pipeline
 (* The master cycle of each T-state, as runs of equally spaced samples, newest first: a CPU tick that
    divides the master clock evenly takes one run however long the capture. *)
 module Ticks = struct
-  type run = { n : int; cycle : int; step : int; length : int }
+  type run = { n : int; cycle : Clock.t; step : int; length : int; last : Clock.t }
   type t = { count : int; runs : run list }
 
   let empty = { count = 0; runs = [] }
@@ -15,17 +16,18 @@ module Ticks = struct
   let add t cycle =
     let runs =
       match t.runs with
-      | r :: rest when r.length = 1 -> { r with step = cycle - r.cycle; length = 2 } :: rest
-      | r :: rest when cycle = r.cycle + (r.step * r.length) ->
-          { r with length = r.length + 1 } :: rest
-      | l -> { n = t.count; cycle; step = 0; length = 1 } :: l
+      | r :: rest when r.length = 1 ->
+          { r with step = Clock.diff cycle r.cycle; length = 2; last = cycle } :: rest
+      | r :: rest when Clock.diff cycle r.last = r.step ->
+          { r with length = r.length + 1; last = cycle } :: rest
+      | l -> { n = t.count; cycle; step = 0; length = 1; last = cycle } :: l
     in
     { count = t.count + 1; runs }
 
   let cycle t n =
     if n < 0 || n >= t.count then invalid_arg (Printf.sprintf "Rk86 observe: no T-state %d" n);
     let r = List.find (fun r -> r.n <= n) t.runs in
-    r.cycle + (r.step * (n - r.n))
+    Clock.add r.cycle (Clock.mul_int (Clock.of_int (n - r.n)) r.step)
 end
 
 (* a CPU event at the master cycles of the T-states it names *)
@@ -50,12 +52,12 @@ type state = {
   in_reset : bool;  (** as of the last clock *)
   handshake : Events.dma;  (** as of its last change *)
   target : Events.fill;  (** of the CRTC's fill, as of its last change *)
-  last : int;
+  last : Clock.t;
 }
 
 let released =
   {
-    Events.cycle = 0;
+    Events.cycle = Clock.zero;
     drq = Some false;
     hrq = Some false;
     hlda = Some false;
@@ -63,9 +65,9 @@ let released =
     tc = Some false;
   }
 
-let no_fill = { Events.cycle = 0; buf = Some 0; field = Some 0; row = Some 0 }
+let no_fill = { Events.cycle = Clock.zero; buf = Some 0; field = Some 0; row = Some 0 }
 
-type out = Sample of int * Frame.t | Event of Events.t
+type out = Sample of Clock.t * Frame.t | Event of Events.t
 
 type master = {
   commit : bool option;
@@ -236,7 +238,7 @@ let init snapshot =
     in_reset = false;
     handshake = released;
     target = no_fill;
-    last = 0;
+    last = Clock.zero;
   }
 
 (* the frame and the roles of a record; a role the tier does not send takes the value of an idle
@@ -305,7 +307,7 @@ let of_record (h : Samples.header) =
     let names = [ "acc"; "bc"; "de"; "hl"; "sp"; "pc"; "wz"; "z"; "s"; "p"; "c"; "ac" ] in
     if List.exists (fun n -> index n <> None) names then regs_of
     else
-      let idle = regs_of { cycle = 0; tags = 0; fetch = None; values = [||] } in
+      let idle = regs_of { cycle = Clock.zero; tags = 0; fetch = None; values = [||] } in
       fun _ -> idle
   in
   fun (r : Samples.record) ->
@@ -352,7 +354,7 @@ let of_record (h : Samples.header) =
         strobe = strobe r;
         at =
           {
-            Events.cycle = 0;
+            Events.cycle = Clock.zero;
             field = field r;
             row = row r;
             line = line r;
@@ -365,7 +367,7 @@ let of_record (h : Samples.header) =
             hlgt = hlgt r;
             cursor = cursor r;
           };
-        fill = { Events.cycle = 0; buf = buf r; field = fill_field r; row = fill_row r };
+        fill = { Events.cycle = Clock.zero; buf = buf r; field = fill_field r; row = fill_row r };
         frame = frame r;
         underrun = underrun r;
       }
@@ -375,13 +377,13 @@ let of_record (h : Samples.header) =
 type decoder = {
   header : Samples.header;
   decode : Samples.record -> Frame.t * master * video * bool;
-  on_frame : cycle:int -> Frame.t -> unit;
+  on_frame : cycle:Clock.t -> Frame.t -> unit;
   mutable state : state;
-  mutable next : int;  (** the clock the next batch begins at *)
+  mutable next : Clock.t;  (** the clock the next batch begins at *)
 }
 
 let of_samples ?(on_frame = fun ~cycle:_ _ -> ()) ~snapshot header =
-  { header; decode = of_record header; on_frame; state = init snapshot; next = 0 }
+  { header; decode = of_record header; on_frame; state = init snapshot; next = Clock.zero }
 
 let events outs d =
   List.filter_map
@@ -398,19 +400,24 @@ let decode d ?pos batch =
     | Samples.Marker { cycle; marker } -> out := Events.Action { cycle; marker } :: !out
     | Samples.Record r ->
         let f, m, v, tick = d.decode r in
+        (* only a T-state's frame carries the time *)
+        let time = if tick then Clock.to_int64 r.cycle else 0L in
         let st, outs =
-          step_with ~watching:true ~fetched:r.fetch ~cycle:r.cycle ~tick
-            ~time:(Int64.of_int r.cycle) d.state (f, m, v)
+          step_with ~watching:true ~fetched:r.fetch ~cycle:r.cycle ~tick ~time d.state (f, m, v)
         in
         d.state <- st;
         out := List.rev_append (events outs d) !out
   in
   match Samples.Reader.batch d.header ?pos batch ~f:entry with
   | Error _ as e -> e
-  | Ok b when b.start <> d.next ->
-      Error (Printf.sprintf "the batch begins at clock %d, expected %d" b.start d.next)
+  | Ok b when not (Clock.equal b.start d.next) ->
+      Error
+        (Printf.sprintf "the batch begins at clock %s, expected %s" (Clock.to_string b.start)
+           (Clock.to_string d.next))
   | Ok b ->
       d.next <- b.end_;
       Ok (List.rev !out, b.next)
 
-let close d = events (finish ~last:(max 0 (d.next - 1)) d.state) d
+let close d =
+  let last = if Clock.equal d.next Clock.zero then Clock.zero else Clock.add_int d.next (-1) in
+  events (finish ~last d.state) d

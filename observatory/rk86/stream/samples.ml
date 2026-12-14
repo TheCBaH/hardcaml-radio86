@@ -1,3 +1,5 @@
+module Clock = Rk86_clock
+
 let format = "rk86-samples/1"
 
 type tier = Full | Console
@@ -116,15 +118,15 @@ let bit : tag -> int = function
 let tags l = List.fold_left (fun s t -> s lor bit t) 0 l
 let has set t = set land bit t <> 0
 
-type record = { cycle : int; tags : int; fetch : int option; values : int array }
+type record = { cycle : Clock.t; tags : int; fetch : int option; values : int array }
 
 type marker =
-  | Keys of { applied : int; keys : int64; modifiers : int }
+  | Keys of { applied : Clock.t; keys : int64; modifiers : int }
   | Reset
   | Load_start of { sha256 : string }
   | Load_done of { sha256 : string }
 
-type entry = Record of record | Marker of { cycle : int; marker : marker }
+type entry = Record of record | Marker of { cycle : Clock.t; marker : marker }
 
 let entry_cycle = function Record r -> r.cycle | Marker m -> m.cycle
 
@@ -150,6 +152,13 @@ let add_varint64 b n =
     end
   in
   go n
+
+let varint_limit = Clock.of_int (1 lsl 28)
+
+(* int64 only for what an int of 32 bits does not hold *)
+let add_clock b n =
+  if Clock.O.(n < varint_limit) then add_varint b (Clock.to_int n)
+  else add_varint64 b (Clock.to_int64 n)
 
 let add_string b s =
   add_varint b (String.length s);
@@ -189,16 +198,16 @@ module Writer = struct
     header : header;
     widths : int array;
     b : Buffer.t;
-    mutable start : int;
-    mutable prev : int;  (** the cycle of the last entry, or the start *)
+    mutable start : Clock.t;
+    mutable prev : Clock.t;  (** the cycle of the last entry, or the start *)
     mutable recorded : bool;  (** a record at [prev] *)
   }
 
-  let create ?(start = 0) header =
+  let create ?(start = Clock.zero) header =
     if List.exists (fun a -> a < 0 || a > 0xffff) header.watch then
       invalid_arg "Samples.Writer.create: a watched address is not 16 bits";
     let b = Buffer.create 65536 in
-    add_varint b start;
+    add_clock b start;
     {
       header;
       widths = Array.of_list (List.map snd header.roles);
@@ -211,9 +220,11 @@ module Writer = struct
   let header t = encode_header t.header
 
   let place t cycle ~record =
-    if cycle < t.prev || (cycle = t.prev && t.recorded) then
-      invalid_arg (Printf.sprintf "Samples.Writer: entry at %d after %d" cycle t.prev);
-    let delta = cycle - t.prev in
+    if Clock.O.(cycle < t.prev) || (t.recorded && Clock.equal cycle t.prev) then
+      invalid_arg
+        (Printf.sprintf "Samples.Writer: entry at %s after %s" (Clock.to_string cycle)
+           (Clock.to_string t.prev));
+    let delta = Clock.delta cycle t.prev in
     t.prev <- cycle;
     t.recorded <- record;
     delta
@@ -227,7 +238,7 @@ module Writer = struct
       invalid_arg "Samples.Writer.record: the fetch address is not 16 bits";
     let delta = place t r.cycle ~record:true in
     Buffer.add_uint8 t.b k_record;
-    add_varint t.b delta;
+    add_clock t.b delta;
     Buffer.add_uint8 t.b r.tags;
     Option.iter (Buffer.add_uint16_le t.b) r.fetch;
     Array.iteri
@@ -246,11 +257,11 @@ module Writer = struct
   let marker t ~cycle (m : marker) =
     let delta = place t cycle ~record:false in
     Buffer.add_uint8 t.b k_marker;
-    add_varint t.b delta;
+    add_clock t.b delta;
     match m with
     | Keys { applied; keys; modifiers } ->
         Buffer.add_uint8 t.b m_keys;
-        add_varint t.b applied;
+        add_clock t.b applied;
         add_varint64 t.b keys;
         add_varint t.b modifiers
     | Reset -> Buffer.add_uint8 t.b m_reset
@@ -262,13 +273,15 @@ module Writer = struct
         add_string t.b sha256
 
   let finish t ~end_ =
-    if end_ < t.start || end_ < t.prev || (t.recorded && end_ = t.prev) then
-      invalid_arg (Printf.sprintf "Samples.Writer.finish: end %d is not after the entries" end_);
+    if Clock.O.(end_ < t.start || end_ < t.prev) || (t.recorded && Clock.equal end_ t.prev) then
+      invalid_arg
+        (Printf.sprintf "Samples.Writer.finish: end %s is not after the entries"
+           (Clock.to_string end_));
     Buffer.add_uint8 t.b k_end;
-    add_varint t.b (end_ - t.prev);
+    add_clock t.b (Clock.delta end_ t.prev);
     let s = Buffer.contents t.b in
     Buffer.clear t.b;
-    add_varint t.b end_;
+    add_clock t.b end_;
     t.start <- end_;
     t.prev <- end_;
     t.recorded <- false;
@@ -302,6 +315,15 @@ module Reader = struct
     if Int64.compare v 0L < 0 || Int64.compare v (Int64.of_int max_int) > 0 then
       bad "number out of range at byte %d" c.pos;
     Int64.to_int v
+
+  let clock c =
+    let v = varint64 c in
+    try Clock.of_int64 v with Invalid_argument _ -> bad "number out of range at byte %d" c.pos
+
+  (* the clock the next varint of clocks is after [prev] *)
+  let after c prev =
+    let n = varint c in
+    try Clock.add_int prev n with Invalid_argument _ -> bad "number out of range at byte %d" c.pos
 
   let uint16 c =
     let lo = byte c in
@@ -349,21 +371,21 @@ module Reader = struct
       Ok ({ tier; roles; watch }, c.pos)
     with Bad e -> Error e
 
-  type batch = { start : int; end_ : int; next : int }
+  type batch = { start : Clock.t; end_ : Clock.t; next : int }
 
   let batch h ?(pos = 0) s ~f =
     let c = { s; pos } in
     let sizes = Array.of_list (List.map (fun (_, w) -> bytes_of w) h.roles) in
     let roles = Array.length sizes in
     try
-      let start = varint c in
+      let start = clock c in
       let rec entries prev =
         match byte c with
         | k when k = k_end ->
-            let end_ = prev + varint c in
+            let end_ = after c prev in
             { start; end_; next = c.pos }
         | k when k = k_record ->
-            let cycle = prev + varint c in
+            let cycle = after c prev in
             let tags = byte c in
             let fetch = if has tags Fetch then Some (uint16 c) else None in
             let values = Array.make roles 0 in
@@ -377,11 +399,11 @@ module Reader = struct
             f (Record { cycle; tags; fetch; values });
             entries cycle
         | k when k = k_marker ->
-            let cycle = prev + varint c in
+            let cycle = after c prev in
             let marker =
               match byte c with
               | m when m = m_keys ->
-                  let applied = varint c in
+                  let applied = clock c in
                   let keys = varint64 c in
                   Keys { applied; keys; modifiers = varint c }
               | m when m = m_reset -> Reset

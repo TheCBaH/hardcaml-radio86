@@ -1,4 +1,6 @@
-type summary = { checkpoints : (string * int) list; end_ : int }
+module Clock = Rk86_clock
+
+type summary = { checkpoints : (string * Clock.t) list; end_ : Clock.t }
 
 let run (module E : Engine.S) ~tier ?watch ?(slice = 250_000) bundle ~on_batch =
   let session = Bundle.session bundle in
@@ -20,8 +22,8 @@ let run (module E : Engine.S) ~tier ?watch ?(slice = 250_000) bundle ~on_batch =
         let checkpoints = ref [] in
         List.iter
           (fun ({ cycle; action } : Session.line) ->
-            while E.cycle e < cycle do
-              on_batch (E.run e ~clocks:(min slice (cycle - E.cycle e)) ())
+            while Clock.O.(E.cycle e < cycle) do
+              on_batch (E.run e ~clocks:(Clock.capped cycle (E.cycle e) ~cap:slice) ())
             done;
             match action with
             | Checkpoint name -> checkpoints := (name, cycle) :: !checkpoints

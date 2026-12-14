@@ -29,7 +29,7 @@ module Make (E : Rk86_session.Engine.S) : sig
       [adaptive] on, with a wall budget of 10 ms a round. With [adaptive] off the slice stays what it
       is, so a run is the same on any machine. [now_ms] is the wall clock in milliseconds. *)
 
-  val cycle : t -> int
+  val cycle : t -> Rk86_clock.t
   val inject : t -> Inject.t
   val configure : t -> Inject.config -> unit
   val slice : t -> int
@@ -45,7 +45,7 @@ module Make (E : Rk86_session.Engine.S) : sig
   (** A tape loaded into the running machine: the image becomes known to the engine, a [Load] and the
       keys that launch [entry] are requested together, and the digest is given. *)
 
-  val script : t -> at:int -> item -> unit
+  val script : t -> at:Rk86_clock.t -> item -> unit
   (** Delivered at the boundary of clock [at], or the next one if it has passed. *)
 
   type batch = {
@@ -55,7 +55,7 @@ module Make (E : Rk86_session.Engine.S) : sig
     ns : int;  (** The wall time of the run and its decoding. *)
   }
 
-  val round : ?poll:(t -> Inject.request list) -> ?stop_at:int -> t -> batch
+  val round : ?poll:(t -> Inject.request list) -> ?stop_at:Rk86_clock.t -> t -> batch
   (** One round. [poll] is called after the batch is decoded, and its requests go to the boundary
       with the rest. With [stop_at] the round never runs past it, and the boundary at it is final: the
       injector decides nothing there and the requests are dropped. Not to be called with [cycle] at
@@ -80,7 +80,7 @@ module Make (E : Rk86_session.Engine.S) : sig
   (** The log with its stop: at the clock the engine has reached, or the next one when an action was
       taken there. *)
 
-  val stop_clock : t -> int
+  val stop_clock : t -> Rk86_clock.t
 
   val images : t -> string list
   (** The contents of the images the log names. *)

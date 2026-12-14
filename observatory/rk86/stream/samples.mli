@@ -33,36 +33,36 @@ val tags : tag list -> int
 val has : int -> tag -> bool
 
 type record = {
-  cycle : int;
+  cycle : Rk86_clock.t;
   tags : int;  (** {!tags}. *)
   fetch : int option;  (** The address of a watched fetch: set exactly when [Fetch] is tagged. *)
   values : int array;  (** One for each role of the header. *)
 }
 
 type marker =
-  | Keys of { applied : int; keys : int64; modifiers : int }
+  | Keys of { applied : Rk86_clock.t; keys : int64; modifiers : int }
       (** The keyboard inputs, from the first clock run with them. *)
   | Reset  (** The console reset the machine. *)
   | Load_start of { sha256 : string }
   | Load_done of { sha256 : string }  (** The image is loaded and RESET falls at this cycle. *)
 
-type entry = Record of record | Marker of { cycle : int; marker : marker }
+type entry = Record of record | Marker of { cycle : Rk86_clock.t; marker : marker }
 
-val entry_cycle : entry -> int
+val entry_cycle : entry -> Rk86_clock.t
 
 module Writer : sig
   type t
 
-  val create : ?start:int -> header -> t
+  val create : ?start:Rk86_clock.t -> header -> t
   (** The first batch begins at [start] (default 0). *)
 
   val header : t -> string
   (** The encoded header, to write once before the first batch. *)
 
   val record : t -> record -> unit
-  val marker : t -> cycle:int -> marker -> unit
+  val marker : t -> cycle:Rk86_clock.t -> marker -> unit
 
-  val finish : t -> end_:int -> string
+  val finish : t -> end_:Rk86_clock.t -> string
   (** The batch of the entries since the last one, ending before the clock [end_]; the next batch
       begins there. Raises [Invalid_argument] for an entry out of order, before the batch's start,
       or not before [end_], and for a value too wide for its role. *)
@@ -73,7 +73,7 @@ module Reader : sig
   (** The decoded header and the position after it. The header must name the roles of its tier,
       with their widths: an error names the first that differs. *)
 
-  type batch = { start : int; end_ : int; next : int  (** After the batch. *) }
+  type batch = { start : Rk86_clock.t; end_ : Rk86_clock.t; next : int  (** After the batch. *) }
 
   val batch : header -> ?pos:int -> string -> f:(entry -> unit) -> (batch, string) result
   (** The batch at [pos]: [f] sees each entry in order. After an error some entries have been seen. *)

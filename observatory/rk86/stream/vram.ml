@@ -6,7 +6,7 @@ let size = rows * columns
 module Cells = Map.Make (Int)
 
 type write = {
-  cycle : int;
+  cycle : Rk86_clock.t;
   epoch : int;
   addr : int;
   row : int;
@@ -15,7 +15,7 @@ type write = {
   owner : Commits.owner option;
 }
 
-type t = { memory : Commits.Mem_fold.t; times : int Cells.t }
+type t = { memory : Commits.Mem_fold.t; times : Rk86_clock.t Cells.t }
 
 let init ?ram () = { memory = Commits.Mem_fold.create ?baseline:ram (); times = Cells.empty }
 

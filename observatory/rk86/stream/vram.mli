@@ -8,7 +8,7 @@ val columns : int
 val rows : int
 
 type write = {
-  cycle : int;
+  cycle : Rk86_clock.t;
   epoch : int;
   addr : int;
   row : int;
@@ -25,7 +25,7 @@ val init : ?ram:string -> unit -> t
 val step : t -> Events.t -> t * write list
 val byte : t -> row:int -> column:int -> int option
 
-val written : t -> row:int -> column:int -> int option
+val written : t -> row:int -> column:int -> Rk86_clock.t option
 (** The master cycle of the last write to it; [None] while it is as the image left it. *)
 
 val row : t -> int -> int option array

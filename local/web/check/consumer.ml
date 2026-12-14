@@ -45,7 +45,12 @@ module Screen = struct
     List.mapi
       (fun cycle set ->
         let value (name, _) = Option.value (List.assoc_opt name set) ~default:0 in
-        { Samples.cycle; tags = 0; fetch = None; values = Array.of_list (List.map value h.roles) })
+        {
+          Samples.cycle = Clock.of_int cycle;
+          tags = 0;
+          fetch = None;
+          values = Array.of_list (List.map value h.roles);
+        })
       (scans @ [ [ ("frame", 1) ] ])
 end
 
@@ -53,21 +58,28 @@ module Engine = struct
   type t = {
     header : Samples.header;
     writer : Samples.Writer.t;
-    mutable cycle : int;
+    mutable cycle : Clock.t;
     mutable script : Samples.record list;
   }
 
   let create ~tier ?(watch = []) ?images:_ ~image:_ () =
     let header = Samples.header ~tier ~watch in
-    { header; writer = Samples.Writer.create header; cycle = 0; script = Screen.records header }
+    {
+      header;
+      writer = Samples.Writer.create header;
+      cycle = Clock.zero;
+      script = Screen.records header;
+    }
 
   let header t = t.header
   let header_bytes t = Samples.Writer.header t.writer
   let apply _ _ = ()
 
   let run t ~clocks ?stop:_ () =
-    let end_ = t.cycle + clocks in
-    let now, later = List.partition (fun (r : Samples.record) -> r.cycle < end_) t.script in
+    let end_ = Clock.add_int t.cycle clocks in
+    let now, later =
+      List.partition (fun (r : Samples.record) -> Clock.O.(r.cycle < end_)) t.script
+    in
     List.iter (Samples.Writer.record t.writer) now;
     t.script <- later;
     t.cycle <- end_;
@@ -129,7 +141,7 @@ let run () =
          ~images:(Loop.images loop))
   in
   List.iter
-    (fun (l : Session.line) -> Printf.printf "@%d %s\n" l.cycle (action l.action))
+    (fun (l : Session.line) -> Printf.printf "@%s %s\n" (Clock.to_string l.cycle) (action l.action))
     (Bundle.session bundle).lines;
   check "the bundled image" (Bundle.resolve bundle ~sha256 = image);
   Loop.close loop

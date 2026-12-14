@@ -3,7 +3,7 @@
     deterministic function of the events. *)
 
 type ppi = {
-  cycle : int;
+  cycle : Rk86_clock.t;
   write : bool;
   port : int option;  (** A1:A0 of the transfer: ports A, B and C, or the control register. *)
   data : int option;  (** The byte written, or accepted by the read. *)
@@ -14,7 +14,7 @@ type ppi = {
 (** A committed CPU access to PPI 1. *)
 
 type dma = {
-  cycle : int;
+  cycle : Rk86_clock.t;
   drq : bool option;  (** The CRTC's request. *)
   hrq : bool option;
   hlda : bool option;
@@ -25,7 +25,7 @@ type dma = {
     DMA, whose DACK and TC are those that hold on their clock. *)
 
 type scan = {
-  cycle : int;
+  cycle : Rk86_clock.t;
   field : int option;  (** Counted from RESET; a field begins with its first displayed row. *)
   row : int option;
   line : int option;  (** Of the row. *)
@@ -41,7 +41,7 @@ type scan = {
 (** A displayed position as the CRTC shows it, on the character clock that leaves it: every position
     of every line of a field. *)
 
-type fill = { cycle : int; buf : int option; field : int option; row : int option }
+type fill = { cycle : Rk86_clock.t; buf : int option; field : int option; row : int option }
 (** The row buffer the CRTC fills, and the field and row it fills it for. *)
 
 type crtc =
@@ -49,11 +49,11 @@ type crtc =
   | Fill of fill
       (** From a master clock where the target changes. A transfer of the DMA goes to the target
           that holds on its clock. *)
-  | Frame of { cycle : int; field : int option }  (** [field] ends. *)
+  | Frame of { cycle : Rk86_clock.t; field : int option }  (** [field] ends. *)
   | Underrun of fill  (** The row of the target begins without all its bytes. *)
 
 type t =
-  | Cpu of { first : int option; cycle : int; ev : I8080_core.Events.t }
+  | Cpu of { first : Rk86_clock.t option; cycle : Rk86_clock.t; ev : I8080_core.Events.t }
       (** [cycle] is the master cycle of the T-state the event ends at (or of the one it names),
           [first] that of the first T-state of a span. The T-state numbers inside [ev] count CPU
           samples. *)
@@ -61,18 +61,18 @@ type t =
   | Ppi of ppi
   | Dma of dma
   | Crtc of crtc
-  | Fetch of { cycle : int; addr : int }
+  | Fetch of { cycle : Rk86_clock.t; addr : int }
       (** The CPU fetches the instruction at [addr], an address of the watch set: the T-state of its
           first machine cycle ends at [cycle], without the instruction pipeline. *)
-  | Reset_release of { cycle : int }
+  | Reset_release of { cycle : Rk86_clock.t }
       (** RESET falls at [cycle]: the first master clock without it. Only an observation given a
           watch set reports it. *)
-  | Action of { cycle : int; marker : Samples.marker }
+  | Action of { cycle : Rk86_clock.t; marker : Samples.marker }
       (** A session action of a sample stream, at its place in cycle order. It has no JSON. *)
 
-val cycle : t -> int
+val cycle : t -> Rk86_clock.t
 val to_text : t -> string option
-val crtc_cycle : crtc -> int
+val crtc_cycle : crtc -> Rk86_clock.t
 
 val port_name : int -> string
 (** ["a"], ["b"], ["c"] or ["control"]. *)

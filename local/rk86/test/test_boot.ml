@@ -104,7 +104,7 @@ let%expect_test "status_read_ready_grant" =
   Printf.printf "A after it: %02x\n" (Option.get (Option.get (snd after).regs).acc);
   let held =
     List.filter
-      (fun (cycle, _) -> cycle > stalled.cycle && cycle <= stalled.cycle + 36)
+      (fun (cycle, _) -> cycle > stalled.cycle && cycle <= Rk86_clock.add_int stalled.cycle 36)
       capture.frames
   in
   Printf.printf "HLDA in the four T-states after the commit: %b\n"
@@ -112,7 +112,8 @@ let%expect_test "status_read_ready_grant" =
   List.iter
     (function
       | Rk86_observe.Events.Bus (Commits.Commit c) when c.owner = Some Commits.Dma ->
-          Printf.printf "second master, %d clocks after: %s %04x %02x\n" (c.cycle - stalled.cycle)
+          Printf.printf "second master, %d clocks after: %s %04x %02x\n"
+            (Rk86_clock.diff c.cycle stalled.cycle)
             (if c.write = Some true then "w" else "r")
             (Option.get c.addr) (Option.get c.data)
       | _ -> ())

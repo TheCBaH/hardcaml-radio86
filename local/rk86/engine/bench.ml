@@ -16,8 +16,9 @@ let run (module E : Engine.S) ~tier ~clocks =
   let header = E.header e in
   let decoder = Rk86_observe.Observe.of_samples Rk86_observe.Bindings.top header in
   let records = ref 0 and engine_ns = ref 0 and decode_ns = ref 0 in
-  while E.cycle e < clocks do
-    let batch, ns = timed (fun () -> E.run e ~clocks:(min slice (clocks - E.cycle e)) ()) in
+  let cycle () = Rk86_clock.to_int (E.cycle e) in
+  while cycle () < clocks do
+    let batch, ns = timed (fun () -> E.run e ~clocks:(min slice (clocks - cycle ())) ()) in
     engine_ns := !engine_ns + ns;
     (match
        Samples.Reader.batch header batch ~f:(function Samples.Record _ -> incr records | _ -> ())
@@ -28,7 +29,7 @@ let run (module E : Engine.S) ~tier ~clocks =
     decode_ns := !decode_ns + ns;
     match decoded with Ok _ -> () | Error m -> failwith ("Bench.run: " ^ m)
   done;
-  let clocks = E.cycle e in
+  let clocks = cycle () in
   E.close e;
   { clocks; records = !records; engine_ns = !engine_ns; decode_ns = !decode_ns }
 

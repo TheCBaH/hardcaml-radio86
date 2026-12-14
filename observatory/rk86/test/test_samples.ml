@@ -1,6 +1,7 @@
 open Rk86_observe
 module S = Samples
 
+let at = Rk86_clock.of_int
 let binding = Bindings.top
 let roles tier = S.roles tier
 
@@ -13,7 +14,7 @@ let index tier name =
 let record tier ?(tags = []) ?fetch ~cycle set : S.record =
   let values = Array.make (List.length (roles tier)) 0 in
   List.iter (fun (name, v) -> values.(index tier name) <- v) set;
-  { cycle; tags = S.tags tags; fetch; values }
+  { cycle = at cycle; tags = S.tags tags; fetch; values }
 
 let stream header batches =
   let w = S.Writer.create header in
@@ -53,7 +54,7 @@ let gen_marker : S.marker QCheck.Gen.t =
       [
         map3
           (fun applied keys modifiers -> S.Keys { applied; keys; modifiers })
-          (int_bound 1_000_000)
+          (map at (int_bound 1_000_000))
           (map Int64.of_int (int_bound max_int))
           (int_bound 7);
         return S.Reset;
@@ -71,7 +72,7 @@ let gen_entries tier : S.entry list QCheck.Gen.t =
     let* values = array_size (return (Array.length widths)) (int_bound 0xffff) in
     let values = Array.mapi (fun i v -> v land ((1 lsl widths.(i)) - 1)) values in
     let tags = S.tags (if fetch <> None then S.Fetch :: tags else tags) in
-    return (S.Record { cycle; tags; fetch; values })
+    return (S.Record { cycle = at cycle; tags; fetch; values })
   in
   let rec build n cycle acc =
     if n = 0 then return (List.rev acc)
@@ -81,7 +82,7 @@ let gen_entries tier : S.entry list QCheck.Gen.t =
       if is_marker = 0 then
         let* marker = gen_marker in
         let cycle = cycle + gap in
-        build (n - 1) cycle (S.Marker { cycle; marker } :: acc)
+        build (n - 1) cycle (S.Marker { cycle = at cycle; marker } :: acc)
       else
         let cycle = cycle + gap in
         let* r = gen_record cycle in
@@ -101,7 +102,10 @@ let batches entries k =
         let end_ =
           match rest with
           | e :: _ -> S.entry_cycle e
-          | [] -> 1 + List.fold_left (fun m e -> max m (S.entry_cycle e)) 0 this
+          | [] ->
+              Rk86_clock.add_int
+                (List.fold_left (fun m e -> max m (S.entry_cycle e)) Rk86_clock.zero this)
+                1
         in
         (this, end_) :: go rest
   in
@@ -190,10 +194,10 @@ let%expect_test "empty_batch" =
   let events =
     stream h
       [
-        ([], 100);
-        ([], 100);
-        ([ S.Record (record Console ~cycle:100 [ ("scan", 1) ] ~tags:[ Scan ]) ], 150);
-        ([], 400);
+        ([], at 100);
+        ([], at 100);
+        ([ S.Record (record Console ~cycle:100 [ ("scan", 1) ] ~tags:[ Scan ]) ], at 150);
+        ([], at 400);
       ]
   in
   let d = Observe.of_samples binding h in
@@ -205,7 +209,7 @@ let%expect_test "empty_batch" =
     events;
   print (Observe.close d);
   (* a batch must begin where the last one ended *)
-  (match Observe.decode d (List.hd (stream (header Console) [ ([], 7) ])) with
+  (match Observe.decode d (List.hd (stream (header Console) [ ([], at 7) ])) with
   | Ok _ -> print_endline "accepted"
   | Error e -> print_endline e);
   [%expect
@@ -220,18 +224,18 @@ let%expect_test "empty_batch" =
 
 let%expect_test "marker_order" =
   let h = header Console in
-  let marker = S.Keys { applied = 40; keys = 4L; modifiers = 1 } in
+  let marker = S.Keys { applied = at 40; keys = 4L; modifiers = 1 } in
   let scan = S.Record (record Console ~cycle:40 ~tags:[ Scan ] [ ("scan", 1); ("scan_row", 3) ]) in
-  let same = [ ([ S.Marker { cycle = 40; marker }; scan ], 41) ] in
-  let split = [ ([ S.Marker { cycle = 40; marker } ], 40); ([ scan ], 41) ] in
-  let early = [ ([ S.Marker { cycle = 39; marker } ], 40); ([ scan ], 41) ] in
+  let same = [ ([ S.Marker { cycle = at 40; marker }; scan ], at 41) ] in
+  let split = [ ([ S.Marker { cycle = at 40; marker } ], at 40); ([ scan ], at 41) ] in
+  let early = [ ([ S.Marker { cycle = at 39; marker } ], at 40); ([ scan ], at 41) ] in
   List.iter
     (fun b ->
       print (decode h (stream h b));
       print_endline "--")
     [ same; split; early ];
   (* a marker after the record of its clock is refused *)
-  (try ignore (stream h [ ([ scan; S.Marker { cycle = 40; marker } ], 41) ])
+  (try ignore (stream h [ ([ scan; S.Marker { cycle = at 40; marker } ], at 41) ])
    with Invalid_argument e -> print_endline e);
   [%expect
     {|

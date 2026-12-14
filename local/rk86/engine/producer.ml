@@ -1,5 +1,6 @@
 module Samples = Rk86_observe.Samples
 module Observe = Rk86_observe.Observe
+module Clock = Rk86_clock
 
 let dense_roles = Samples.roles Samples.Full
 

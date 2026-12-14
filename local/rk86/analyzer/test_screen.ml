@@ -401,7 +401,7 @@ let%expect_test "dma_owned_cycles_per_row" =
     [ 0; 78; 79 ];
   let f = List.find (fun (f : Bus_owner.field) -> f.field = Some 2) fields in
   Printf.printf "field 2: %d rows, %d bytes, held %d of %d clocks, the CPU committed %d times\n"
-    f.rows f.bytes f.owned (f.last - f.first) f.cpu;
+    f.rows f.bytes f.owned (Rk86_clock.diff f.last f.first) f.cpu;
   Printf.printf "CPU commits while HLDA is high or DMA commits while it is low: %d\n"
     (count (function Bus_owner.Violation _ -> true | _ -> false) r.bus);
   [%expect

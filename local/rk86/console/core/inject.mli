@@ -66,7 +66,7 @@ type what =
   | Refused of string
   | Game_keys  (** A launch's last key was taken: the program has the keys now. *)
 
-type note = { cycle : int; what : what }
+type note = { cycle : Rk86_clock.t; what : what }
 
 val note_to_string : note -> string
 
@@ -82,7 +82,7 @@ val with_config : t -> config -> t
 val step :
   ?final:bool ->
   t ->
-  now:int ->
+  now:Rk86_clock.t ->
   events:Rk86_stream.Events.t list ->
   requests:request list ->
   t * out
@@ -91,13 +91,13 @@ val step :
     clock of the session's stop, which the schedule refuses at the clock of an action: nothing is decided
     and nothing is given. *)
 
-val advance : t -> now:int -> t * out
+val advance : t -> now:Rk86_clock.t -> t * out
 (** [step] with no events and no requests. *)
 
 val stop : t -> Rk86_session.Stop.t
 (** What the engine's next run should stop at. *)
 
-val next_deadline : t -> int option
+val next_deadline : t -> Rk86_clock.t option
 (** The earliest clock at which something expires: the run must not go past it. *)
 
 (** {2 For tests and status} *)

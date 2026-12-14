@@ -1,6 +1,7 @@
 (* Random event streams against the injector: the claims of the policy that hold whatever the guest
    does. The guest is open-loop but for RESET, whose assertion and release follow the actions. *)
 open Unit
+module Clock = Rk86_clock
 module Gen = QCheck.Gen
 module Events = Rk86_observe.Events
 module Inject = Rk86_console_lib.Inject
@@ -67,7 +68,8 @@ let popcount x =
 let counts = Hashtbl.create 8
 let count k = Hashtbl.replace counts k (1 + Option.value (Hashtbl.find_opt counts k) ~default:0)
 let fail fmt = Printf.ksprintf failwith fmt
-let by_cycle a b = compare (Events.cycle a) (Events.cycle b)
+let cycle e = Clock.to_int (Events.cycle e)
+let by_cycle a b = compare (cycle a) (cycle b)
 
 (* the row of the key of the keyboard word [kb] reads high in a read of port B, or the key has none *)
 let row_high kb d =
@@ -93,7 +95,7 @@ let step r sp =
   let before = r.now in
   let target = before + sp.gap in
   let target =
-    match Inject.next_deadline r.inj with Some d when d > before && d < target -> d | _ -> target
+    match next_deadline r.inj with Some d when d > before && d < target -> d | _ -> target
   in
   let span = target - before in
   let ws, we = r.window in
@@ -107,16 +109,17 @@ let step r sp =
           | Scan_ k -> scan (at k)
           | Read_ (k, pa, data) -> read (at k) ~pa ~data
         in
-        let c = Events.cycle e in
+        let c = cycle e in
         if c >= ws && c < we then None else Some e)
       sp.evs
   in
-  let delivered, later = List.partition (fun e -> Events.cycle e < target) r.future in
+  let delivered, later = List.partition (fun e -> cycle e < target) r.future in
   r.future <- later;
   let events = List.stable_sort by_cycle (delivered @ fresh) in
   let prev_keys = fst (Inject.sent r.inj) in
   let t, out =
-    Inject.step ~final:sp.final r.inj ~now:target ~events ~requests:(List.map request sp.reqs)
+    Inject.step ~final:sp.final r.inj ~now:(Clock.of_int target) ~events
+      ~requests:(List.map request sp.reqs)
   in
   r.inj <- t;
   r.now <- target;
@@ -126,7 +129,7 @@ let step r sp =
       | Fetch { addr; _ } when addr = getc -> r.polled <- true
       | Ppi { write = false; port = Some 1; pa = Some pa; data = Some d; cycle; _ } -> (
           match r.released with
-          | Some (a, kb) when cycle >= a && pa land 0xff = 0 && row_high kb d ->
+          | Some (a, kb) when Clock.to_int cycle >= a && pa land 0xff = 0 && row_high kb d ->
               r.clear <- r.clear + 1
           | _ -> ())
       | _ -> ())
@@ -162,25 +165,29 @@ let step r sp =
           if
             not
               (List.exists
-                 (function Events.Fetch { addr; cycle } -> addr = by && cycle >= p | _ -> false)
+                 (function
+                   | Events.Fetch { addr; cycle } -> addr = by && Clock.to_int cycle >= p
+                   | _ -> false)
                  events)
           then fail "accepted at %d with no completion after the press at %d" target p
       | _ -> ())
     out.notes;
   if sp.final then begin
     if out.actions <> [] then fail "an action at the final clock %d" target;
-    match Session.Schedule.admit r.sched ~at:target Stop with
+    match Session.Schedule.admit r.sched ~at:(Clock.of_int target) Stop with
     | Ok _ -> ()
     | Error m -> fail "a stop refused at the final clock: %s" m
   end;
   List.iter
     (fun a ->
-      (match Session.Schedule.admit r.sched ~at:target a with
+      (match Session.Schedule.admit r.sched ~at:(Clock.of_int target) a with
       | Ok s -> r.sched <- s
       | Error m -> fail "the schedule refuses %s at %d: %s" (show_action a) target m);
       match a with
       | Session.Reset | Load _ ->
-          let rel = Option.get (Session.Schedule.release a ~at:target) in
+          let rel =
+            Clock.to_int (Option.get (Session.Schedule.release a ~at:(Clock.of_int target)))
+          in
           r.window <- (target, rel);
           r.future <- List.stable_sort by_cycle (r.future @ [ reset target; release rel ]);
           r.released <- None;
@@ -203,7 +210,7 @@ let step r sp =
   if popcount k > 1 then fail "two keys down at %d" target;
   let phase = Inject.phase r.inj in
   if (k <> 0L || m <> 0) && phase <> "pressed" then fail "keys down in %s at %d" phase target;
-  (match Inject.next_deadline r.inj with
+  (match next_deadline r.inj with
   | Some d when d <= target && not sp.final -> fail "a deadline %d is left at %d" d target
   | _ -> ());
   if
@@ -266,15 +273,18 @@ let run_game specs =
     inj := t;
     List.iter
       (fun a ->
-        match Session.Schedule.admit !sched ~at:!now a with
+        match Session.Schedule.admit !sched ~at:(Clock.of_int !now) a with
         | Ok s -> sched := s
         | Error m -> fail "the schedule refuses %s at %d: %s" (show_action a) !now m)
       out.actions;
-    match Inject.next_deadline !inj with
+    match next_deadline !inj with
     | Some d when d <= !now -> fail "a deadline %d is left at %d" d !now
     | _ -> ()
   in
-  apply (Inject.step !inj ~now:!now ~events:[ reset 0; release 4 ] ~requests:[ Inject.Policy Game ]);
+  apply
+    (Inject.step !inj ~now:(Clock.of_int !now)
+       ~events:[ reset 0; release 4 ]
+       ~requests:[ Inject.Policy Game ]);
   List.iter
     (fun sp ->
       let before = !now in
@@ -292,20 +302,20 @@ let run_game specs =
       in
       now := target;
       apply
-        (Inject.step !inj ~now:target ~events:(List.map snd events)
+        (Inject.step !inj ~now:(Clock.of_int target) ~events:(List.map snd events)
            ~requests:
              (List.filter_map (function Reset_ | Load_ -> None | r -> Some (request r)) sp.reqs)))
     specs;
   (* the console lets go of its keys, and the bounds run out *)
   now := !now + 1;
   apply
-    (Inject.step !inj ~now:!now ~events:[]
+    (Inject.step !inj ~now:(Clock.of_int !now) ~events:[]
        ~requests:(List.map (fun k -> Inject.Release (key k)) keys));
   let rec drain n =
-    match Inject.next_deadline !inj with
+    match next_deadline !inj with
     | Some d when n > 0 ->
         now := max (d + 1) (!now + 1);
-        apply (Inject.advance !inj ~now:!now);
+        apply (Inject.advance !inj ~now:(Clock.of_int !now));
         drain (n - 1)
     | _ -> ()
   in

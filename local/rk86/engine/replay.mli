@@ -2,8 +2,8 @@
     clocks, and the run ends exactly at [stop]. *)
 
 type summary = {
-  checkpoints : (string * int) list;  (** Each checkpoint of the log with its clock. *)
-  end_ : int;  (** The exclusive end cycle: the clock of [stop]. *)
+  checkpoints : (string * Rk86_clock.t) list;  (** Each checkpoint of the log with its clock. *)
+  end_ : Rk86_clock.t;  (** The exclusive end cycle: the clock of [stop]. *)
 }
 
 val run :

@@ -25,7 +25,7 @@ val log_measure : dir:string -> engine:string -> measure -> unit
 (** Appends the figures, one line per press, to [<dir>/<engine>.log]; [dir] is made. *)
 
 type headless = {
-  cycle : int;
+  cycle : Rk86_clock.t;
   frames : int;  (** Complete frames seen. *)
   written : int;  (** Frame files written. *)
   last : Rk86_observe.Raster.frame option;  (** The last complete frame. *)
@@ -39,7 +39,7 @@ val screen_hash : Rk86_observe.Raster.frame -> string
 (** SHA-256 of {!screen_text}. *)
 
 module Make (E : Rk86_engine.Engine.S) : sig
-  val headless : ?frames_dir:string -> Loop.Make(E).t -> stop_at:int -> headless
+  val headless : ?frames_dir:string -> Loop.Make(E).t -> stop_at:Rk86_clock.t -> headless
   (** Runs the loop to [stop_at], with the frames written under [frames_dir] (a text file for each
       change of the screen, at most 5,000). *)
 
@@ -58,7 +58,9 @@ module Make (E : Rk86_engine.Engine.S) : sig
       which the status line shows too; a launch ends in the game's by itself, a reset or a load in the monitor's. Raises [Unix.Unix_error] when stdin is no terminal. *)
 
   val replay :
-    tier:Rk86_observe.Samples.tier -> Rk86_engine.Bundle.t -> (int * int * string, string) result
+    tier:Rk86_observe.Samples.tier ->
+    Rk86_engine.Bundle.t ->
+    (Rk86_clock.t * int * string, string) result
   (** The end clock, the number of events and the SHA-256 of their text, from a replay with no
       injector, which is the same on every engine. *)
 end

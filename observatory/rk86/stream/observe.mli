@@ -39,7 +39,7 @@ type state
 
 val init : I8080_core.Snapshot.t -> state
 
-type out = Sample of int * I8080_core.Frame.t | Event of Events.t
+type out = Sample of Rk86_clock.t * I8080_core.Frame.t | Event of Events.t
 
 val fetch : tick:bool -> sync:bool -> dout:int -> a:int -> int option
 (** The address of the instruction fetch whose T1 ends in this clock: the CPU tick and SYNC high and
@@ -55,7 +55,7 @@ end
 
 val step :
   ?watch:int list ->
-  cycle:int ->
+  cycle:Rk86_clock.t ->
   tick:bool ->
   time:int64 ->
   state ->
@@ -66,10 +66,10 @@ val step :
     address of it also gives {!Events.Fetch}, and so does the release of RESET
     ({!Events.Reset_release}); the default is no watch set, and neither. *)
 
-val last : state -> int
+val last : state -> Rk86_clock.t
 (** The [cycle] of the last {!step}, 0 before any. *)
 
-val finish : last:int -> state -> out list
+val finish : last:Rk86_clock.t -> state -> out list
 (** The end of the stream: pending transfers and the CPU's end event are stamped with the cycle
     [last] of the last clock run. *)
 
@@ -79,7 +79,7 @@ type decoder
 (** One fold over a whole session: the observer's state carries across batches. *)
 
 val of_samples :
-  ?on_frame:(cycle:int -> I8080_core.Frame.t -> unit) ->
+  ?on_frame:(cycle:Rk86_clock.t -> I8080_core.Frame.t -> unit) ->
   snapshot:I8080_core.Snapshot.t ->
   Samples.header ->
   decoder

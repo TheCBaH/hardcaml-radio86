@@ -34,14 +34,16 @@ let windowed small ~around ~w =
   in
   { slice_name = string_of_int small; slice }
 
-let line cycle action : Session.line = { cycle; action }
+let clock = Rk86_clock.to_int
+let event_cycle e = clock (Events.cycle e)
+let line cycle action : Session.line = { cycle = Rk86_clock.of_int cycle; action }
 
 let marker_text = function
   | Events.Action { cycle; marker = Samples.Keys { applied; keys; modifiers } } ->
-      Some (Printf.sprintf "%d keys %Lx %x applied %d" cycle keys modifiers applied)
-  | Action { cycle; marker = Reset } -> Some (Printf.sprintf "%d reset" cycle)
-  | Action { cycle; marker = Load_start _ } -> Some (Printf.sprintf "%d load start" cycle)
-  | Action { cycle; marker = Load_done _ } -> Some (Printf.sprintf "%d load done" cycle)
+      Some (Printf.sprintf "%d keys %Lx %x applied %d" (clock cycle) keys modifiers (clock applied))
+  | Action { cycle; marker = Reset } -> Some (Printf.sprintf "%d reset" (clock cycle))
+  | Action { cycle; marker = Load_start _ } -> Some (Printf.sprintf "%d load start" (clock cycle))
+  | Action { cycle; marker = Load_done _ } -> Some (Printf.sprintf "%d load done" (clock cycle))
   | _ -> None
 
 let event_text e = match marker_text e with Some s -> Some s | None -> Events.to_text e
@@ -96,7 +98,7 @@ module Make (E : Rk86_engine.Engine.S) = struct
         | Ok _ -> ()
         | Error m -> fail "replay: %s" m);
         let end_ = H.cycle h in
-        let upto l = List.filter (fun e -> Events.cycle e < end_) l in
+        let upto l = List.filter (fun e -> event_cycle e < end_) l in
         let text l = List.filter_map event_text (upto l) in
         check "the replay gives the live run's events" (text (List.rev !events) = text (H.events h))
 
@@ -120,8 +122,8 @@ module Make (E : Rk86_engine.Engine.S) = struct
     verify base;
     replays ?watch ~tier base;
     let around =
-      List.map (fun (l : Session.line) -> l.cycle) (H.actions base)
-      @ List.map (fun (n : Inject.note) -> n.cycle) (H.notes base)
+      List.map (fun (l : Session.line) -> clock l.cycle) (H.actions base)
+      @ List.map (fun (n : Inject.note) -> clock n.cycle) (H.notes base)
       @ extra
     in
     List.iter
@@ -149,7 +151,7 @@ module Make (E : Rk86_engine.Engine.S) = struct
   let key_lines h =
     List.filter_map
       (function
-        | { Session.cycle; action = Keys { keys; modifiers } } -> Some (cycle, keys, modifiers)
+        | { Session.cycle; action = Keys { keys; modifiers } } -> Some (clock cycle, keys, modifiers)
         | _ -> None)
       (H.actions h)
 
@@ -192,8 +194,8 @@ module Make (E : Rk86_engine.Engine.S) = struct
             match e with
             | Events.Bus
                 (Commit { write = Some true; addr = Some 0x7609; data = Some 0x41; cycle; _ })
-              when cycle < take ->
-                cycle
+              when clock cycle < take ->
+                clock cycle
             | _ -> m)
           0 (H.events h)
       in
@@ -230,7 +232,8 @@ module Make (E : Rk86_engine.Engine.S) = struct
         check ("timeout, late, accepted: " ^ notes_of h) (kinds = [ "timeout"; "late"; "accepted" ]);
         let late =
           List.find_map
-            (fun (n : Inject.note) -> match n.what with Late _ -> Some n.cycle | _ -> None)
+            (fun (n : Inject.note) ->
+              match n.what with Late _ -> Some (clock n.cycle) | _ -> None)
             (H.notes h)
         in
         check "F4 goes down after the late acceptance"
@@ -254,7 +257,8 @@ module Make (E : Rk86_engine.Engine.S) = struct
           (List.exists
              (fun e ->
                match e with
-               | Events.Action { cycle; marker = Keys { keys = 0L; modifiers = 0; _ } } -> cycle = c
+               | Events.Action { cycle; marker = Keys { keys = 0L; modifiers = 0; _ } } ->
+                   clock cycle = c
                | _ -> false)
              (H.events h));
         check "nothing is queued" (Inject.queued (H.inject h) = 0);
@@ -280,7 +284,9 @@ module Make (E : Rk86_engine.Engine.S) = struct
       ~verify:(fun h ->
         check "no key line at the boundary" (List.for_all (fun (c, _, _) -> c <> b) (key_lines h));
         check "the reset is logged there"
-          (List.exists (fun (l : Session.line) -> l.cycle = b && l.action = Reset) (H.actions h));
+          (List.exists
+             (fun (l : Session.line) -> clock l.cycle = b && l.action = Reset)
+             (H.actions h));
         check "the pins were never down"
           (List.for_all (fun (_, k, m) -> k = 0L && m = 0) (key_lines h));
         check "the dropped key is reported"
@@ -357,14 +363,16 @@ module Make (E : Rk86_engine.Engine.S) = struct
     let boundaries = [ c; c + 1; c + n - 1; c + n; release - 1 ] in
     scenario ~name:"the load schedule" ~extra:boundaries
       ~setup:(fun h ->
-        List.iter (fun b -> L.script (H.loop h) ~at:b (Action (Checkpoint "boundary"))) boundaries;
+        List.iter
+          (fun b -> L.script (H.loop h) ~at:(Rk86_clock.of_int b) (Action (Checkpoint "boundary")))
+          boundaries;
         at h c (Load { sha256; entry = 0 }))
       ~until:(fun h -> H.cycle h >= release + 100)
       ~verify:(fun h ->
         let ms = markers h in
         check "RESET falls at the release clock"
           (List.exists
-             (function Events.Reset_release { cycle } -> cycle = release | _ -> false)
+             (function Events.Reset_release { cycle } -> clock cycle = release | _ -> false)
              (H.events h));
         check "Load_done is stamped there" (List.mem (Printf.sprintf "%d load done" release) ms);
         check "the load starts at its clock" (List.mem (Printf.sprintf "%d load start" c) ms);
@@ -455,7 +463,7 @@ module Make (E : Rk86_engine.Engine.S) = struct
         let dropped =
           List.filter_map
             (fun (n : Inject.note) ->
-              match n.what with Dropped { key = "A"; _ } -> Some n.cycle | _ -> None)
+              match n.what with Dropped { key = "A"; _ } -> Some (clock n.cycle) | _ -> None)
             (H.notes h)
         in
         check "dropped at the deadline, to the clock" (dropped = [ deadline ]);
@@ -542,7 +550,7 @@ module Make (E : Rk86_engine.Engine.S) = struct
       ~until:launched
       ~verify:(fun h ->
         check "one load, at its clock"
-          (List.map (fun (l : Session.line) -> l.cycle) (loads h) = [ c ]);
+          (List.map (fun (l : Session.line) -> clock l.cycle) (loads h) = [ c ]);
         check "Load_done is at the release"
           (List.mem (Printf.sprintf "%d load done" release) (markers h));
         check "the launch keys follow the release"
@@ -562,7 +570,7 @@ module Make (E : Rk86_engine.Engine.S) = struct
     let keys = Session.Keys { keys = 1L; modifiers = 0 } in
     let sha = Fixture.program_sha in
     let load = Session.Load { sha256 = sha; entry = 0 } in
-    let stop c = { Session.cycle = c; action = Stop } in
+    let stop c = line c Stop in
     check "a keys line inside a RESET window is rejected"
       (Result.is_error (parse [ line 100 Reset; line 102 keys; stop 500 ]));
     check "a second load inside the window is rejected"

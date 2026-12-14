@@ -21,7 +21,10 @@ let boot ?watch () =
        (fun t -> Rk86.Scenario.boot ~passes:1 t))
   |> List.rev
 
-let fetches l = List.filter_map (function Events.Fetch f -> Some (f.cycle, f.addr) | _ -> None) l
+let fetches l =
+  List.filter_map
+    (function Events.Fetch f -> Some (Rk86_clock.to_int f.cycle, f.addr) | _ -> None)
+    l
 
 let%expect_test "first_fetch" =
   let events = boot ~watch:Observe.Watch.monitor () in
@@ -42,7 +45,7 @@ let%expect_test "first_fetch" =
     |}]
 
 let%expect_test "fetch_event_formats" =
-  let e = Events.Fetch { cycle = 1964; addr = 0xfe63 } in
+  let e = Events.Fetch { cycle = Rk86_clock.of_int 1964; addr = 0xfe63 } in
   Option.iter print_endline (Events.to_json e);
   Option.iter print_endline (Events.to_text e);
   [%expect {|

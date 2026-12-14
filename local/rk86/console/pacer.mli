@@ -25,7 +25,7 @@ val create :
   ?sleep:(int -> unit) ->
   ?budget_ns:int ->
   ?speed:speed ->
-  cycle:int ->
+  cycle:Rk86_clock.t ->
   unit ->
   t
 (** [now] gives nanoseconds and [sleep] waits that many; by default the wall clock (kept from going
@@ -34,14 +34,14 @@ val create :
 
 val speed : t -> speed
 
-val set_speed : t -> cycle:int -> speed -> unit
+val set_speed : t -> cycle:Rk86_clock.t -> speed -> unit
 (** The deadline restarts at [cycle]. *)
 
 val slice : t -> int
 (** The master clocks to run next: what takes [budget_ns] at the measured throughput, and at most what
     [budget_ns] is at the speed asked. *)
 
-val after_round : t -> cycle:int -> clocks:int -> ns:int -> unit
+val after_round : t -> cycle:Rk86_clock.t -> clocks:int -> ns:int -> unit
 (** After a round that ran [clocks] in [ns] of compute and left the machine at [cycle]: updates the
     throughput, then sleeps up to the deadline, or drops the lag. *)
 

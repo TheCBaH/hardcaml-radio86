@@ -153,7 +153,7 @@ module Memory = struct
 
   type t = {
     mem : Rk_mem.t;
-    cycle_of : int -> int;  (** the master cycle of a T-state *)
+    cycle_of : int -> Rk86_clock.t;  (** the master cycle of a T-state *)
     release : int -> unit;  (** the T-states before this one are not asked for again *)
     src : source;  (** the records not yet taken *)
     mutable window : Commits.out list;  (** taken up to the end of the instruction, not applied *)
@@ -192,7 +192,7 @@ module Memory = struct
   let upto t last =
     let rec go taken =
       match next_commit t.src with
-      | Some o when Commits.cycle o <= last ->
+      | Some o when Rk86_clock.O.(Commits.cycle o <= last) ->
           ignore (Queue.take t.src.commits : Commits.out);
           t.image <- Commits.Mem_fold.step t.image o;
           go (o :: taken)
@@ -212,8 +212,8 @@ module Memory = struct
           (fun (c : Commits.commit) ->
             if not t.first then
               fault t "commit"
-                (Printf.sprintf "the CPU's record at master cycle %d belongs to no instruction"
-                   c.cycle))
+                (Printf.sprintf "the CPU's record at master cycle %s belongs to no instruction"
+                   (Rk86_clock.to_string c.cycle)))
           (cpu_record o);
         apply t o)
       (upto t (t.cycle_of i.first));
@@ -322,7 +322,7 @@ let joined (a : Lockstep.report) (b : Lockstep.report) =
   }
 
 type frames = {
-  cycle : int -> int;  (** the master cycle of a T-state *)
+  cycle : int -> Rk86_clock.t;  (** the master cycle of a T-state *)
   hlda : int -> bool;
   time : int -> int64 option;  (** the waveform time of a T-state *)
   release : int -> unit;  (** the T-states before this one are not asked for again *)

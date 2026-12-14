@@ -45,7 +45,10 @@ let engine_events ~image (keys, last) =
   let e = E.create ~tier:Full ~image () in
   let cycles = List.sort_uniq compare (List.map (fun (c, _, _) -> c) keys) in
   let held = ref (0L, 0) and batches = ref [] in
-  let run_to c = if c > E.cycle e then batches := E.run e ~clocks:(c - E.cycle e) () :: !batches in
+  let run_to c =
+    let clocks = c - Rk86_clock.to_int (E.cycle e) in
+    if clocks > 0 then batches := E.run e ~clocks () :: !batches
+  in
   List.iter
     (fun c ->
       run_to c;
@@ -91,6 +94,6 @@ let () =
   | Some (k, cycle) ->
       Printf.printf
         "stream_check: the engine gives %d events and the waveform %d, which differ from event %d \
-         (clock %d)\n"
-        (List.length engine) (List.length waveform) k cycle;
+         (clock %s)\n"
+        (List.length engine) (List.length waveform) k (Rk86_clock.to_string cycle);
       exit 1

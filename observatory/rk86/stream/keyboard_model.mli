@@ -11,12 +11,12 @@ val modifiers : string array
 (** From bit 5 of port C. *)
 
 type out =
-  | Down of { cycle : int; key : string }
-  | Up of { cycle : int; key : string; since : int; reads : int }
+  | Down of { cycle : Rk86_clock.t; key : string }
+  | Up of { cycle : Rk86_clock.t; key : string; since : Rk86_clock.t; reads : int }
       (** [since] is the cycle it was first seen down, [reads] the reads that found it so. *)
   | Scans of {
-      first : int;
-      last : int;  (** The first and last read of port B. *)
+      first : Rk86_clock.t;
+      last : Rk86_clock.t;  (** The first and last read of port B. *)
       reads : int;  (** Of port B. *)
       single : int;  (** Of them, with one line selected. *)
       held : string list;  (** Seen down and not up at the end. *)

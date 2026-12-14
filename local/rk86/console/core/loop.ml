@@ -1,3 +1,4 @@
+module Clock = Rk86_clock
 module Events = Rk86_stream.Events
 module Analysis = Rk86_stream.Analysis
 module Samples = Rk86_stream.Samples
@@ -24,7 +25,7 @@ module Make (E : Rk86_session.Engine.S) = struct
     now_ms : unit -> float;
     mutable also : Stop.t;
     mutable pending : Inject.request list;  (** oldest first *)
-    mutable scripted : (int * item) list;  (** by clock *)
+    mutable scripted : (Clock.t * item) list;  (** by clock *)
     mutable lines : Session.line list;  (** newest first *)
     mutable notes : Inject.note list;  (** newest first *)
     mutable cells : Cells.t option;
@@ -81,7 +82,8 @@ module Make (E : Rk86_session.Engine.S) = struct
     sha256
 
   let script t ~at item =
-    t.scripted <- List.stable_sort (fun (a, _) (b, _) -> compare a b) (t.scripted @ [ (at, item) ])
+    t.scripted <-
+      List.stable_sort (fun (a, _) (b, _) -> Clock.compare a b) (t.scripted @ [ (at, item) ])
 
   let apply t ~now action =
     t.lines <- { Session.cycle = now; action } :: t.lines;
@@ -89,7 +91,7 @@ module Make (E : Rk86_session.Engine.S) = struct
 
   (* the boundary at [now]: scripted items and requests that are due, with the batch's events *)
   let deliver t ~now ~final ~events ~polled =
-    let due, later = List.partition (fun (c, _) -> c <= now) t.scripted in
+    let due, later = List.partition (fun (c, _) -> Clock.O.(c <= now)) t.scripted in
     t.scripted <- later;
     let due = List.map snd due in
     let requests =
@@ -109,9 +111,11 @@ module Make (E : Rk86_session.Engine.S) = struct
 
   let bound t ~stop_at =
     let now = cycle t in
-    let b = match stop_at with Some s -> min t.slice (s - now) | None -> t.slice in
-    let b = match Inject.next_deadline t.inj with Some d -> min b (d - now) | None -> b in
-    match t.scripted with (c, _) :: _ -> min b (c - now) | [] -> b
+    let b = match stop_at with Some s -> Clock.capped s now ~cap:t.slice | None -> t.slice in
+    let b =
+      match Inject.next_deadline t.inj with Some d -> Clock.capped d now ~cap:b | None -> b
+    in
+    match t.scripted with (c, _) :: _ -> Clock.capped c now ~cap:b | [] -> b
 
   let stop_set t =
     let i = Inject.stop t.inj in
@@ -140,11 +144,13 @@ module Make (E : Rk86_session.Engine.S) = struct
 
   let round ?(poll = fun _ -> []) ?stop_at t =
     let now = cycle t in
-    (match stop_at with Some s when now >= s -> invalid_arg "Loop.round: at the stop" | _ -> ());
+    (match stop_at with
+    | Some s when Clock.O.(now >= s) -> invalid_arg "Loop.round: at the stop"
+    | _ -> ());
     let b = bound t ~stop_at in
     (* two rounds in a row that run nothing would be a loop with no end *)
-    let b = if b <= 0 && t.still >= 2 then 1 else b in
-    if b <= 0 then begin
+    let b = if b = 0 && t.still >= 2 then 1 else b in
+    if b = 0 then begin
       t.still <- t.still + 1;
       deliver t ~now ~final:false ~events:[] ~polled:[];
       { events = []; records = []; clocks = 0; ns = 0 }
@@ -158,10 +164,10 @@ module Make (E : Rk86_session.Engine.S) = struct
       in
       let ns = int_of_float ((t.now_ms () -. start) *. 1e6) in
       let end_ = cycle t in
-      let clocks = end_ - now in
+      let clocks = Clock.diff end_ now in
       take_records t out.records;
       adapt t ~clocks ~ns;
-      let final = stop_at = Some end_ in
+      let final = Option.fold stop_at ~none:false ~some:(Clock.equal end_) in
       let polled = if final then [] else poll t in
       deliver t ~now:end_ ~final ~events:out.events ~polled;
       { events = out.events; records = out.records; clocks; ns }
@@ -183,9 +189,9 @@ module Make (E : Rk86_session.Engine.S) = struct
   let stop_clock t =
     let now = cycle t in
     let acted (l : Session.line) =
-      l.cycle >= now && match l.action with Keys _ | Reset | Load _ -> true | _ -> false
+      Clock.O.(l.cycle >= now) && match l.action with Keys _ | Reset | Load _ -> true | _ -> false
     in
-    if List.exists acted t.lines then now + 1 else now
+    if List.exists acted t.lines then Clock.add_int now 1 else now
 
   let session t =
     let header =

@@ -1,3 +1,5 @@
+module Clock = Rk86_clock
+
 type speed = Real | Times of int | Max
 
 let clock_hz = 16_000_000
@@ -20,11 +22,11 @@ type t = {
   budget_ns : int;
   mutable speed : speed;
   mutable base_ns : int;  (** the wall time of the deadline's origin *)
-  mutable base_cycle : int;
+  mutable base_cycle : Clock.t;
   mutable cps : int;  (** the smoothed throughput, in clocks a second; 0 before a sample *)
   mutable slice : int;
   mutable w_ns : int;
-  mutable w_cycle : int;
+  mutable w_cycle : Clock.t;
   mutable percent : int;
 }
 
@@ -87,7 +89,7 @@ let pace t ~cycle ~n =
       t.base_ns <- n;
       t.base_cycle <- cycle
   | f ->
-      let deadline = t.base_ns + ns_of_clocks (cycle - t.base_cycle) (clock_hz * f) in
+      let deadline = t.base_ns + ns_of_clocks (Clock.diff cycle t.base_cycle) (clock_hz * f) in
       if deadline - n > 200_000 then t.sleep (deadline - n)
       else if n - deadline > t.budget_ns then begin
         t.base_ns <- n;
@@ -100,7 +102,7 @@ let after_round t ~cycle ~clocks ~ns =
   pace t ~cycle ~n:(t.now ());
   let n = t.now () in
   if n - t.w_ns >= window_ns then begin
-    t.percent <- (cycle - t.w_cycle) * 6250 / (n - t.w_ns);
+    t.percent <- Clock.diff cycle t.w_cycle * 6250 / (n - t.w_ns);
     t.w_ns <- n;
     t.w_cycle <- cycle
   end

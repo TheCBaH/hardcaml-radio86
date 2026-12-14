@@ -1,7 +1,9 @@
+module Clock = Rk86_clock
+
 type owner = Cpu | Dma
 
 type sample = {
-  cycle : int;
+  cycle : Clock.t;
   reset : bool option;
   a : int option;
   dbin : bool option;
@@ -14,7 +16,7 @@ type sample = {
 }
 
 type commit = {
-  cycle : int;
+  cycle : Clock.t;
   epoch : int;
   write : bool option;
   addr : int option;
@@ -22,24 +24,24 @@ type commit = {
   owner : owner option;
 }
 
-type reset = { cycle : int; epoch : int }
+type reset = { cycle : Clock.t; epoch : int }
 
 type discarded = {
-  cycle : int;
+  cycle : Clock.t;
   epoch : int;
-  since : int;
+  since : Clock.t;
   write : bool;
   addr : int option;
   why : string;
 }
 
-type note = { cycle : int; msg : string }
+type note = { cycle : Clock.t; msg : string }
 type out = Commit of commit | Reset of reset | Discarded of discarded | Note of note
-type access = { since : int; write : bool; addr : int option }
+type access = { since : Clock.t; write : bool; addr : int option }
 
 (* the CPU's strobe: idle, active without a commit yet, or active and committed *)
 type strobe = Idle | Pending of access | Committed
-type t = { epoch : int; last : int option; in_reset : bool; strobe : strobe }
+type t = { epoch : int; last : Clock.t option; in_reset : bool; strobe : strobe }
 
 let init = { epoch = 0; last = None; in_reset = false; strobe = Idle }
 

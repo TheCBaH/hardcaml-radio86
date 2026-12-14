@@ -15,7 +15,7 @@ type stats = {
 }
 
 val of_samples :
-  ?on_frame:(cycle:int -> I8080_trace.Frame.t -> unit) ->
+  ?on_frame:(cycle:Rk86_clock.t -> I8080_trace.Frame.t -> unit) ->
   Profile.binding ->
   Samples.header ->
   decoder
@@ -26,7 +26,7 @@ val bind_check : Profile.binding -> Hwfrp.Trace.t -> (unit, string list) result
 
 val with_events :
   ?watch:int list ->
-  ?on_frame:(cycle:int -> I8080_trace.Frame.t -> unit) ->
+  ?on_frame:(cycle:Rk86_clock.t -> I8080_trace.Frame.t -> unit) ->
   Profile.binding ->
   Hwfrp.Trace.t ->
   (Events.t Seq.t -> 'a) ->
@@ -37,7 +37,7 @@ val with_events :
 
 val fold :
   ?watch:int list ->
-  ?on_frame:(cycle:int -> I8080_trace.Frame.t -> unit) ->
+  ?on_frame:(cycle:Rk86_clock.t -> I8080_trace.Frame.t -> unit) ->
   init:'a ->
   f:('a -> Events.t -> 'a) ->
   Profile.binding ->
@@ -47,7 +47,7 @@ val fold :
 
 type capture = {
   events : Events.t list;
-  frames : (int * I8080_trace.Frame.t) list;  (** (master cycle, T-state) *)
+  frames : (Rk86_clock.t * I8080_trace.Frame.t) list;  (** (master cycle, T-state) *)
   stats : stats;
 }
 

@@ -64,7 +64,9 @@ let reset_rows =
 let%expect_test "reset_between_ticks" =
   let r = observe (F.vcd reset_rows) in
   let off_tick =
-    List.exists (fun (c, (f : I8080_trace.Frame.t)) -> c mod F.period <> F.period - 1) r.frames
+    List.exists
+      (fun (c, (f : I8080_trace.Frame.t)) -> Rk86_clock.to_int c mod F.period <> F.period - 1)
+      r.frames
   in
   Printf.printf "a frame off the tick: %b\n" off_tick;
   List.iter
@@ -106,7 +108,8 @@ let coordinates rows =
           in
           (match before with
           | Some (cycle, n) ->
-              Printf.printf "T-state %d sampled at @%d, commit %d later: " n cycle (c.cycle - cycle)
+              Printf.printf "T-state %d sampled at @%s, commit %d later: " n
+                (Rk86_clock.to_string cycle) (Rk86_clock.diff c.cycle cycle)
           | None -> print_string "before the first T-state: ");
           print e
       | _ -> ())
@@ -264,12 +267,13 @@ let%expect_test "uneven_ticks" =
     | rest -> rest
   in
   let r = observe (F.vcd (stretch 0 rows)) in
-  let cycles = List.map fst r.frames in
+  let cycles = List.map (fun (c, _) -> Rk86_clock.to_int c) r.frames in
   print_endline (String.concat " " (List.map string_of_int cycles));
   let at = List.nth cycles in
   List.iter
     (function
       | Events.Cpu { first = Some first; cycle; ev = I8080_trace.Events.Bus (Done c) } ->
+          let cycle = Rk86_clock.to_int cycle and first = Rk86_clock.to_int first in
           Printf.printf "T%d-%d @%d-%d %b\n" c.first c.last first cycle
             (first = at c.first && cycle = at c.last)
       | _ -> ())
@@ -284,7 +288,7 @@ let%expect_test "uneven_ticks" =
 
 let%expect_test "mem_fold_unknown" =
   let commit ?addr ?data write =
-    Commits.Commit { cycle = 0; epoch = 0; write; addr; data; owner = Some Cpu }
+    Commits.Commit { cycle = Rk86_clock.zero; epoch = 0; write; addr; data; owner = Some Cpu }
   in
   let m = fold ~baseline:"\001\002\003" [ commit ~addr:1 ~data:9 (Some true) ] in
   Printf.printf "%s %s %s %s\n" (byte m 0) (byte m 1) (byte m 2) (byte m 3);

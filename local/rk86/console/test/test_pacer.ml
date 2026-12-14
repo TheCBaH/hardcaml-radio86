@@ -19,7 +19,7 @@ let pacer ?speed w =
       w.slept <- w.slept + ns;
       w.sleeps <- w.sleeps + 1;
       w.wall <- w.wall + ns)
-    ?speed ~cycle:0 ()
+    ?speed ~cycle:Rk86_clock.zero ()
 
 (* one round of the loop at [cps] clocks a second; [extra] is wall time lost outside the engine *)
 let round ?(extra = 0) w p ~cps =
@@ -28,7 +28,7 @@ let round ?(extra = 0) w p ~cps =
   w.wall <- w.wall + ns + extra;
   w.cycle <- w.cycle + clocks;
   w.biggest <- max w.biggest clocks;
-  Pacer.after_round p ~cycle:w.cycle ~clocks ~ns;
+  Pacer.after_round p ~cycle:(Rk86_clock.of_int w.cycle) ~clocks ~ns;
   clocks
 
 let ms ns = ns / 1_000_000
@@ -153,13 +153,13 @@ let%expect_test "changing the speed" =
   for _ = 1 to 100 do
     ignore (round w p ~cps:100_000_000)
   done;
-  Pacer.set_speed p ~cycle:w.cycle Max;
+  Pacer.set_speed p ~cycle:(Rk86_clock.of_int w.cycle) Max;
   let wall = w.wall in
   for _ = 1 to 50 do
     ignore (round w p ~cps:100_000_000)
   done;
   Printf.printf "max: wall %d ms for %d ms of machine\n" (ms (w.wall - wall)) (50 * 160_000 / 16_000);
-  Pacer.set_speed p ~cycle:w.cycle Real;
+  Pacer.set_speed p ~cycle:(Rk86_clock.of_int w.cycle) Real;
   let sleeps = w.sleeps in
   for _ = 1 to 50 do
     ignore (round w p ~cps:100_000_000)

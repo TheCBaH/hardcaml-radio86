@@ -1,3 +1,4 @@
+module Clock = Rk86_clock
 module Instr = I8080_core.Instr
 module Regs = I8080_core.Regs
 
@@ -23,20 +24,27 @@ let phase_name = function
 type line_end = Enter | Dot
 
 type out =
-  | Phase of { cycle : int; phase : phase }
-  | Routine of { name : string; addr : int; first : int; last : int; depth : int; returned : bool }
-  | Line of { cycle : int; text : string; ended : line_end }
+  | Phase of { cycle : Clock.t; phase : phase }
+  | Routine of {
+      name : string;
+      addr : int;
+      first : Clock.t;
+      last : Clock.t;
+      depth : int;
+      returned : bool;
+    }
+  | Line of { cycle : Clock.t; text : string; ended : line_end }
   | Command_line of {
-      cycle : int;
+      cycle : Clock.t;
       letter : char;
       parameters : (int option * int option * int option) option;
       second : bool option;
     }
-  | Refused of { cycle : int }
-  | Planted of { cycle : int; addr : int; saved : int option }
-  | Restored of { cycle : int; addr : int; value : int option; original : bool }
-  | Cursor of { cycle : int; addr : int option; x : int option; y : int option }
-  | Ruslat of { cycle : int; rus : bool option }
+  | Refused of { cycle : Clock.t }
+  | Planted of { cycle : Clock.t; addr : int; saved : int option }
+  | Restored of { cycle : Clock.t; addr : int; value : int option; original : bool }
+  | Cursor of { cycle : Clock.t; addr : int option; x : int option; y : int option }
+  | Ruslat of { cycle : Clock.t; rus : bool option }
 
 (* the symbols the phases hang on *)
 let symbol name =
@@ -90,7 +98,7 @@ let names =
 let name_of a =
   match Hashtbl.find_opt (Lazy.force names) a with Some n -> n | None -> Printf.sprintf "%04x" a
 
-type frame = { addr : int; sp : int; since : int }
+type frame = { addr : int; sp : int; since : Clock.t }
 
 type t = {
   memory : Commits.Mem_fold.t;
@@ -102,9 +110,9 @@ type t = {
   planted : (int * int option) option;
   cursor : int option * int option * int option;  (** as last reported *)
   ruslat : int option;
-  moved : int option;  (** the cycle of the last write to the cursor not yet reported *)
-  flagged : int option;  (** and to the RUS/LAT flag *)
-  last : int;
+  moved : Clock.t option;  (** the cycle of the last write to the cursor not yet reported *)
+  flagged : Clock.t option;  (** and to the RUS/LAT flag *)
+  last : Clock.t;
 }
 
 let init ?ram () =
@@ -121,7 +129,7 @@ let init ?ram () =
     ruslat = None;
     moved = None;
     flagged = None;
-    last = 0;
+    last = Clock.zero;
   }
 
 let byte t a = Commits.Mem_fold.byte t.memory a

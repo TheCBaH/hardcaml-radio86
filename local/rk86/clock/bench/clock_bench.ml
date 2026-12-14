@@ -39,9 +39,10 @@ let decode () =
   let writer = Samples.Writer.create header in
   let values = Array.make (List.length header.roles) 0 in
   for cycle = 0 to records - 1 do
-    Samples.Writer.record writer { cycle = cycle * 8; tags = 0; fetch = None; values }
+    let cycle = Clock.of_int (cycle * 8) in
+    Samples.Writer.record writer { cycle; tags = 0; fetch = None; values }
   done;
-  let batch = Samples.Writer.finish writer ~end_:(records * 8) in
+  let batch = Samples.Writer.finish writer ~end_:(Clock.of_int (records * 8)) in
   best (fun () ->
       let decoder = Observe.of_samples ~snapshot:Fetch_accepted header in
       ignore (Sys.opaque_identity (Result.get_ok (Observe.decode decoder batch))))

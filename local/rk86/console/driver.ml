@@ -1,3 +1,4 @@
+module Clock = Rk86_clock
 module Events = Rk86_observe.Events
 module Analysis = Rk86_observe.Analysis
 module Raster = Rk86_observe.Raster
@@ -23,7 +24,7 @@ type measure = {
 }
 
 type headless = {
-  cycle : int;
+  cycle : Clock.t;
   frames : int;
   written : int;
   last : Raster.frame option;
@@ -118,7 +119,7 @@ module Make (E : Rk86_engine.Engine.S) = struct
     let last = ref None and written = ref 0 and shown = ref [] in
     let rounds = ref 0 in
     let start = now_ns () and cycle0 = L.cycle l in
-    while L.cycle l < stop_at do
+    while Clock.O.(L.cycle l < stop_at) do
       let b = L.round ~stop_at l in
       incr rounds;
       List.iter
@@ -146,7 +147,7 @@ module Make (E : Rk86_engine.Engine.S) = struct
       last = !last;
       measure =
         {
-          clocks = L.cycle l - cycle0;
+          clocks = Clock.diff (L.cycle l) cycle0;
           wall_ns = now_ns () - start;
           rounds = !rounds;
           engine_ns = 0;
@@ -350,7 +351,7 @@ module Make (E : Rk86_engine.Engine.S) = struct
           ignore (Term.take_winch term);
           let rows, columns = Term.size term in
           let status =
-            let ms = L.cycle l / 16_000 in
+            let ms = Clock.to_int (L.cycle l) / 16_000 in
             let last =
               if !note <> "" then !note
               else match List.rev (L.notes l) with n :: _ -> Inject.note_to_string n | [] -> ""
@@ -378,7 +379,7 @@ module Make (E : Rk86_engine.Engine.S) = struct
         if measuring then
           Some
             {
-              clocks = L.cycle l - cycle0;
+              clocks = Clock.diff (L.cycle l) cycle0;
               wall_ns = now_ns () - start;
               rounds = !rounds;
               engine_ns = !engine_ns;

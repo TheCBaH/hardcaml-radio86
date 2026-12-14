@@ -50,7 +50,8 @@ type state = {
   recent : (Clock.t * int option * int option) list;  (** The last few samples, newest first. *)
 }
 
-let init rule = { rule; idx = Clock.zero; cur = None; pending = None; halt = None; recent = [] }
+let init ?(idx = Clock.zero) rule =
+  { rule; idx; cur = None; pending = None; halt = None; recent = [] }
 
 let describe bytes ~origin =
   match bytes with

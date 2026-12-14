@@ -34,7 +34,7 @@ type out =
 
 type state
 
-val init : Snapshot.t -> state
+val init : ?idx:Rk86_clock.t -> Snapshot.t -> state
 val step : state -> Frame.t -> Bus.out list -> state * out list
 
 val finish : state -> Bus.out list -> out list

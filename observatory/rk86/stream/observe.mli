@@ -66,6 +66,27 @@ val step :
     address of it also gives {!Events.Fetch}, and so does the release of RESET
     ({!Events.Reset_release}); the default is no watch set, and neither. *)
 
+(** The master cycle of each T-state, as the observer keeps them. Exposed for the tests of large
+    numbers. *)
+module Ticks : sig
+  type t
+
+  val empty : t
+
+  val seeded : count:Rk86_clock.t -> t
+  (** As [empty], but the next T-state is [count]. *)
+
+  val add : t -> Rk86_clock.t -> t
+  (** The next T-state is at that master cycle. *)
+
+  val extend : t -> int -> t
+  (** As that many more {!add}, each at the newest run's spacing; raises [Invalid_argument] without a
+      run of two T-states. *)
+
+  val cycle : t -> Rk86_clock.t -> Rk86_clock.t
+  (** The master cycle of a T-state added. *)
+end
+
 val last : state -> Rk86_clock.t
 (** The [cycle] of the last {!step}, 0 before any. *)
 

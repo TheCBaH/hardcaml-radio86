@@ -4,7 +4,10 @@
 
 type t
 
-val init : Snapshot.t -> t
+val init : ?count:Rk86_clock.t -> ?idx:Rk86_clock.t -> Snapshot.t -> t
+(** [count], the T-states before the first, and [idx], the first instruction's, are 0 but in a test of
+    large numbers. *)
+
 val step : t -> Frame.t -> t * Events.t list
 val finish : t -> Events.t list
 val run : Snapshot.t -> Frame.t Seq.t -> Events.t list

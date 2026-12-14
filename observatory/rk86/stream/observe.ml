@@ -12,6 +12,7 @@ module Ticks = struct
   type t = { count : Clock.t; runs : run list }
 
   let empty = { count = Clock.zero; runs = [] }
+  let seeded ~count = { empty with count }
 
   (* two T-states further apart take a run each: a step is an int of 32 bits *)
   let widest = 1 lsl 24
@@ -26,6 +27,13 @@ module Ticks = struct
       | l -> { n = t.count; cycle; step = 0; single = true; last = cycle } :: l
     in
     { count = Clock.add_int t.count 1; runs }
+
+  let extend t k =
+    match t.runs with
+    | r :: rest when not r.single ->
+        let last = Clock.add r.last (Clock.mul_int (Clock.of_int k) r.step) in
+        { count = Clock.add_int t.count k; runs = { r with last } :: rest }
+    | _ -> invalid_arg "Rk86 observe: no run of ticks to extend"
 
   let cycle t n =
     if Clock.O.(n >= t.count) then

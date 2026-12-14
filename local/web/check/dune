@@ -3,7 +3,7 @@
 
 (library
  (name consumer)
- (modules consumer fixtures)
+ (modules consumer fixtures stub)
  (modes byte native melange)
  (libraries
   rk86_clock

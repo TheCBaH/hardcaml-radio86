@@ -2,7 +2,8 @@ module Clock = Rk86_clock
 
 type t = { bus : Bus.t; instr : Instr.state; count : Clock.t; first_t1 : Clock.t option }
 
-let init rule = { bus = Bus.init; instr = Instr.init rule; count = Clock.zero; first_t1 = None }
+let init ?(count = Clock.zero) ?idx rule =
+  { bus = Bus.init; instr = Instr.init ?idx rule; count; first_t1 = None }
 
 let step t (f : Frame.t) =
   let bus, bouts = Bus.step t.bus f in

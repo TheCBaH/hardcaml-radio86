@@ -61,3 +61,13 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
       - name: Check cached build dependencies
         run: ${{ steps.container.outputs.exec }} bash -ec 'test "$(opam exec -- ocamlc -version)" = "${{ matrix.ocaml_version }}"; opam exec -- ocamlfind query core core_unix ctypes ctypes.foreign hardcaml_c hardcaml_verilator hwfrp jsont rivet.i8080_sem rivet.i8080_text; for p in hardcaml_c hardcaml_verilator; do test "$(opam var $p:version)" = v0.17.0; done'
+      - name: Check web toolchain
+        run: |
+          ${{ steps.container.outputs.exec }} bash -ec '
+            emcc --version
+            echo "int main(){}" | emcc -x c - -o /tmp/smoke.js
+            node /tmp/smoke.js
+            node --version
+            npx playwright --version
+            NODE_PATH=$(npm root -g) node -e "require(\"playwright\").chromium.launch().then(b => b.close())"
+            opam exec -- ocamlfind query melange js_of_ocaml-compiler'

@@ -1,4 +1,7 @@
 # The Rivet commit that the opam pin (devcontainer.json, hardcaml-radio86.opam.template) installs and
 # that scripts/rivet-tool.sh builds i8080_tool from (the seeded program generator and assembler of A10).
 RIVET_REPO=https://github.com/TheCBaH/rivet.git
-RIVET_COMMIT=d7ee073ff46e0b5c430f769bd1ff67a914a2e246
+RIVET_COMMIT=0880ba4f0e1828d129e7c71ea5c043618a0d77de
+# err_trace v0.3.0, the version this Rivet commit asks for.
+ERR_TRACE_REPO=https://github.com/TheCBaH/err_trace.git
+ERR_TRACE_COMMIT=f7b48c699c2ea1492465946b4a5d62373da7b554

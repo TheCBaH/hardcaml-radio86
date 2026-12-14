@@ -149,7 +149,7 @@ rom-scan:
 	local/scripts/summary-check.sh
 	local/scripts/rom-scan.sh out/upload
 
-# The Rivet commit is named in four places.
+# The Rivet and err_trace pins are named in several places.
 pin-check:
 	scripts/pin-check.sh
 

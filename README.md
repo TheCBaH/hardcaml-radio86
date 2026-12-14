@@ -93,9 +93,10 @@ make rtl-lockstep-test   # Rivet's seeded programs on the core, in lockstep with
 
 ## Pins, nothing built
 
-- hwfrp (coralview `344cc43`) and Rivet (`d7ee073`) are opam pins, in `.devcontainer/devcontainer.json`
-  and `hardcaml-radio86.opam.template`. `make pin-check` keeps the Rivet commit in agreement with
-  `scripts/rivet.pin`, from which `scripts/rivet-tool.sh` builds Rivet's seeded program generator.
+- hwfrp (coralview `344cc43`) and Rivet (`0880ba4`) are opam pins, in `.devcontainer/devcontainer.json`
+  and `hardcaml-radio86.opam.template`. `make pin-check` keeps the Rivet and `err_trace` commits of the
+  pins in agreement with `scripts/rivet.pin`, from which `scripts/rivet-tool.sh` builds Rivet's seeded
+  program generator.
 - `vm80a_sim` and the exerciser images come from the
   [devcontainer.retrocpu-tools](https://github.com/TheCBaH/devcontainer.retrocpu-tools) release named in
   `scripts/retrocpu.pin`, by tag and SHA-256 (`scripts/retrocpu-fetch.sh` refuses anything else). No

@@ -37,5 +37,6 @@
   ppx_hardcaml
   ppx_jane
   rivet
+  rivet-melange
   (ppx_expect :with-test)
   (qcheck-core :with-test)))

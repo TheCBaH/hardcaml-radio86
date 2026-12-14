@@ -1,7 +1,7 @@
 name: web
-# The browser build of the RK86: the batched engine's model under Emscripten, and call scripts that
-# compare it with the native engine call by call. Nothing is uploaded: the module and the scripts'
-# outputs hold ROM bytes or screens.
+# The browser build of the RK86: the batched engine's model under Emscripten, call scripts that
+# compare it with the native engine call by call, and the pure libraries under js_of_ocaml and Melange.
+# Nothing is uploaded: the module and the scripts' outputs hold ROM bytes or screens.
 on:
   push:
   workflow_dispatch:
@@ -39,3 +39,5 @@ jobs:
           platform: linux/arm64
       - name: WebAssembly engine against the native one
         run: ${{ steps.container.outputs.exec }} make web-wasm web-callscript
+      - name: Pure libraries under js_of_ocaml and Melange
+        run: ${{ steps.container.outputs.exec }} make web-check

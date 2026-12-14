@@ -7,7 +7,7 @@ module Memory = Ram
 open Hardcaml
 module S = Cyclesim.With_interface (Top.Simulation) (Top.O)
 
-let reset_clocks = 4
+let reset_clocks = Rk86_spec.Reset.clocks
 
 type t = {
   sim : (Bits.t ref Top.Simulation.t, Bits.t ref Top.O.t) Cyclesim.t;
@@ -25,11 +25,7 @@ type t = {
 
 let get r = Bits.to_int !r
 let set r v = r := Bits.of_int ~width:(Bits.width !r) v
-
-(** An image of the whole RAM: [s] from 0000, zeros after it. *)
-let image s =
-  if String.length s > Memory.words then invalid_arg "Sim.image: larger than the RAM";
-  s ^ String.make (Memory.words - String.length s) '\000'
+let image = Rk86_spec.Ram.image
 
 (* of any width: Bits.to_int keeps the bits of an int *)
 let rec hex b =

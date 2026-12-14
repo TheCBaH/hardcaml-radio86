@@ -7,14 +7,14 @@
 
 type item =
   | Request of Inject.request  (** Goes through the injector, at the boundary of its clock. *)
-  | Action of Rk86_engine.Session.action
+  | Action of Rk86_session.Session.action
       (** Applied as it stands, as a replay does: a line of a session log. *)
 
-module Make (E : Rk86_engine.Engine.S) : sig
+module Make (E : Rk86_session.Engine.S) : sig
   type t
 
   val create :
-    ?tier:Rk86_observe.Samples.tier ->
+    ?tier:Rk86_stream.Samples.tier ->
     ?watch:int list ->
     ?config:Inject.config ->
     ?image:string ->
@@ -22,11 +22,12 @@ module Make (E : Rk86_engine.Engine.S) : sig
     ?slice:int ->
     ?adaptive:bool ->
     ?budget_ns:int ->
+    now_ms:(unit -> float) ->
     unit ->
     t
   (** Default tier [Console], the monitor's watch set, [slice] 160,000 clocks (10 ms at 16 MHz),
       [adaptive] on, with a wall budget of 10 ms a round. With [adaptive] off the slice stays what it
-      is, so a run is the same on any machine. *)
+      is, so a run is the same on any machine. [now_ms] is the wall clock in milliseconds. *)
 
   val cycle : t -> int
   val inject : t -> Inject.t
@@ -34,7 +35,7 @@ module Make (E : Rk86_engine.Engine.S) : sig
   val slice : t -> int
   val set_slice : t -> int -> unit
 
-  val also : t -> Rk86_engine.Stop.t -> unit
+  val also : t -> Rk86_session.Stop.t -> unit
   (** Further stop events for the rounds that follow, besides the injector's. *)
 
   val request : t -> Inject.request -> unit
@@ -48,8 +49,8 @@ module Make (E : Rk86_engine.Engine.S) : sig
   (** Delivered at the boundary of clock [at], or the next one if it has passed. *)
 
   type batch = {
-    events : Rk86_observe.Events.t list;
-    records : Rk86_observe.Analysis.record list;
+    events : Rk86_stream.Events.t list;
+    records : Rk86_stream.Analysis.record list;
     clocks : int;  (** Run in this round: 0 when only the injector stepped. *)
     ns : int;  (** The wall time of the run and its decoding. *)
   }
@@ -72,10 +73,10 @@ module Make (E : Rk86_engine.Engine.S) : sig
   val notes : t -> Inject.note list
   (** In order. *)
 
-  val lines : t -> Rk86_engine.Session.line list
+  val lines : t -> Rk86_session.Session.line list
   (** The log so far, in order. *)
 
-  val session : t -> Rk86_engine.Session.t
+  val session : t -> Rk86_session.Session.t
   (** The log with its stop: at the clock the engine has reached, or the next one when an action was
       taken there. *)
 
@@ -89,6 +90,6 @@ module Make (E : Rk86_engine.Engine.S) : sig
   val ram : t -> (int -> int) option
   (** The byte at an address, where the engine can read the RAM. *)
 
-  val decoder : t -> Rk86_engine.Decode.t
+  val decoder : t -> Rk86_session.Decode.t
   val close : t -> unit
 end

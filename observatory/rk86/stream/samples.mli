@@ -21,7 +21,7 @@ type header = {
 }
 
 val roles : tier -> (string * int) list
-(** The roles of a tier, in the order of {!Roles}, with their widths. *)
+(** The roles of a tier, in the order of the profile ([Rk86_observe.Roles]), with their widths. *)
 
 val header : tier:tier -> watch:int list -> header
 

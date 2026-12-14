@@ -5,6 +5,6 @@ type t = string
 
 type result = Editing of t | Done of t | Cancelled
 
-val feed : t -> Term.Parser.event -> result
+val feed : t -> Term_parser.event -> result
 (** Characters append, Backspace deletes the last one, Ctrl-U clears the line, Enter ends it (an empty
     line cancels) and Esc cancels. Releases and the keys that are no text change nothing. *)

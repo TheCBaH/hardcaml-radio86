@@ -132,6 +132,12 @@ let oversized s =
   run s 1_000;
   s.exec Close
 
+(* what the engine alone is timed on *)
+let bench s =
+  create s;
+  run s 16_000_000;
+  s.exec Close
+
 let all =
   List.map
     (fun (name, run) -> { name; run })
@@ -144,4 +150,5 @@ let all =
       ("chord", chord);
       ("one_clock", one_clock);
       ("oversized", oversized);
+      ("bench", bench);
     ]

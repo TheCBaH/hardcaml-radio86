@@ -39,6 +39,10 @@ for recipe in $("$tool" recipes); do
     echo "web-callscript: $recipe: $(wc -l < "$dir/$recipe.native") calls, identical"
 done
 
+# the engine alone over 16 M clocks of the console tier: clocks per second of each build
+"$tool" replay --time "$dir/bench.calls" > /dev/null
+node "$driver" --time "$module" "$dir/bench.calls" > /dev/null
+
 # a wrong byte read from RAM must not pass, though every batch agrees
 node "$driver" --corrupt-read "$module" "$dir/boot.calls" > "$dir/boot.corrupt"
 if cmp -s "$dir/boot.native" "$dir/boot.corrupt"; then

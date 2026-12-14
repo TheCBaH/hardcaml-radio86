@@ -22,7 +22,7 @@ jobs:
           - os: ubuntu-24.04-arm
             platform: linux/arm64
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+    timeout-minutes: 90
     steps:
       - name: Free runner disk space
         if: runner.os == 'Linux'

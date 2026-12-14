@@ -24,14 +24,8 @@ type signal = {
           always has a value): where it is low or unknown the signal is unknown, never the stale value. *)
 }
 
-type snapshot =
-  | Fetch_t1
-      (** The registers after an instruction are read in the [T1] sample of the next instruction's fetch. On
-          vm80a that is too early: a jump has not loaded [PC] and an ALU result has not reached the flags. *)
-  | Fetch_accepted
-      (** They are read in the sample that accepts the next opcode (T3 without waits), where vm80a has
-          written back the previous instruction. [PC] is then the fetch address plus one; the model reports
-          the address on the bus. *)
+(** {!I8080_core.Snapshot}. *)
+type snapshot = I8080_core.Snapshot.t = Fetch_t1 | Fetch_accepted
 
 type trace_ref = { file : string; format : string; sha256 : string; bytes : int }
 

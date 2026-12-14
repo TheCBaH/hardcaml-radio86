@@ -31,7 +31,7 @@ type out =
 
 type state
 
-val init : Manifest.snapshot -> state
+val init : Snapshot.t -> state
 val step : state -> Frame.t -> Bus.out list -> state * out list
 
 val finish : state -> Bus.out list -> out list

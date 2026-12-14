@@ -11,7 +11,8 @@
   i8080_core
   rk86_stream
   rk86_session
-  rk86_console_core))
+  rk86_console_core
+  rk86_web_core))
 
 (executable
  (name consumer_main)

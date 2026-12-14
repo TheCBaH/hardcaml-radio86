@@ -1,0 +1,6 @@
+; The web console's logic that needs no browser.
+
+(library
+ (name rk86_web_core)
+ (modes byte native melange)
+ (libraries rk86_spec rk86_console_core))

@@ -14,7 +14,7 @@ import sys
 PURE = """rk86_spec i8080_core i8080_decode i8080_decode.rivet i8080_decode.melange rk86_stream
     rk86_clock rk86_clock.native rk86_clock.float53"""
 PURE = ["hardcaml-radio86." + n for n in PURE.split()]
-PURE += ["rk86_session", "rk86_console_core", "rk86_wasm_engine"]
+PURE += ["rk86_session", "rk86_console_core", "rk86_web_core", "rk86_wasm_engine"]
 
 RIVET = """asm_core asm_syntax codec compute driver_direct fmt foundation i8080 i8080_asm
     i8080_encode i8080_ops i8080_text image target_encode target_error target_features target_intf

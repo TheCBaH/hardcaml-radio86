@@ -3,6 +3,8 @@ module Samples = Rk86_stream.Samples
 module Tape = Rk86_spec.Tape
 module Session = Rk86_session.Session
 module Bundle = Rk86_session.Bundle
+module Inject = Rk86_console_core.Inject
+module Web_keys = Rk86_web_core.Web_keys
 
 let ok = function Ok x -> x | Error m -> failwith m
 let check what b = if not b then failwith what
@@ -40,8 +42,28 @@ let clocks () =
     (Clock.capped top past32 ~cap:1000)
     Clock.O.(past31 < past32)
 
+(* the two Shift keys over a shifted digit *)
+let keys () =
+  let down t code key =
+    let physical, monitor = Option.get (Web_keys.map ~code ~key ~ctrl:false) in
+    Web_keys.down t ~code ~physical ~monitor
+  in
+  let t, a = down Web_keys.empty "ShiftLeft" "Shift" in
+  let t, b = down t "Digit2" "@" in
+  let t, c = down t "ShiftRight" "Shift" in
+  let t, d = Web_keys.up t ~code:"ShiftLeft" in
+  List.iter
+    (function
+      | Inject.Down { physical; monitor } ->
+          Printf.printf "down %s %s\n" (Inject.name physical)
+            (Option.fold monitor ~none:"-" ~some:Inject.name)
+      | Up k -> print_endline ("up " ^ Inject.name k)
+      | _ -> ())
+    (a @ b @ c @ d @ snd (Web_keys.blur t))
+
 let run () =
   clocks ();
+  keys ();
   let t = ok (Tape.parse tape) in
   let image = Tape.image t in
   Printf.printf "tape %04x-%04x\n" t.start t.end_;

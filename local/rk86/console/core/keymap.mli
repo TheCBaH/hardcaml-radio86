@@ -18,6 +18,9 @@ val key_of_char : int -> Inject.key option
     Latin key (a shifted letter is Cyrillic on the monitor), punctuation and digits their key with or
     without SS. [None] for what the monitor cannot type. *)
 
+val ctrl_of_char : int -> Inject.key option
+(** The key of a character typed with Ctrl: US with a key of the matrix, PS for Ctrl-J. *)
+
 val printable : (int * Inject.key) list
 (** Every character {!key_of_char} knows, for tests. *)
 

@@ -1,0 +1,13 @@
+(library
+ (name rk86_web_core_test)
+ (inline_tests)
+ (preprocess
+  (pps ppx_expect))
+ (libraries
+  qcheck-core
+  rk86
+  rk86_session
+  rk86_stream
+  rk86_console_core
+  rk86_web_core
+  hardcaml-radio86.rk86_clock))

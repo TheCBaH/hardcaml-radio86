@@ -69,6 +69,14 @@ let fixed config (code : P.code) =
     | F n when n >= 1 && n <= 5 -> Some (Printf.sprintf "f%d" n)
     | _ -> None
 
+let ctrl_of_char c =
+  if c >= 0x80 then None
+  else
+    let up = Char.uppercase_ascii (Char.chr c) in
+    if up = 'J' then Some (Inject.key "lf")
+    else if up >= '@' && up <= '^' then Some (Inject.key ~ctrl:true (String.make 1 up))
+    else None
+
 type mapped = Rk of Inject.key | Chars of int list | Nothing
 
 (* the character of the event: its text, else the shifted key, else the key as it is *)
@@ -78,13 +86,7 @@ let map config (k : P.key) =
   else
     match (fixed config k.code, k.code) with
     | Some name, _ -> Rk (Inject.key name)
-    | None, Char c when ctrl ->
-        if c >= 0x80 then Nothing
-        else
-          let up = Char.uppercase_ascii (Char.chr c) in
-          if up = 'J' then Rk (Inject.key "lf")
-          else if up >= '@' && up <= '^' then Rk (Inject.key ~ctrl:true (String.make 1 up))
-          else Nothing
+    | None, Char c when ctrl -> ( match ctrl_of_char c with Some key -> Rk key | None -> Nothing)
     | None, Char c -> (
         match (k.text, k.shifted) with
         | _ :: _, _ -> Chars k.text

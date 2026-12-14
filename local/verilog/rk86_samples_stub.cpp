@@ -99,7 +99,8 @@ struct Window {
 
 struct Engine {
     VerilatedContext ctx;
-    Vrk86_top top{&ctx};
+    // threads() is fatal once the model exists; the default starts an idle pool
+    Vrk86_top top{(ctx.threads(1), &ctx)};
     bool console = false;
     std::vector<int> keep;
     std::vector<uint16_t> watch;

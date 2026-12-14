@@ -1,16 +1,16 @@
-(** The key injector: a pure state machine that turns requests for keys into {!Rk86_engine.Session}
-    key actions, from what the guest does. Events come from {!Rk86_engine.Decode} (the watch set
-    {!Rk86_observe.Observe.Watch.monitor} at least). All times are master clocks.
+(** The key injector: a pure state machine that turns requests for keys into {!Rk86_session.Session}
+    key actions, from what the guest does. Events come from {!Rk86_session.Decode} (the watch set
+    {!Rk86_stream.Observe.Watch.monitor} at least). All times are master clocks.
 
     The loop runs the engine to {!stop}, never past {!next_deadline}, decodes the batch and calls
     {!step} with [now] the exclusive end of the batch, the clock at which the actions it gives are
     applied. At one boundary the events come first, then the deadlines that have expired, then the
     requests. *)
 
-type key = { key : Rk86.Keyboard.key; shift : bool; ctrl : bool }
+type key = { key : Rk86_spec.Keys.key; shift : bool; ctrl : bool }
 
 val key : ?shift:bool -> ?ctrl:bool -> string -> key
-(** A key by its name in {!Rk86.Keyboard}; [shift] and [ctrl] are pressed with it. *)
+(** A key by its name in {!Rk86_spec.Keys}; [shift] and [ctrl] are pressed with it. *)
 
 val name : key -> string
 
@@ -70,11 +70,11 @@ type note = { cycle : int; what : what }
 
 val note_to_string : note -> string
 
-type out = { actions : Rk86_engine.Session.action list; notes : note list }
+type out = { actions : Rk86_session.Session.action list; notes : note list }
 type t
 
 val create : ?config:config -> unit -> t
-(** The cold boot: RESET from clock 0, released at {!Rk86_engine.Session.reset_clocks}. *)
+(** The cold boot: RESET from clock 0, released at {!Rk86_session.Session.reset_clocks}. *)
 
 val with_config : t -> config -> t
 (** New constants from now on; the deadlines already set stand. *)
@@ -83,7 +83,7 @@ val step :
   ?final:bool ->
   t ->
   now:int ->
-  events:Rk86_observe.Events.t list ->
+  events:Rk86_stream.Events.t list ->
   requests:request list ->
   t * out
 (** One boundary, with the batch's [events] in cycle order and the [requests] due at [now]. Every
@@ -94,7 +94,7 @@ val step :
 val advance : t -> now:int -> t * out
 (** [step] with no events and no requests. *)
 
-val stop : t -> Rk86_engine.Stop.t
+val stop : t -> Rk86_session.Stop.t
 (** What the engine's next run should stop at. *)
 
 val next_deadline : t -> int option

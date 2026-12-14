@@ -14,11 +14,18 @@
   test_render
   test_glyphs
   test_prompt
-  test_pacer)
+  test_pacer
+  test_clock)
  (inline_tests)
  (preprocess
   (pps ppx_expect))
- (libraries qcheck-core rk86 rk86_observe rk86_engine rk86_console_lib))
+ (libraries
+  qcheck-core
+  rk86
+  rk86_observe
+  rk86_engine
+  rk86_console_lib
+  rk86_console_core))
 
 (library
  (name rk86_console_typing)

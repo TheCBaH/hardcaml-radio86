@@ -6,8 +6,8 @@
 type command = Quit | Reset | Load | Speed | Save | Policy  (** The session. *)
 
 type config = {
-  clear : Term.Parser.code;  (** The key of STR. *)
-  ruslat : Term.Parser.code;  (** The key of RUS/LAT. *)
+  clear : Term_parser.code;  (** The key of STR. *)
+  ruslat : Term_parser.code;  (** The key of RUS/LAT. *)
 }
 
 val default : config
@@ -23,7 +23,7 @@ val printable : (int * Inject.key) list
 
 val control : (string * int) list
 (** The keys of lines 0 and 1 of the matrix that the terminal's keys reach, with the code the
-    monitor gives each: names of {!Rk86.Keyboard}. *)
+    monitor gives each: names of {!Rk86_spec.Keys}. *)
 
 type out =
   | Request of Inject.request
@@ -38,7 +38,7 @@ val create : ?config:config -> releases:bool -> unit -> t
     {!Inject.Tap}; with them, a press is a {!Inject.Press} and its release the matching
     {!Inject.Release}, the key chosen at the press being the one released. *)
 
-val feed : t -> Term.Parser.event -> t * out list
+val feed : t -> Term_parser.event -> t * out list
 
 val prefix : t -> bool
 (** Ctrl-] was pressed and the command key is awaited. *)

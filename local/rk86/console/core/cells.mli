@@ -21,7 +21,7 @@ type t = {
           cursor; the reverse of a block cursor is already in {!cell.reverse}. *)
 }
 
-val of_frame : Rk86_observe.Raster.frame -> t option
+val of_frame : Rk86_stream.Raster.frame -> t option
 (** [None] for a frame that is not [complete]. *)
 
 val cell : t -> row:int -> column:int -> cell

@@ -1,0 +1,6 @@
+; The console's logic without a terminal, a wall clock or Hardcaml: the key injector, the loop over an
+; engine, frames as cells and terminal events as keys. rk86_console_lib re-exports it.
+
+(library
+ (name rk86_console_core)
+ (libraries rk86_spec rk86_stream rk86_session))

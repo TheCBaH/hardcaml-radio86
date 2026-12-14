@@ -21,15 +21,15 @@ val clock_hz : int
 type t
 
 val create :
-  ?now:(unit -> int) ->
-  ?sleep:(int -> unit) ->
-  ?budget_ns:int ->
+  ?now:(unit -> float) ->
+  ?sleep:(float -> unit) ->
+  ?budget_ms:float ->
   ?speed:speed ->
   cycle:Rk86_clock.t ->
   unit ->
   t
-(** [now] gives nanoseconds and [sleep] waits that many; by default the wall clock (kept from going
-    backwards) and [Unix.sleepf]. [budget_ns] (10 ms) is the wall time one slice should take, and the lag
+(** [now] gives milliseconds and [sleep] waits that many; by default the wall clock (kept from going
+    backwards) and [Unix.sleepf]. [budget_ms] (10) is the wall time one slice should take, and the lag
     that is tolerated. Starts at [cycle], at [speed] [Real]. *)
 
 val speed : t -> speed
@@ -38,11 +38,11 @@ val set_speed : t -> cycle:Rk86_clock.t -> speed -> unit
 (** The deadline restarts at [cycle]. *)
 
 val slice : t -> int
-(** The master clocks to run next: what takes [budget_ns] at the measured throughput, and at most what
-    [budget_ns] is at the speed asked. *)
+(** The master clocks to run next: what takes [budget_ms] at the measured throughput, and at most what
+    [budget_ms] is at the speed asked. *)
 
-val after_round : t -> cycle:Rk86_clock.t -> clocks:int -> ns:int -> unit
-(** After a round that ran [clocks] in [ns] of compute and left the machine at [cycle]: updates the
+val after_round : t -> cycle:Rk86_clock.t -> clocks:int -> ms:float -> unit
+(** After a round that ran [clocks] in [ms] of compute and left the machine at [cycle]: updates the
     throughput, then sleeps up to the deadline, or drops the lag. *)
 
 val percent : t -> int

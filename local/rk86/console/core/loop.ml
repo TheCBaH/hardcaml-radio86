@@ -21,7 +21,7 @@ module Make (E : Rk86_session.Engine.S) = struct
     mutable inj : Inject.t;
     mutable slice : int;
     adaptive : bool;
-    budget_ns : int;
+    budget_ms : float;
     now_ms : unit -> float;
     mutable also : Stop.t;
     mutable pending : Inject.request list;  (** oldest first *)
@@ -34,11 +34,11 @@ module Make (E : Rk86_session.Engine.S) = struct
     mutable still : int;
   }
 
-  type batch = { events : Events.t list; records : Analysis.record list; clocks : int; ns : int }
+  type batch = { events : Events.t list; records : Analysis.record list; clocks : int; ms : float }
 
   let create ?(tier = Samples.Console) ?(watch = Rk86_stream.Observe.Watch.monitor) ?config
       ?(image = "") ?(images = Rk86_session.Engine.no_images) ?(slice = 160_000) ?(adaptive = true)
-      ?(budget_ns = 10_000_000) ~now_ms () =
+      ?(budget_ms = 10.) ~now_ms () =
     let loaded = Hashtbl.create 4 in
     let images ~sha256 =
       match Hashtbl.find_opt loaded sha256 with Some c -> c | None -> images ~sha256
@@ -53,7 +53,7 @@ module Make (E : Rk86_session.Engine.S) = struct
       inj = Inject.create ?config ();
       slice;
       adaptive;
-      budget_ns;
+      budget_ms;
       now_ms;
       also = Stop.none;
       pending = [];
@@ -135,10 +135,12 @@ module Make (E : Rk86_session.Engine.S) = struct
         | _ -> ())
       records
 
-  let adapt t ~clocks ~ns =
-    if t.adaptive && clocks = t.slice && ns > 0 then begin
-      let target = t.slice * t.budget_ns / ns in
-      let target = min (2 * t.slice) (max (t.slice / 2) target) in
+  let adapt t ~clocks ~ms =
+    if t.adaptive && clocks = t.slice && ms > 0. then begin
+      (* in float: slice times the budget passes 32 bits *)
+      let target = float_of_int t.slice *. t.budget_ms /. ms in
+      let target = int_of_float (Float.min target (float_of_int (2 * t.slice))) in
+      let target = max (t.slice / 2) target in
       t.slice <- max min_slice (min max_slice target)
     end
 
@@ -153,7 +155,7 @@ module Make (E : Rk86_session.Engine.S) = struct
     if b = 0 then begin
       t.still <- t.still + 1;
       deliver t ~now ~final:false ~events:[] ~polled:[];
-      { events = []; records = []; clocks = 0; ns = 0 }
+      { events = []; records = []; clocks = 0; ms = 0. }
     end
     else begin
       t.still <- 0;
@@ -162,15 +164,15 @@ module Make (E : Rk86_session.Engine.S) = struct
       let out =
         match Decode.batch t.d data with Ok o -> o | Error m -> failwith ("decode: " ^ m)
       in
-      let ns = int_of_float ((t.now_ms () -. start) *. 1e6) in
+      let ms = t.now_ms () -. start in
       let end_ = cycle t in
       let clocks = Clock.diff end_ now in
       take_records t out.records;
-      adapt t ~clocks ~ns;
+      adapt t ~clocks ~ms;
       let final = Option.fold stop_at ~none:false ~some:(Clock.equal end_) in
       let polled = if final then [] else poll t in
       deliver t ~now:end_ ~final ~events:out.events ~polled;
-      { events = out.events; records = out.records; clocks; ns }
+      { events = out.events; records = out.records; clocks; ms }
     end
 
   let cells t = t.cells

@@ -46,6 +46,19 @@ let%expect_test "the slice follows the clock it is given" =
     40 ms, 320000 clocks: the next slice is 160000
     |}]
 
+(* the slice times a budget in nanoseconds would pass an int of 32 bits *)
+let%expect_test "the longest slice follows the clock" =
+  let time = ref 0. in
+  let now_ms () =
+    let t = !time in
+    time := t +. 40.;
+    t
+  in
+  let l = Loop.create ~slice:4_000_000 ~now_ms () in
+  let b = Loop.round l in
+  Printf.printf "%g ms: the next slice is %d\n" b.ms (Loop.slice l);
+  [%expect {| 40 ms: the next slice is 2000000 |}]
+
 let%expect_test "a scripted item that is due is delivered once, without a run" =
   let l = Loop.create ~slice:100 ~adaptive:false ~now_ms:(fun () -> 0.) () in
   ignore (Loop.round l);

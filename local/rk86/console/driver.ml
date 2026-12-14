@@ -346,7 +346,7 @@ module Make (E : Rk86_engine.Engine.S) = struct
           L.set_slice l (Pacer.slice p);
           let b = timed round_ns (fun () -> L.round ~poll l) in
           incr rounds;
-          engine_ns := !engine_ns + b.ns;
+          engine_ns := !engine_ns + int_of_float (b.ms *. 1e6);
           if measuring then measure_round b;
           ignore (Term.take_winch term);
           let rows, columns = Term.size term in
@@ -374,7 +374,7 @@ module Make (E : Rk86_engine.Engine.S) = struct
                  drawn := (status, (rows, columns));
                  timed write_ns (fun () -> Term.write term bytes)
              | None -> ());
-          timed pace_ns (fun () -> Pacer.after_round p ~cycle:(L.cycle l) ~clocks:b.clocks ~ns:b.ns)
+          timed pace_ns (fun () -> Pacer.after_round p ~cycle:(L.cycle l) ~clocks:b.clocks ~ms:b.ms)
         done;
         if measuring then
           Some

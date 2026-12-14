@@ -21,7 +21,7 @@ module Make (E : Rk86_session.Engine.S) : sig
     ?images:(sha256:string -> string) ->
     ?slice:int ->
     ?adaptive:bool ->
-    ?budget_ns:int ->
+    ?budget_ms:float ->
     now_ms:(unit -> float) ->
     unit ->
     t
@@ -52,7 +52,7 @@ module Make (E : Rk86_session.Engine.S) : sig
     events : Rk86_stream.Events.t list;
     records : Rk86_stream.Analysis.record list;
     clocks : int;  (** Run in this round: 0 when only the injector stepped. *)
-    ns : int;  (** The wall time of the run and its decoding. *)
+    ms : float;  (** The wall time of the run and its decoding, in milliseconds. *)
   }
 
   val round : ?poll:(t -> Inject.request list) -> ?stop_at:Rk86_clock.t -> t -> batch

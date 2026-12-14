@@ -18,19 +18,21 @@ let create ?(image = "") ~resolve header =
   }
 
 let fold t events =
+  (* not List.concat_map: under Melange it takes a frame of the stack for each event that gives no
+     record *)
   let records =
-    List.concat_map
-      (function
+    List.fold_left
+      (fun acc -> function
         | Events.Action { marker = Load_done { sha256 }; _ } ->
             t.analysis <- Analysis.rebase t.analysis ~ram:(Rk86_spec.Ram.image (t.resolve ~sha256));
-            []
+            acc
         | e ->
             let a, records = Analysis.step t.analysis e in
             t.analysis <- a;
-            records)
-      events
+            List.rev_append records acc)
+      [] events
   in
-  { events; records }
+  { events; records = List.rev records }
 
 let batch t data =
   match Observe.decode t.decoder data with

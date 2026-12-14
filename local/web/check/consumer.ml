@@ -61,6 +61,26 @@ let keys () =
       | _ -> ())
     (a @ b @ c @ d @ snd (Web_keys.blur t))
 
+(* a status past 2^32 and a frame, to their wire values and back *)
+let messages cells =
+  let module Protocol = Rk86_web_core.Protocol in
+  List.iter
+    (fun m ->
+      let w = Protocol.from_worker_wire m in
+      print_endline (Rk86_web_core.Wire.show w);
+      check "the message read back" (Protocol.from_worker_of_wire w = Ok m))
+    [
+      Status
+        {
+          cycle = Option.get (Clock.of_string "9007199254740991");
+          rate = 0.5;
+          tier = Console;
+          policy = Game;
+          state = `Switching 0.25;
+        };
+      Protocol.frame cells;
+    ]
+
 let run () =
   clocks ();
   keys ();
@@ -82,6 +102,7 @@ let run () =
   let line = Rk86_web_core.Cells_log.line (Loop.cycle loop) cells in
   print_endline line;
   check "the frame read back" (Rk86_web_core.Cells_log.parse line = Ok [ (Loop.cycle loop, cells) ]);
+  messages cells;
   let bundle =
     ok
       (Bundle.make

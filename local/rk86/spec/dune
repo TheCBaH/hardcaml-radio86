@@ -3,4 +3,5 @@
 
 (library
  (name rk86_spec)
- (public_name hardcaml-radio86.rk86_spec))
+ (public_name hardcaml-radio86.rk86_spec)
+ (modes byte native melange))

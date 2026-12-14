@@ -1,0 +1,6 @@
+(melange.emit
+ (target out)
+ (modules consumer_mel)
+ (module_systems
+  (esm mjs))
+ (libraries consumer hardcaml-radio86.i8080_decode.melange))

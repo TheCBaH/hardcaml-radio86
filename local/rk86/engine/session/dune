@@ -3,4 +3,5 @@
 
 (library
  (name rk86_session)
+ (modes byte native melange)
  (libraries rk86_spec rk86_stream i8080_core))

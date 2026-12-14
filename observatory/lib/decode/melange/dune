@@ -1,0 +1,10 @@
+(library
+ (name i8080_decode_melange)
+ (public_name hardcaml-radio86.i8080_decode.melange)
+ (modes melange)
+ (implements hardcaml-radio86.i8080_decode)
+ (libraries rivet-melange.i8080_ops rivet-melange.i8080_text))
+
+(rule
+ (action
+  (copy# ../src/impl.ml i8080_decode.ml)))

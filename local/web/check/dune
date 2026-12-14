@@ -1,0 +1,14 @@
+; The pure libraries driven end to end, natively, under js_of_ocaml and under Melange (mel/): one
+; program, whose three builds print the same (make web-check).
+
+(library
+ (name consumer)
+ (modules consumer)
+ (modes byte native melange)
+ (libraries rk86_spec i8080_core rk86_stream rk86_session rk86_console_core))
+
+(executable
+ (name consumer_main)
+ (modules consumer_main)
+ (modes native js)
+ (libraries consumer))

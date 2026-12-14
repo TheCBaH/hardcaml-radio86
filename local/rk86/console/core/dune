@@ -3,4 +3,5 @@
 
 (library
  (name rk86_console_core)
+ (modes byte native melange)
  (libraries rk86_spec rk86_stream rk86_session))

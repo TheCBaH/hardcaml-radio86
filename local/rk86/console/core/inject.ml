@@ -200,7 +200,7 @@ let press t ~now = function
 let on_getc t ~now = if t.stage = Ready && t.slot = Idle && t.armed then press t ~now t.queue else t
 let ready t ~now = on_getc { t with stage = Ready; armed = true; head_since = now } ~now
 
-let settle t ~now =
+let settle t =
   match t.slot with
   | Releasing { clear; _ } when clear >= t.config.scans -> { t with slot = Idle; armed = true }
   | _ -> t
@@ -227,7 +227,7 @@ let fetch t ~now ~cycle addr =
   | Ready, Releasing _ -> t
   | Ready, Draining { key; at; clear; _ } ->
       let release t =
-        settle { t with slot = Releasing { key; at; clear; until = now + t.config.mon } } ~now
+        settle { t with slot = Releasing { key; at; clear; until = now + t.config.mon } }
       in
       if late addr then
         let t = note (release t) ~now (Late { key = name key; by = addr }) in
@@ -280,7 +280,7 @@ let feed t ~now (e : Events.t) =
   | Ppi { write = false; port = Some 1; data = Some data; pa = Some pa; cycle; _ } -> (
       match t.policy with
       | Game -> game_read t e
-      | Monitor -> ( match scan t ~cycle ~pa ~data with Some t -> settle t ~now | None -> t))
+      | Monitor -> ( match scan t ~cycle ~pa ~data with Some t -> settle t | None -> t))
   | Ppi { write = false; port = Some 2; _ } when t.policy = Game -> game_read t e
   | _ -> t
 

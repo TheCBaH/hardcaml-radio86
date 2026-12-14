@@ -4,4 +4,5 @@
 (library
  (name i8080_core)
  (public_name hardcaml-radio86.i8080_core)
- (libraries rivet.i8080_ops rivet.i8080_text))
+ (modes byte native melange)
+ (libraries i8080_decode))

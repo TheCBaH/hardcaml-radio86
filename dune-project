@@ -4,6 +4,8 @@
 
 (generate_opam_files true)
 
+(using melange 1.0)
+
 (license MIT)
 
 (authors "Vladimir Silyaev")
@@ -33,7 +35,9 @@
   (hardcaml_verilator
    (= v0.17.0))
   hwfrp
+  js_of_ocaml-compiler
   jsont
+  melange
   ppx_hardcaml
   ppx_jane
   rivet

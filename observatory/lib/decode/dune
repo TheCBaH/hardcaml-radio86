@@ -1,0 +1,11 @@
+; What i8080_core asks of Rivet. Virtual: the native package and its Melange twin hold the same module
+; names, so a Melange program names the melange implementation and everything else gets rivet.
+; The implementations name it by its public name: dune 3.24.2 does not find a public library's
+; implementation for melange.emit under its local name.
+
+(library
+ (name i8080_decode)
+ (public_name hardcaml-radio86.i8080_decode)
+ (modes byte native melange)
+ (virtual_modules i8080_decode)
+ (default_implementation i8080_decode_rivet))

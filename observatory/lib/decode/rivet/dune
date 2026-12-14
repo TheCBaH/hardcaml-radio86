@@ -1,0 +1,10 @@
+(library
+ (name i8080_decode_rivet)
+ (public_name hardcaml-radio86.i8080_decode.rivet)
+ (modes byte native)
+ (implements hardcaml-radio86.i8080_decode)
+ (libraries rivet.i8080_ops rivet.i8080_text))
+
+(rule
+ (action
+  (copy# ../src/impl.ml i8080_decode.ml)))

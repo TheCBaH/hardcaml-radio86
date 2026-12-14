@@ -21,7 +21,9 @@ depends: [
   "hardcaml_c" {= "v0.17.0"}
   "hardcaml_verilator" {= "v0.17.0"}
   "hwfrp"
+  "js_of_ocaml-compiler"
   "jsont"
+  "melange"
   "ppx_hardcaml"
   "ppx_jane"
   "rivet"

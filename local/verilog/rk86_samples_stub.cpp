@@ -99,7 +99,8 @@ struct Window {
 
 struct Engine {
     VerilatedContext ctx;
-    Vrk86_top top{&ctx};
+    // threads() is fatal once the model exists; the default starts an idle pool
+    Vrk86_top top{(ctx.threads(1), &ctx)};
     bool console = false;
     std::vector<int> keep;
     std::vector<uint16_t> watch;
@@ -195,7 +196,8 @@ struct Engine {
     // RESET rises on the clock of a Reset or Load, with the keyboard zeroed
     void open_window(const Action& act, int image) {
         window = {static_cast<uint64_t>(act.cycle),
-                  act.cycle + reset_clocks + (image >= 0 ? ram_words : 0), image};
+                  static_cast<uint64_t>(act.cycle + reset_clocks + (image >= 0 ? ram_words : 0)),
+                  image};
         windowed = true;
         top.rst_in = 1;
         dirty = true;

@@ -1,0 +1,20 @@
+; Call scripts: the operations of the engine's C ABI, one a line, and what each returns, to compare
+; the builds of the engine call by call.
+
+(library
+ (name callscript)
+ (modules callscript)
+ (libraries rk86 rk86_observe i8080_trace))
+
+(executable
+ (name rk86_callscript)
+ (modules rk86_callscript recipes)
+ (libraries
+  callscript
+  rk86
+  rk86_observe
+  rk86_engine
+  rk86_engine_batched
+  rk86_engine_fixture
+  ctypes
+  unix))

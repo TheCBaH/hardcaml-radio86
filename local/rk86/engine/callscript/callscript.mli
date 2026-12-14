@@ -1,0 +1,60 @@
+(** A call script is the operations of the engine's C ABI (local/verilog/rk86_samples_stub.cpp),
+    one a line. A driver runs them and prints one line per operation with everything it returned,
+    batches and memory by their digest, so that two builds of the engine agree exactly when their
+    outputs are equal. *)
+
+type op =
+  | Create of {
+      tier : Rk86_observe.Samples.tier;
+      keep : int list;  (** The index of each role the tier sends among those of [Full]. *)
+      watch : int list;
+      image : string option;  (** A file next to the script; none is a zero RAM. *)
+    }
+  | Stage of { sha256 : string; image : string }
+  | Action of { cycle : int; kind : int; a : int64; b : int64 }
+  | Run of { clocks : int; stop : int }
+  | Ram of { addr : int; len : int }
+  | Close
+
+val print : op -> string
+(** The line of an operation, without its end. *)
+
+val parse : string -> (op list, string) result
+(** The operations of a script. An error names the line. *)
+
+module type Abi = sig
+  type engine
+
+  val roles : unit -> string
+
+  val create :
+    tier:Rk86_observe.Samples.tier -> keep:int list -> watch:int list -> image:string -> engine
+
+  val stage : engine -> image:string -> sha256:string -> int
+  val action : engine -> cycle:int -> kind:int -> a:int64 -> b:int64 -> int
+  val run : engine -> clocks:int -> stop:int -> string
+  val cycle : engine -> int
+  val ram : engine -> int -> int
+  val close : engine -> unit
+end
+
+type reply = {
+  line : string;
+  bytes : string;  (** What the line digests, empty when it has no digest. *)
+}
+
+module Make (A : Abi) : sig
+  type t
+
+  val create : images:(string -> string) -> t
+  (** [images] is the content of a file a script names. *)
+
+  val step : t -> op -> reply
+  (** Runs one operation and records it. Raises [Invalid_argument] for one that needs an engine
+      before [Create] or after [Close]. *)
+
+  val cycle : t -> int
+
+  val script : t -> string
+  (** The operations run so far, as a script. *)
+end

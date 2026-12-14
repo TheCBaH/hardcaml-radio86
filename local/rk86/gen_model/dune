@@ -1,0 +1,23 @@
+; The Verilog of the machine with an idle bench, verilated with the sample stub: the model that the
+; batched engine and the WebAssembly build compile.
+
+(library
+ (name rk86_model)
+ (modules rk86_model stub_source)
+ (libraries rk86 hardcaml))
+
+(executable
+ (name rk86_gen_model)
+ (modules rk86_gen_model)
+ (libraries rk86_model))
+
+(rule
+ (targets stub_source.ml)
+ (deps %{project_root}/local/verilog/rk86_samples_stub.cpp)
+ (action
+  (with-stdout-to
+   stub_source.ml
+   (progn
+    (echo "let text = {stub|")
+    (cat %{project_root}/local/verilog/rk86_samples_stub.cpp)
+    (echo "|stub}\n")))))

@@ -62,34 +62,39 @@ let build ~cache =
   end;
   library
 
-type lib = {
-  roles : unit -> string;
-  create : int -> int ptr -> int -> Unsigned.uint16 ptr -> int -> char ptr -> unit ptr;
-  stage : unit ptr -> char ptr -> string -> int;
-  action : unit ptr -> int64 -> int -> int64 -> int64 -> int;
-  run : unit ptr -> int64 -> int -> int64;
-  batch : unit ptr -> char ptr;
-  cycle : unit ptr -> int64;
-  ram : unit ptr -> int -> int;
-  close : unit ptr -> unit;
-}
-
-let bind path =
-  let from = Dl.dlopen ~filename:path ~flags:[ Dl.RTLD_NOW ] in
-  let f name typ = Foreign.foreign ~from name typ in
-  {
-    roles = f "rk86_roles" (void @-> returning string);
-    create =
-      f "rk86_create"
-        (int @-> ptr int @-> int @-> ptr uint16_t @-> int @-> ptr char @-> returning (ptr void));
-    stage = f "rk86_stage" (ptr void @-> ptr char @-> string @-> returning int);
-    action = f "rk86_action" (ptr void @-> int64_t @-> int @-> int64_t @-> int64_t @-> returning int);
-    run = f "rk86_run" (ptr void @-> int64_t @-> int @-> returning int64_t);
-    batch = f "rk86_batch" (ptr void @-> returning (ptr char));
-    cycle = f "rk86_cycle" (ptr void @-> returning int64_t);
-    ram = f "rk86_ram" (ptr void @-> int @-> returning int);
-    close = f "rk86_close" (ptr void @-> returning void);
+module Abi = struct
+  type t = {
+    roles : unit -> string;
+    create : int -> int ptr -> int -> Unsigned.uint16 ptr -> int -> char ptr -> unit ptr;
+    stage : unit ptr -> char ptr -> string -> int;
+    action : unit ptr -> int64 -> int -> int64 -> int64 -> int;
+    run : unit ptr -> int64 -> int -> int64;
+    batch : unit ptr -> char ptr;
+    cycle : unit ptr -> int64;
+    ram : unit ptr -> int -> int;
+    close : unit ptr -> unit;
   }
+
+  let bind path =
+    let from = Dl.dlopen ~filename:path ~flags:[ Dl.RTLD_NOW ] in
+    let f name typ = Foreign.foreign ~from name typ in
+    {
+      roles = f "rk86_roles" (void @-> returning string);
+      create =
+        f "rk86_create"
+          (int @-> ptr int @-> int @-> ptr uint16_t @-> int @-> ptr char @-> returning (ptr void));
+      stage = f "rk86_stage" (ptr void @-> ptr char @-> string @-> returning int);
+      action =
+        f "rk86_action" (ptr void @-> int64_t @-> int @-> int64_t @-> int64_t @-> returning int);
+      run = f "rk86_run" (ptr void @-> int64_t @-> int @-> returning int64_t);
+      batch = f "rk86_batch" (ptr void @-> returning (ptr char));
+      cycle = f "rk86_cycle" (ptr void @-> returning int64_t);
+      ram = f "rk86_ram" (ptr void @-> int @-> returning int);
+      close = f "rk86_close" (ptr void @-> returning void);
+    }
+
+  let load ~cache = bind (build ~cache)
+end
 
 (* a C array of at least one element, so that an empty list still has an address *)
 let array typ l =
@@ -106,7 +111,7 @@ module Make (O : sig
 end) =
 struct
   type t = {
-    lib : lib;
+    lib : Abi.t;
     h : unit ptr;
     header : Samples.header;
     header_bytes : string;
@@ -121,7 +126,7 @@ struct
     let header = Samples.header ~tier ~watch in
     let lib =
       Private.with_captured_output ~log:(Private.log "engine-batched") (fun () ->
-          let lib = bind (build ~cache:O.options.cache) in
+          let lib = Abi.load ~cache:O.options.cache in
           if lib.roles () <> roles_text Samples.Full then
             failwith "the stub's roles differ from the sample stream's";
           lib)

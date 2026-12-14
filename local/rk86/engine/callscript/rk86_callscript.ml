@@ -1,0 +1,119 @@
+(* The native driver of the call scripts, over the shared library of the batched engine. *)
+open Ctypes
+module Abi = Rk86_engine_batched.Abi
+module Private = Rk86_engine.Private
+
+let lib =
+  lazy
+    (Private.with_captured_output ~log:(Private.log "callscript") (fun () -> Abi.load ~cache:true))
+
+let run_clocks = ref 0
+let run_seconds = ref 0.
+
+module Native = struct
+  type engine = unit ptr
+
+  let lib () = Lazy.force lib
+  let roles () = (lib ()).roles ()
+
+  (* a C array of at least one element, so that an empty list still has an address *)
+  let array typ l =
+    let a = CArray.make typ (max 1 (List.length l)) in
+    List.iteri (CArray.set a) l;
+    a
+
+  let bytes s =
+    let a = CArray.make char (String.length s) in
+    String.iteri (CArray.set a) s;
+    a
+
+  let create ~tier ~keep ~watch ~image =
+    let lib = lib () in
+    let kept = array int keep
+    and watched = array uint16_t (List.map Unsigned.UInt16.of_int watch)
+    and image = bytes image in
+    lib.create
+      (match tier with Rk86_observe.Samples.Full -> 0 | Console -> 1)
+      (CArray.start kept) (List.length keep) (CArray.start watched) (List.length watch)
+      (CArray.start image)
+
+  let stage h ~image ~sha256 = (lib ()).stage h (CArray.start (bytes image)) sha256
+  let action h ~cycle ~kind ~a ~b = (lib ()).action h (Int64.of_int cycle) kind a b
+  let cycle h = Int64.to_int ((lib ()).cycle h)
+
+  let run h ~clocks ~stop =
+    let lib = lib () in
+    let from = cycle h and start = Unix.gettimeofday () in
+    let length = Int64.to_int (lib.run h (Int64.of_int clocks) stop) in
+    run_seconds := !run_seconds +. (Unix.gettimeofday () -. start);
+    run_clocks := !run_clocks + cycle h - from;
+    string_from_ptr (lib.batch h) ~length
+
+  let ram h address = (lib ()).ram h address
+  let close h = (lib ()).close h
+end
+
+module Runner = Callscript.Make (Native)
+
+let write file text = Out_channel.with_open_bin file (fun oc -> output_string oc text)
+let read file = In_channel.with_open_bin file In_channel.input_all
+
+let record (recipe : Recipes.t) dir =
+  let images = Hashtbl.create 4 in
+  let t = Runner.create ~images:(Hashtbl.find images) in
+  let image bytes =
+    let name = Printf.sprintf "%s-%d.bin" recipe.name (Hashtbl.length images) in
+    write (Filename.concat dir name) bytes;
+    Hashtbl.replace images name bytes;
+    name
+  in
+  let exec op = print_endline (Runner.step t op).line in
+  recipe.run { Recipes.exec; cycle = (fun () -> Runner.cycle t); image };
+  write (Filename.concat dir (recipe.name ^ ".calls")) (Runner.script t)
+
+(* [dump]: the line whose bytes to write, and the directory *)
+let replay ~dump script =
+  let ops =
+    match Callscript.parse (read script) with
+    | Ok ops -> ops
+    | Error m -> failwith (script ^ ": " ^ m)
+  in
+  let t = Runner.create ~images:(fun f -> read (Filename.concat (Filename.dirname script) f)) in
+  List.iteri
+    (fun i op ->
+      let r = Runner.step t op in
+      print_endline r.line;
+      match dump with
+      | Some (line, dir) when line = i + 1 ->
+          write (Filename.concat dir (Printf.sprintf "native-%d.bin" line)) r.bytes
+      | _ -> ())
+    ops
+
+let usage () =
+  prerr_endline
+    "usage: rk86_callscript recipes\n\
+    \       rk86_callscript record <recipe> <directory>\n\
+    \       rk86_callscript replay [--time] [--dump <line> <directory>] <script>";
+  exit 2
+
+let () =
+  match Array.to_list Sys.argv |> List.tl with
+  | [ "recipes" ] -> List.iter (fun (r : Recipes.t) -> print_endline r.name) Recipes.all
+  | [ "record"; name; dir ] -> (
+      match List.find_opt (fun (r : Recipes.t) -> r.name = name) Recipes.all with
+      | Some r -> record r dir
+      | None -> usage ())
+  | "replay" :: args ->
+      let rec options ~time ~dump = function
+        | "--time" :: rest -> options ~time:true ~dump rest
+        | "--dump" :: line :: dir :: rest ->
+            options ~time ~dump:(Some (int_of_string line, dir)) rest
+        | [ script ] ->
+            replay ~dump script;
+            if time then
+              Printf.eprintf "native: %d clocks in %.2f s, %.0f clocks/s\n" !run_clocks !run_seconds
+                (float_of_int !run_clocks /. !run_seconds)
+        | _ -> usage ()
+      in
+      options ~time:false ~dump:None args
+  | _ -> usage ()

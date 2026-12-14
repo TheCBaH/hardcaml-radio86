@@ -1,0 +1,167 @@
+module Samples = Rk86_observe.Samples
+
+type op =
+  | Create of { tier : Samples.tier; keep : int list; watch : int list; image : string option }
+  | Stage of { sha256 : string; image : string }
+  | Action of { cycle : int; kind : int; a : int64; b : int64 }
+  | Run of { clocks : int; stop : int }
+  | Ram of { addr : int; len : int }
+  | Close
+
+let numbers l = String.concat "," (List.map string_of_int l)
+
+let print = function
+  | Create { tier; keep; watch; image } ->
+      Printf.sprintf "create %s keep=%s watch=%s image=%s"
+        (match tier with Samples.Full -> "full" | Console -> "console")
+        (numbers keep) (numbers watch)
+        (Option.value image ~default:"zero")
+  | Stage { sha256; image } -> Printf.sprintf "stage %s %s" sha256 image
+  | Action { cycle; kind; a; b } -> Printf.sprintf "action %d %d %Ld %Ld" cycle kind a b
+  | Run { clocks; stop } -> Printf.sprintf "run %d %d" clocks stop
+  | Ram { addr; len } -> Printf.sprintf "ram %d %d" addr len
+  | Close -> "close"
+
+exception Bad of string
+
+let bad fmt = Printf.ksprintf (fun s -> raise (Bad s)) fmt
+let digits s = s <> "" && String.for_all (function '0' .. '9' -> true | _ -> false) s
+
+let number s =
+  match if digits s then int_of_string_opt s else None with
+  | Some n -> n
+  | None -> bad "not a number: %S" s
+
+let int64 s =
+  let unsigned =
+    if String.starts_with ~prefix:"-" s then String.sub s 1 (String.length s - 1) else s
+  in
+  match if digits unsigned then Int64.of_string_opt s else None with
+  | Some n -> n
+  | None -> bad "not a 64-bit number: %S" s
+
+(* a file next to the script, never a path *)
+let file s =
+  if s = "" || s.[0] = '.' || String.contains s '/' then bad "not a file name: %S" s;
+  s
+
+let list name s =
+  let prefix = name ^ "=" in
+  if not (String.starts_with ~prefix s) then bad "expected %s..." prefix;
+  match String.sub s (String.length prefix) (String.length s - String.length prefix) with
+  | "" -> []
+  | l -> List.map number (String.split_on_char ',' l)
+
+let op_of_words = function
+  | [ "create"; tier; keep; watch; image ] ->
+      let tier =
+        match tier with
+        | "full" -> Samples.Full
+        | "console" -> Console
+        | t -> bad "unknown tier %S" t
+      in
+      let image =
+        match String.split_on_char '=' image with
+        | [ "image"; "zero" ] -> None
+        | [ "image"; f ] -> Some (file f)
+        | _ -> bad "expected image=..."
+      in
+      Create { tier; keep = list "keep" keep; watch = list "watch" watch; image }
+  | [ "stage"; sha256; image ] -> Stage { sha256; image = file image }
+  | [ "action"; cycle; kind; a; b ] ->
+      Action { cycle = number cycle; kind = number kind; a = int64 a; b = int64 b }
+  | [ "run"; clocks; stop ] -> Run { clocks = number clocks; stop = number stop }
+  | [ "ram"; addr; len ] -> Ram { addr = number addr; len = number len }
+  | [ "close" ] -> Close
+  | w -> bad "unknown operation %S" (String.concat " " w)
+
+let parse text =
+  let lines = String.split_on_char '\n' text in
+  let lines = match List.rev lines with "" :: rest -> List.rev rest | _ -> lines in
+  let rec go n acc = function
+    | [] -> Ok (List.rev acc)
+    | l :: rest -> (
+        match op_of_words (String.split_on_char ' ' l) with
+        | op -> go (n + 1) (op :: acc) rest
+        | exception Bad m -> Error (Printf.sprintf "line %d: %s" n m))
+  in
+  go 1 [] lines
+
+module type Abi = sig
+  type engine
+
+  val roles : unit -> string
+  val create : tier:Samples.tier -> keep:int list -> watch:int list -> image:string -> engine
+  val stage : engine -> image:string -> sha256:string -> int
+  val action : engine -> cycle:int -> kind:int -> a:int64 -> b:int64 -> int
+  val run : engine -> clocks:int -> stop:int -> string
+  val cycle : engine -> int
+  val ram : engine -> int -> int
+  val close : engine -> unit
+end
+
+type reply = { line : string; bytes : string }
+
+module Make (A : Abi) = struct
+  type t = {
+    images : string -> string;
+    mutable engine : A.engine option;
+    mutable ran : op list;  (** newest first *)
+  }
+
+  let create ~images = { images; engine = None; ran = [] }
+
+  let engine t =
+    match t.engine with Some e -> e | None -> invalid_arg "Callscript: there is no engine"
+
+  let cycle t = A.cycle (engine t)
+  let script t = String.concat "" (List.rev_map (fun op -> print op ^ "\n") t.ran)
+  let plain line = { line; bytes = "" }
+
+  let digested name length bytes rest =
+    { line = Printf.sprintf "%s %d %s%s" name length (I8080_trace.Sha256.hex bytes) rest; bytes }
+
+  let image t file = Rk86.Sim.image (t.images file)
+
+  let exec t = function
+    | Create { tier; keep; watch; image = file } ->
+        let roles = Samples.roles Samples.Full in
+        let header = { Samples.tier; roles = List.map (List.nth roles) keep; watch } in
+        let header = Samples.Writer.header (Samples.Writer.create header) in
+        let image = match file with Some f -> image t f | None -> Rk86.Sim.image "" in
+        t.engine <- Some (A.create ~tier ~keep ~watch ~image);
+        {
+          line = Printf.sprintf "create %s %s" (I8080_trace.Sha256.hex header) (A.roles ());
+          bytes = header;
+        }
+    | Stage { sha256; image = file } ->
+        plain (Printf.sprintf "stage %d" (A.stage (engine t) ~image:(image t file) ~sha256))
+    | Action { cycle; kind; a; b } ->
+        plain (Printf.sprintf "action %d" (A.action (engine t) ~cycle ~kind ~a ~b))
+    | Run { clocks; stop } ->
+        let e = engine t in
+        let batch = A.run e ~clocks ~stop in
+        digested "run" (String.length batch) batch (Printf.sprintf " %d" (A.cycle e))
+    | Ram { addr; len } ->
+        let e = engine t in
+        let b = Buffer.create len in
+        let rec go i =
+          if i < len then
+            let v = A.ram e (addr + i) in
+            if v >= 0 then begin
+              Buffer.add_uint8 b v;
+              go (i + 1)
+            end
+        in
+        go 0;
+        digested "ram" (Buffer.length b) (Buffer.contents b) ""
+    | Close ->
+        A.close (engine t);
+        t.engine <- None;
+        plain "close"
+
+  let step t op =
+    let r = exec t op in
+    t.ran <- op :: t.ran;
+    r
+end

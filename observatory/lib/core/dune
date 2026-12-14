@@ -1,0 +1,7 @@
+; From bus frames to events, without a waveform or JSON: what the web console's pure libraries share
+; with i8080_trace, which re-exports it.
+
+(library
+ (name i8080_core)
+ (public_name hardcaml-radio86.i8080_core)
+ (libraries rivet.i8080_ops rivet.i8080_text))

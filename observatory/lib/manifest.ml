@@ -10,7 +10,7 @@ type signal = {
   valid : string list option;
 }
 
-type snapshot = Fetch_t1 | Fetch_accepted
+type snapshot = I8080_core.Snapshot.t = Fetch_t1 | Fetch_accepted
 type trace_ref = { file : string; format : string; sha256 : string; bytes : int }
 
 type t = {

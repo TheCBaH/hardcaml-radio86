@@ -9,7 +9,6 @@
   ovcd.vcd_types
   jsont
   jsont.bytesrw
-  rivet.i8080_ops
-  rivet.i8080_text
+  i8080_core
   rivet.i8080_sem
   rivet.compute))

@@ -4,7 +4,7 @@
 
 type t
 
-val init : Manifest.snapshot -> t
+val init : Snapshot.t -> t
 val step : t -> Frame.t -> t * Events.t list
 val finish : t -> Events.t list
-val run : Manifest.snapshot -> Frame.t Seq.t -> Events.t list
+val run : Snapshot.t -> Frame.t Seq.t -> Events.t list

@@ -2,8 +2,8 @@
    the expected bytes fails, and the build with it. *)
 
 let monitor_file_sha1 = "50c70fe53a10df7fe176056d8d874dbbafb9e9ed"
-let monitor_sha1 = "8f3d472203e550e9854dd79e1f44628635581ed0"
-let font_sha1 = "8652787603bee9b4da204745e3b2aa07a4783dfc"
+let monitor_sha1 = Rk86_spec.Rom_digests.monitor_sha1
+let font_sha1 = Rk86_spec.Rom_digests.font_sha1
 
 (* Emu80 changed this byte (address F890) for RK-DOS: PROVENANCE.md *)
 let patched = 0x90
@@ -49,7 +49,5 @@ let () =
   | [| _; monitor_path; font_path |] ->
       let monitor = monitor monitor_path and font = font font_path in
       emit "monitor" monitor;
-      emit "font" font;
-      Printf.printf "let monitor_sha1 = %S\n" monitor_sha1;
-      Printf.printf "let font_sha1 = %S\n" font_sha1
+      emit "font" font
   | _ -> fail "usage: gen_roms RK86.ROM SGR.BIN"

@@ -1,0 +1,6 @@
+; The facts of the machine that need no circuit: what the web console's pure libraries share with the
+; native ones. No ROM bytes.
+
+(library
+ (name rk86_spec)
+ (public_name hardcaml-radio86.rk86_spec))

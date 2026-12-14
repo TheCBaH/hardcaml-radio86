@@ -5,8 +5,8 @@
 open Hardcaml
 open Signal
 
-let address_bits = 15
-let words = 1 lsl address_bits
+let address_bits = Rk86_spec.Ram.address_bits
+let words = Rk86_spec.Ram.words
 
 module Loader = struct
   type 'a t = { load_en : 'a; load_addr : 'a; [@bits 15] load_data : 'a [@bits 8] }
@@ -22,8 +22,7 @@ module O = struct
   type 'a t = { rdata : 'a [@bits 8] } [@@deriving hardcaml]
 end
 
-(* the memory's name, by which a simulation finds its words *)
-let name = "rk86_ram"
+let name = Rk86_spec.Ram.name
 
 (** Without [loader] it is tied off: the build for synthesis. *)
 let create ?loader (i : t I.t) =

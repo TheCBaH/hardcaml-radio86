@@ -15,6 +15,7 @@
   (pps ppx_expect ppx_hardcaml))
  (libraries
   rk86
+  rk86_spec
   rk86_sha1
   rk86_observe
   i8080_trace

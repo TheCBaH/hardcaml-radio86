@@ -82,6 +82,17 @@ let%expect_test "key_matrix" =
     ruslat: no row true, port C bits 7-5 011
     |}]
 
+(* the circuit names its keys as the pure libraries do, and has an input for each *)
+let%expect_test "keyboard_spec" =
+  let module K = Rk86_spec.Keys in
+  let matrix = Array.concat (Array.to_list K.matrix) in
+  let names = Array.to_list (Array.append matrix K.modifiers) in
+  Printf.printf "%d names, found alike %b, as wide as the inputs %b\n" (List.length names)
+    (List.for_all (fun n -> K.find n <> None && Keyboard.find n = K.find n) names)
+    (Keyboard.Keys.port_widths.keys = Array.length matrix
+    && Keyboard.Keys.port_widths.modifiers = Array.length K.modifiers);
+  [%expect {| 67 names, found alike true, as wide as the inputs true |}]
+
 let script text = match Keyboard.Script.parse text with Ok s -> s | Error e -> failwith e
 
 let%expect_test "key_script" =

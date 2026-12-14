@@ -19,21 +19,47 @@
  (modules rk86_run)
  (libraries rk86 cmdliner hardcaml))
 
+; The batched engine where it is built.
+
+(library
+ (name rk86_batched)
+ (wrapped false)
+ (modules batched)
+ (libraries
+  rk86_engine
+  (select
+   batched.ml
+   from
+   (rk86_engine_batched -> batched.present.ml)
+   (-> batched.absent.ml))))
+
 (executable
  (name rk86_console)
  (public_name rk86_console)
  (package hardcaml-radio86)
- (modules rk86_console batched)
+ (modules rk86_console)
  (libraries
+  rk86_batched
   rk86_engine
   rk86_console_lib
   rk86_engine_c
   rk86_engine_verilator
   rk86_live
   rk86_summary
+  cmdliner))
+
+; The frames a browser run recorded against a native replay of its bundle.
+
+(executable
+ (name rk86_cells_check)
+ (modules rk86_cells_check)
+ (libraries
+  rk86_batched
+  rk86_engine
+  rk86_console_lib
+  rk86_console_core
+  rk86_web_core
+  rk86_observe
+  rk86_live
   cmdliner
-  (select
-   batched.ml
-   from
-   (rk86_engine_batched -> batched.present.ml)
-   (-> batched.absent.ml))))
+  hardcaml-radio86.rk86_clock))

@@ -77,7 +77,11 @@ let run () =
   let sha256 = Loop.load loop ~image ~entry:t.start in
   let batch = Loop.round loop in
   Printf.printf "%d clocks, %d frame\n" batch.clocks (Loop.frames loop);
-  Stub.show (Option.get (Loop.cells loop));
+  let cells = Option.get (Loop.cells loop) in
+  Stub.show cells;
+  let line = Rk86_web_core.Cells_log.line (Loop.cycle loop) cells in
+  print_endline line;
+  check "the frame read back" (Rk86_web_core.Cells_log.parse line = Ok [ (Loop.cycle loop, cells) ]);
   let bundle =
     ok
       (Bundle.make

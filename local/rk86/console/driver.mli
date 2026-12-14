@@ -58,9 +58,10 @@ module Make (E : Rk86_engine.Engine.S) : sig
       which the status line shows too; a launch ends in the game's by itself, a reset or a load in the monitor's. Raises [Unix.Unix_error] when stdin is no terminal. *)
 
   val replay :
+    ?on_record:(Rk86_observe.Analysis.record -> unit) ->
     tier:Rk86_observe.Samples.tier ->
     Rk86_engine.Bundle.t ->
     (Rk86_clock.t * int * string, string) result
   (** The end clock, the number of events and the SHA-256 of their text, from a replay with no
-      injector, which is the same on every engine. *)
+      injector, which is the same on every engine. [on_record] sees the models' records, in order. *)
 end

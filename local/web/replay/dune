@@ -1,0 +1,12 @@
+(executable
+ (name record)
+ (libraries
+  rk86_engine
+  rk86_console_core
+  rk86_web_core
+  rk86_stream
+  rk86_session
+  hardcaml-radio86.rk86_clock))
+
+(cram
+ (deps record.exe %{project_root}/local/bin/rk86_cells_check.exe))

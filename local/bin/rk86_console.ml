@@ -311,7 +311,10 @@ let console out engine headless session bundle images load_file lenient frames_d
             if launch <> [] then L.request l (Start launch);
             List.iter
               (function
-                | Ok keys -> List.iter (fun (at, r) -> L.script l ~at (Request r)) keys
+                | Ok keys ->
+                    List.iter
+                      (fun (at, r) -> L.script l ~at:(Rk86_clock.of_int at) (Request r))
+                      keys
                 | Error _ -> ())
               played
           in
@@ -361,7 +364,8 @@ let console out engine headless session bundle images load_file lenient frames_d
                   in
                   let m = D.interactive ~kitty ~on_save ~lenient ~speed l ~measuring:measure in
                   let code = finish l m in
-                  Printf.printf "rk86_console: ended at %d ms of the machine\n" (L.cycle l / 16_000);
+                  Printf.printf "rk86_console: ended at %d ms of the machine\n"
+                    (Rk86_clock.to_int (L.cycle l) / 16_000);
                   code
                 end
               else if print_text && Sys.getenv_opt "CI" <> None then
@@ -395,7 +399,7 @@ let console out engine headless session bundle images load_file lenient frames_d
                     in
                     let l = L.create ~config ~image ~images:resolve () in
                     script l;
-                    let stop_at = ref clocks in
+                    let stop_at = ref (Rk86_clock.of_int clocks) in
                     List.iter
                       (fun ({ cycle; action } : Rk86_engine.Session.line) ->
                         match action with
@@ -413,8 +417,8 @@ let console out engine headless session bundle images load_file lenient frames_d
                     else
                       let r = D.headless ?frames_dir l ~stop_at:!stop_at in
                       Printf.printf
-                        "headless: %d clocks, %d frames, %d written, %d key lines, screen %s\n"
-                        r.cycle r.frames r.written
+                        "headless: %s clocks, %d frames, %d written, %d key lines, screen %s\n"
+                        (Rk86_clock.to_string r.cycle) r.frames r.written
                         (List.length
                            (List.filter
                               (fun (x : Rk86_engine.Session.line) ->
@@ -475,7 +479,8 @@ let replay out engine tier session bundle images check_env print_out_root =
               match D.replay ~tier b with
               | Error e -> refuse ("rk86_console: " ^ e)
               | Ok (end_, events, digest) ->
-                  Printf.printf "replay: ended at %d, %d events, sha256 %s\n" end_ events digest;
+                  Printf.printf "replay: ended at %s, %d events, sha256 %s\n"
+                    (Rk86_clock.to_string end_) events digest;
                   0)))
 
 let replay_cmd =

@@ -4,4 +4,4 @@
 (library
  (name rk86_session)
  (modes byte native melange)
- (libraries rk86_spec rk86_stream i8080_core))
+ (libraries rk86_spec rk86_stream i8080_core hardcaml-radio86.rk86_clock))

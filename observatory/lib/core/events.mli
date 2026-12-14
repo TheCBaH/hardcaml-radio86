@@ -4,7 +4,7 @@
 type t =
   | Bus of Bus.out
   | Instr of Instr.out
-  | End of { tstates : int; first_t1 : int option }
+  | End of { tstates : Rk86_clock.t; first_t1 : Rk86_clock.t option }
       (** The last event: how many T-states were sampled and the number of the first [T1]. *)
 
 val to_text : t -> string option

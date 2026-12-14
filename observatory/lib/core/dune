@@ -5,4 +5,4 @@
  (name i8080_core)
  (public_name hardcaml-radio86.i8080_core)
  (modes byte native melange)
- (libraries i8080_decode))
+ (libraries i8080_decode hardcaml-radio86.rk86_clock))

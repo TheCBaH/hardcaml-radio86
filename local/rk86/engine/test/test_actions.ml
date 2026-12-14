@@ -9,6 +9,7 @@ module Session = Rk86_engine.Session
 module Bundle = Rk86_engine.Bundle
 module Decode = Rk86_engine.Decode
 module Replay = Rk86_engine.Replay
+module Clock = Rk86_clock
 module E = Rk86_engine.Cyclesim_engine
 open Rk86_engine_fixture.Fixture
 
@@ -37,8 +38,8 @@ let drive ?(tier = Samples.Console) ?(initial = "") ~stop steps =
   let feed, finish = fold_decode d in
   let batches = ref [] and lines = ref [] in
   let run_to c =
-    while E.cycle e < c do
-      let b = E.run e ~clocks:(c - E.cycle e) () in
+    while Clock.to_int (E.cycle e) < c do
+      let b = E.run e ~clocks:(c - Clock.to_int (E.cycle e)) () in
       batches := b :: !batches;
       ignore (feed b)
     done
@@ -48,7 +49,7 @@ let drive ?(tier = Samples.Console) ?(initial = "") ~stop steps =
       run_to c;
       match step with
       | `Act a ->
-          lines := { Session.cycle = c; action = a } :: !lines;
+          lines := { Session.cycle = Clock.of_int c; action = a } :: !lines;
           E.apply e a
       | `Probe f -> f e d)
     steps;
@@ -57,7 +58,7 @@ let drive ?(tier = Samples.Console) ?(initial = "") ~stop steps =
   let session =
     {
       Session.header = header_of ~initial "monitor";
-      lines = List.rev ({ Session.cycle = stop; action = Stop } :: !lines);
+      lines = List.rev ({ Session.cycle = Clock.of_int stop; action = Stop } :: !lines);
     }
   in
   { session; header = E.header e; batches = List.rev !batches; decoded = finish () }
@@ -84,7 +85,7 @@ let replay ?(tier = Samples.Console) ?(initial = "") ?slice session =
 let show e =
   match Events.to_text e with
   | Some t -> t
-  | None -> Printf.sprintf "@%d (no text)" (Events.cycle e)
+  | None -> Printf.sprintf "@%s (no text)" (Clock.to_string (Events.cycle e))
 
 let first_difference a b =
   let rec go k = function
@@ -108,7 +109,7 @@ let actions (o : Decode.out) =
   List.filter_map (function Events.Action _ as e -> Events.to_text e | _ -> None) o.events
 
 let cycles pred (o : Decode.out) =
-  List.filter_map (fun e -> if pred e then Some (Events.cycle e) else None) o.events
+  List.filter_map (fun e -> if pred e then Some (Clock.to_int (Events.cycle e)) else None) o.events
 
 let pp_cycles l = String.concat "," (List.map string_of_int l)
 let reset_cycles = cycles (function Events.Bus (Reset _) -> true | _ -> false)
@@ -128,12 +129,12 @@ let%expect_test "keys_and_final_idle" =
   in
   print_actions live.decoded;
   let summary, _, again = replay ~slice:333_333 live.session in
-  Printf.printf "replay ends at %d, the stop is at %d\n" summary.end_ stop;
+  Printf.printf "replay ends at %s, the stop is at %d\n" (Clock.to_string summary.end_) stop;
   same "replay" live.decoded again;
   let frames_after =
     List.length
       (List.filter
-         (function Events.Crtc (Frame { cycle; _ }) -> cycle > up | _ -> false)
+         (function Events.Crtc (Frame { cycle; _ }) -> Clock.to_int cycle > up | _ -> false)
          live.decoded.events)
   in
   Printf.printf "frames after the last action: %d\n" frames_after;
@@ -178,7 +179,10 @@ let refused f =
 
 let%expect_test "window" =
   let e = E.create ~tier:Console ~images ~image:"" () in
-  let run c = if c > E.cycle e then ignore (E.run e ~clocks:(c - E.cycle e) ()) in
+  let run c =
+    let clocks = c - Clock.to_int (E.cycle e) in
+    if clocks > 0 then ignore (E.run e ~clocks ())
+  in
   let keys = Session.Keys { keys = 1L; modifiers = 0 } in
   (* the cold boot window is [0, 4] *)
   run 4;
@@ -288,7 +292,8 @@ let%expect_test "load_batch_splits" =
     List.length
       (List.filter
          (function
-           | Events.Bus (Commit { write = Some true; cycle; _ }) -> cycle >= c + n + r | _ -> false)
+           | Events.Bus (Commit { write = Some true; cycle; _ }) -> Clock.to_int cycle >= c + n + r
+           | _ -> false)
          whole.decoded.events)
   in
   Printf.printf "bus writes after the release: %d, batches %d\n" writes_after_release
@@ -296,7 +301,9 @@ let%expect_test "load_batch_splits" =
   let first_write =
     List.find_map
       (function
-        | Events.Bus (Commit { write = Some true; cycle; _ }) when cycle >= c + n + r -> Some cycle
+        | Events.Bus (Commit { write = Some true; cycle; _ }) when Clock.to_int cycle >= c + n + r
+          ->
+            Some (Clock.to_int cycle)
         | _ -> None)
       whole.decoded.events
   in
@@ -353,7 +360,7 @@ let%expect_test "vram_after_load" =
     let row, column = cell in
     Printf.printf "%s (clock %d): byte %s, written %s\n" name at
       (match Vram.byte v ~row ~column with Some b -> Printf.sprintf "%02x" b | None -> "unknown")
-      (match Vram.written v ~row ~column with Some c -> string_of_int c | None -> "no")
+      (match Vram.written v ~row ~column with Some c -> Clock.to_string c | None -> "no")
   in
   let probe name at = (at, `Probe (seen name at)) in
   let live =
@@ -368,7 +375,9 @@ let%expect_test "vram_after_load" =
   in
   let writes =
     List.filter_map
-      (function Analysis.Vram_write w when (w.row, w.column) = cell -> Some w.cycle | _ -> None)
+      (function
+        | Analysis.Vram_write w when (w.row, w.column) = cell -> Some (Clock.to_int w.cycle)
+        | _ -> None)
       live.decoded.records
   in
   Printf.printf "writes of the cell at %s\n" (pp_cycles writes);
@@ -389,13 +398,15 @@ let%expect_test "load_and_launch" =
   let live = record (module E) ~tier:Console ~load_at:100_001 in
   Printf.printf "the cell before the program: %S, after: %S\n" live.before live.after;
   print_actions live.decoded;
-  let stop = Session.(List.find (fun (l : line) -> l.action = Stop) live.session.lines).cycle in
+  let stop =
+    Clock.to_int Session.(List.find (fun (l : line) -> l.action = Stop) live.session.lines).cycle
+  in
   Printf.printf "ended at %d, %d lines, ready at %d\n" stop (List.length live.session.lines)
     live.ready;
   Printf.printf "log parses back: %b\n"
     (Session.parse (Session.print live.session) = Ok live.session);
   let summary, _, again = replay ~slice:150_000 live.session in
-  Printf.printf "replay ends at %d\n" summary.end_;
+  Printf.printf "replay ends at %s\n" (Clock.to_string summary.end_);
   same "replay" live.decoded again;
   [%expect
     {|
@@ -453,9 +464,9 @@ let%expect_test "replay_forms" =
              ~images:[ at "initial.bin"; at "program.bin" ])
       in
       let s1, b1 = get (batches from_dir) and s2, b2 = get (batches from_files) in
-      Printf.printf "bundle and explicit images: same batches %b, end %d, checkpoints %s\n"
-        (b1 = b2) s1.end_
-        (String.concat "," (List.map (fun (n, c) -> Printf.sprintf "%s@%d" n c) s2.checkpoints));
+      Printf.printf "bundle and explicit images: same batches %b, end %s, checkpoints %s\n"
+        (b1 = b2) (Clock.to_string s1.end_)
+        (String.concat "," (List.map (fun (n, c) -> n ^ "@" ^ Clock.to_string c) s2.checkpoints));
       (* the stream of the replay is the live engine's, whatever the split *)
       let same_events = (decode live.header b1).events = live.decoded.events in
       Printf.printf "events as the live run's: %b\n" same_events;

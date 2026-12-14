@@ -1,7 +1,7 @@
 type frame = {
   field : int option;
-  first : int;
-  cycle : int;
+  first : Rk86_clock.t;
+  cycle : Rk86_clock.t;
   rows : int;
   lines : int;
   columns : int;
@@ -131,8 +131,8 @@ let marked f =
 let text f =
   let number = function None -> "~" | Some n -> string_of_int n in
   let cursor = match cursor f with None -> "none" | Some (r, c) -> Printf.sprintf "%d,%d" r c in
-  Printf.sprintf "field %s @%d-%d %dx%d, %d lines, cursor %s%s" (number f.field) f.first f.cycle
-    f.columns f.rows f.lines cursor
+  Printf.sprintf "field %s @%s-%s %dx%d, %d lines, cursor %s%s" (number f.field)
+    (Rk86_clock.to_string f.first) (Rk86_clock.to_string f.cycle) f.columns f.rows f.lines cursor
     (if f.complete then "" else ", incomplete")
   :: List.init f.rows (fun row -> "|" ^ line (codes f ~row) ^ "|")
   @ List.map

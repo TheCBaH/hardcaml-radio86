@@ -205,9 +205,9 @@ let%expect_test "top_binding" =
     (function
       | Commits.Commit c ->
           let sample = List.assoc_opt c.cycle capture.frames in
-          Printf.printf "commit @%d %04x: %s\n" c.cycle (Option.get c.addr)
+          Printf.printf "commit @%s %04x: %s\n" (Rk86_clock.to_string c.cycle) (Option.get c.addr)
             (match sample with
-            | Some f -> Printf.sprintf "T-state %d sampled on it" f.n
+            | Some f -> Printf.sprintf "T-state %s sampled on it" (Rk86_clock.to_string f.n)
             | None -> "no T-state sample")
       | _ -> ())
     (bus_outs capture);

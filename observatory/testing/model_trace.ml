@@ -28,7 +28,7 @@ let regs_of (r : Rivet_i8080_sem.regs) ~pc : Frame.regs =
 let pins ?(a = None) ?(dout = None) ?(din = None) ?(sync = false) ?(dbin = false) ?(wr_n = true)
     ?(wait = false) regs : Frame.t =
   {
-    Frame.n = 0;
+    Frame.n = Rk86_clock.zero;
     time = 0L;
     a;
     dout;
@@ -55,7 +55,8 @@ let cycle_frames regs ~extra { status; addr; data; write } =
   in
   (t1 :: body) @ List.init extra (fun _ -> pins regs)
 
-let number frames = List.mapi (fun n (f : Frame.t) -> { f with Frame.n }) frames
+let number frames =
+  List.mapi (fun n (f : Frame.t) -> { f with Frame.n = Rk86_clock.of_int n }) frames
 
 (* [program] is loaded at [origin]; the run ends at HLT or after [limit] instructions. *)
 let frames ?(origin = 0) ?(sp = 0x3000) ?(limit = 100) ?(input = 0x5a) program =

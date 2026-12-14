@@ -97,7 +97,7 @@ let record (module E : Rk86_engine.Engine.S) ~tier ~load_at =
     E.apply e a
   in
   let run ?stop limit =
-    let b = E.run e ~clocks:(limit - E.cycle e) ?stop () in
+    let b = E.run e ~clocks:(limit - Rk86_clock.to_int (E.cycle e)) ?stop () in
     batches := b :: !batches;
     feed b
   in
@@ -111,12 +111,13 @@ let record (module E : Rk86_engine.Engine.S) ~tier ~load_at =
   let typing = ref [ key "G"; key "enter" ] and down = ref false in
   let ready = ref None and before = ref "" and ended = ref None in
   let stop = Stop.of_list [ Watched_fetch ] in
-  while !ended = None || E.cycle e < Option.get !ended do
+  let cycle () = Rk86_clock.to_int (E.cycle e) in
+  while !ended = None || cycle () < Option.get !ended do
     List.iter
       (function
         | Events.Fetch { addr = 0xfe63; cycle } when (not !down) && !typing <> [] ->
             if !ready = None then begin
-              ready := Some cycle;
+              ready := Some (Rk86_clock.to_int cycle);
               before := screen ()
             end;
             act (Keys { keys = List.hd !typing; modifiers = 0 });
@@ -125,7 +126,7 @@ let record (module E : Rk86_engine.Engine.S) ~tier ~load_at =
             act (Keys { keys = 0L; modifiers = 0 });
             typing := List.tl !typing;
             down := false;
-            if !typing = [] then ended := Some (E.cycle e + 200_000)
+            if !typing = [] then ended := Some (cycle () + 200_000)
         | _ -> ())
       (run ~stop (Option.value !ended ~default:20_000_000))
   done;

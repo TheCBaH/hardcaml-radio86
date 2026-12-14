@@ -3,4 +3,7 @@
  (modules consumer_mel)
  (module_systems
   (esm mjs))
- (libraries consumer hardcaml-radio86.i8080_decode.melange))
+ (libraries
+  consumer
+  hardcaml-radio86.i8080_decode.melange
+  hardcaml-radio86.rk86_clock.float53))

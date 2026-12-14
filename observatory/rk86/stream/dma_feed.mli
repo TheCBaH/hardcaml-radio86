@@ -9,8 +9,9 @@
 type row = {
   field : int option;
   row : int option;
-  first : int;  (** The master cycles of the first and last byte; both of the fill's without one. *)
-  last : int;
+  first : Rk86_clock.t;
+      (** The master cycles of the first and last byte; both of the fill's without one. *)
+  last : Rk86_clock.t;
   bytes : int option list;  (** In the order read. *)
   underrun : bool;
 }
@@ -34,7 +35,7 @@ type why =
 
 type report = {
   field : int option;
-  cycle : int;  (** The frame's. *)
+  cycle : Rk86_clock.t;  (** The frame's. *)
   rows : int;
   matched : int;  (** Rows that show what was fed. *)
   controls : (int * (int * int) list) list;  (** Of the matched rows that hold codes. *)

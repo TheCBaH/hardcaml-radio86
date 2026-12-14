@@ -15,10 +15,11 @@ let landmarks =
      while !fe63 = None do
        List.iter
          (function
-           | Events.Fetch { cycle; addr = 0xfe63 } when !fe63 = None -> fe63 := Some cycle
+           | Events.Fetch { cycle; addr = 0xfe63 } when !fe63 = None ->
+               fe63 := Some (Rk86_clock.to_int cycle)
            | Events.Ppi { write = false; port = Some 1; pa = Some pa; cycle; _ }
              when !read = None && pa <> 0xff ->
-               read := Some cycle
+               read := Some (Rk86_clock.to_int cycle)
            | _ -> ())
          (Runs.decode r (r.run ~clocks:(8_000_000 - r.cycle ()) ~stop ()));
        if r.cycle () >= 8_000_000 then failwith "no wait for a key in the boot"
@@ -42,7 +43,9 @@ let boundary () =
   let data events =
     List.find_map
       (function
-        | Events.Ppi { write = false; port = Some 1; cycle; data; _ } when cycle = read -> Some data
+        | Events.Ppi { write = false; port = Some 1; cycle; data; _ }
+          when Rk86_clock.to_int cycle = read ->
+            Some data
         | _ -> None)
       events
   in

@@ -1,8 +1,10 @@
+module Clock = Rk86_clock
+
 type row = {
   field : int option;
   row : int option;
-  first : int;
-  last : int;
+  first : Clock.t;
+  last : Clock.t;
   bytes : int option list;
   underrun : bool;
 }
@@ -56,7 +58,7 @@ type why = Underrun | Screen_ended | Not_fed | Display_off
 
 type report = {
   field : int option;
-  cycle : int;
+  cycle : Clock.t;
   rows : int;
   matched : int;
   controls : (int * (int * int) list) list;
@@ -76,8 +78,8 @@ type crtc = { expected : int; visible : bool; on : bool; was_off : bool }
 
 type group = {
   target : Events.fill option;
-  since : int;
-  fed : (int * int option) list;  (** (cycle, byte), newest first *)
+  since : Clock.t;
+  fed : (Clock.t * int option) list;  (** (cycle, byte), newest first *)
   starved : bool;
 }
 
@@ -96,7 +98,7 @@ let init =
     clocked = Clocked.init;
     dack = Some 0;
     crtc = { expected = 0; visible = false; on = false; was_off = true };
-    group = empty None 0;
+    group = empty None Clock.zero;
     closed = [];
   }
 
@@ -137,7 +139,7 @@ let one t (e : Events.t) =
       ({ t with crtc = command t.crtc ~a0:(a land 1 = 1) d }, [])
   | Bus (Reset _) ->
       let t, out = close t in
-      ({ t with group = empty None 0; crtc = init.crtc; dack = Some 0 }, out)
+      ({ t with group = empty None Clock.zero; crtc = init.crtc; dack = Some 0 }, out)
   | Dma d -> ({ t with dack = d.dack }, [])
   | Crtc (Fill f) ->
       let t, out = close t in
@@ -166,7 +168,7 @@ let step t e =
 let finish t =
   let t, out = many { t with clocked = Clocked.init } (Clocked.finish t.clocked) in
   let t, last = close t in
-  ({ t with group = empty None 0 }, out @ last)
+  ({ t with group = empty None Clock.zero }, out @ last)
 
 let visible t = t.crtc.visible
 

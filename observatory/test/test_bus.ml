@@ -5,7 +5,7 @@ open Reference
 let frame ?(a = None) ?(dout = None) ?(din = None) ?(sync = Some false) ?(dbin = Some false)
     ?(wr_n = Some true) ?(wait = Some false) ?(reset = Some false) n : Frame.t =
   {
-    n;
+    n = Rk86_clock.of_int n;
     time = Int64.of_int n;
     a;
     dout;

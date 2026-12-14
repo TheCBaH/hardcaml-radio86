@@ -3,6 +3,7 @@ module J = Hwfrp_sinks.Json
 
 let render = J.to_string
 let hex w = function None -> J.Null | Some v -> J.Str (Printf.sprintf "0x%0*x" w v)
+let clock c = J.Int (Rk86_clock.to_int c)
 
 let regs_json = function
   | None -> J.Null
@@ -16,8 +17,8 @@ let cycle_fields (c : Bus.cycle) =
     ("status", hex 2 c.status);
     ("addr", hex 4 c.addr);
     ("data", hex 2 c.data);
-    ("first", J.Int c.first);
-    ("last", J.Int c.last);
+    ("first", clock c.first);
+    ("last", clock c.last);
     ("waits", J.Int c.waits);
   ]
 
@@ -44,27 +45,27 @@ let to_value = function
         (J.Obj
            [
              ("ev", J.Str "end");
-             ("tstates", J.Int tstates);
-             ("first_t1", match first_t1 with Some n -> J.Int n | None -> J.Null);
+             ("tstates", clock tstates);
+             ("first_t1", match first_t1 with Some n -> clock n | None -> J.Null);
            ])
   | Bus (Bus.Start _) -> None
   | Bus (Bus.Reset { epoch; at }) ->
-      Some (J.Obj [ ("ev", J.Str "reset"); ("epoch", J.Int epoch); ("at", J.Int at) ])
+      Some (J.Obj [ ("ev", J.Str "reset"); ("epoch", J.Int epoch); ("at", clock at) ])
   | Bus (Bus.Done c) -> Some (J.Obj (("ev", J.Str "transfer") :: cycle_fields c))
   | Bus (Bus.Abandoned { cycle; why }) ->
       Some (J.Obj ((("ev", J.Str "abandoned") :: cycle_fields cycle) @ [ ("why", J.Str why) ]))
   | Bus (Bus.Note { at; msg }) | Instr (Instr.Note { at; msg }) ->
-      Some (J.Obj [ ("ev", J.Str "note"); ("at", J.Int at); ("msg", J.Str msg) ])
+      Some (J.Obj [ ("ev", J.Str "note"); ("at", clock at); ("msg", J.Str msg) ])
   | Instr (Instr.Halt_evidence { first; samples }) ->
       Some
         (J.Obj
            [
              ("ev", J.Str "halt_evidence");
-             ("first", J.Int first);
+             ("first", clock first);
              ( "samples",
                J.List
                  (List.map
-                    (fun (n, a, pc) -> J.Obj [ ("n", J.Int n); ("a", hex 4 a); ("pc", hex 4 pc) ])
+                    (fun (n, a, pc) -> J.Obj [ ("n", clock n); ("a", hex 4 a); ("pc", hex 4 pc) ])
                     samples) );
            ])
   | Instr (Instr.Instruction i) ->
@@ -72,13 +73,13 @@ let to_value = function
         (J.Obj
            [
              ("ev", J.Str "instr");
-             ("idx", J.Int i.idx);
+             ("idx", clock i.idx);
              ("epoch", J.Int i.epoch);
              ("pc", hex 4 i.pc);
              ("bytes", J.Str (bytes_text i.bytes));
              ("text", match i.text with Some t -> J.Str t | None -> J.Null);
-             ("first", J.Int i.first);
-             ("last", J.Int i.last);
+             ("first", clock i.first);
+             ("last", clock i.last);
              ("tstates", J.Int i.tstates);
              ("transfers", J.List (List.map (fun (c : Bus.cycle) -> J.Int c.seq) i.accesses));
              ("before", regs_json i.before);

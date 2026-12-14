@@ -1,4 +1,5 @@
 (* The reduction of scans to cells (design 6) and the drawing of cells, on synthetic scans. *)
+module Clock = Rk86_clock
 open Rk86_console_lib
 module Events = Rk86_observe.Events
 module Raster = Rk86_observe.Raster
@@ -6,7 +7,7 @@ module Raster = Rk86_observe.Raster
 let scan ?(char = 0x41) ?(vsp = false) ?(lten = false) ?(rvv = false) ?(hlgt = false)
     ?(cursor = false) ~row ~line ~column () : Events.scan =
   {
-    cycle = 0;
+    cycle = Clock.zero;
     field = Some 1;
     row = Some row;
     line = Some line;
@@ -23,8 +24,8 @@ let scan ?(char = 0x41) ?(vsp = false) ?(lten = false) ?(rvv = false) ?(hlgt = f
 let frame ?(complete = true) ~rows ~lines ~columns f : Raster.frame =
   {
     field = Some 1;
-    first = 0;
-    cycle = 0;
+    first = Clock.zero;
+    cycle = Clock.zero;
     rows;
     lines;
     columns;

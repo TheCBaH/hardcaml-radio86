@@ -9,4 +9,5 @@
   rk86_console_core
   rk86_summary
   i8080_trace
+  hardcaml-radio86.rk86_clock
   unix))

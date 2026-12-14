@@ -105,7 +105,7 @@ let pins (m : Manifest.t) tr net clk =
             }
       in
       {
-        Frame.n = 0;
+        Frame.n = Rk86_clock.zero;
         time = 0L;
         a = i "a";
         dout = i "do";
@@ -133,9 +133,10 @@ let with_events ?(on_frame = ignore) (m : Manifest.t) tr f =
       let sample = Sig.map2 (fun f t -> (f, t)) (pins m tr net clk) (Sig.time clk) in
       let raw = Ev.when_ (Sig.enabled clk) sample in
       let frames_ev =
-        Ev.scan ~init:0
+        Ev.scan ~init:Rk86_clock.zero
           (fun n (f, time) ->
-            (n + 1, Some { f with Frame.n; time = Ovcd_types.Timestamp.to_int64 time }))
+            ( Rk86_clock.add_int n 1,
+              Some { f with Frame.n; time = Ovcd_types.Timestamp.to_int64 time } ))
           raw
       in
       let spec =

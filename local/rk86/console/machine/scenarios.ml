@@ -72,7 +72,7 @@ module Make (E : Rk86_engine.Engine.S) = struct
     let release =
       List.find
         (fun c -> c > List.hd (H.presses h))
-        (List.map (fun (l : Session.line) -> l.cycle) (H.actions h))
+        (List.map (fun (l : Session.line) -> Rk86_clock.to_int l.cycle) (H.actions h))
     in
     check "toggled after the release" (List.hd toggles > release);
     check "the matrix is clear" (clear h);
@@ -136,12 +136,16 @@ module Make (E : Rk86_engine.Engine.S) = struct
     H.run_until h (fun h ->
         List.exists
           (function
-            | Analysis.Monitor (Phase { phase = Prompt; cycle }) -> cycle > accepted_at | _ -> false)
+            | Analysis.Monitor (Phase { phase = Prompt; cycle }) ->
+                Rk86_clock.to_int cycle > accepted_at
+            | _ -> false)
           (H.records h)
         && idle h);
     check "the error mark"
       (List.exists
-         (function Analysis.Monitor (Refused { cycle }) -> cycle > accepted_at | _ -> false)
+         (function
+           | Analysis.Monitor (Refused { cycle }) -> Rk86_clock.to_int cycle > accepted_at
+           | _ -> false)
          (H.records h));
     check "no timeout" (H.timeouts h = []);
     check "the matrix is clear" (clear h);
@@ -166,8 +170,8 @@ module Make (E : Rk86_engine.Engine.S) = struct
         (function
           | Events.Bus
               (Commit { write = Some true; addr = Some 0x7609; data = Some 0x41; cycle; _ })
-            when cycle < take ->
-              Some cycle
+            when Rk86_clock.to_int cycle < take ->
+              Some (Rk86_clock.to_int cycle)
           | _ -> None)
         (H.events h)
     in
@@ -242,7 +246,8 @@ module Make (E : Rk86_engine.Engine.S) = struct
     check "41 and then 03" (took h = [ 0x41; 0x03 ]);
     let late =
       List.find_map
-        (fun (n : Inject.note) -> match n.what with Late _ -> Some n.cycle | _ -> None)
+        (fun (n : Inject.note) ->
+          match n.what with Late _ -> Some (Rk86_clock.to_int n.cycle) | _ -> None)
         (H.notes h)
     in
     check "F4 goes down after A's late take" (last (H.presses h) > Option.get late);
@@ -306,8 +311,8 @@ module Make (E : Rk86_engine.Engine.S) = struct
       List.filter_map
         (function
           | Events.Ppi { write = false; port = Some 1; data = Some d; cycle; _ }
-            when cycle >= pressed && d land 0x40 = 0 ->
-              Some cycle
+            when Rk86_clock.to_int cycle >= pressed && d land 0x40 = 0 ->
+              Some (Rk86_clock.to_int cycle)
           | _ -> None)
         (H.events h)
     in

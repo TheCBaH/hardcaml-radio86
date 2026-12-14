@@ -140,7 +140,7 @@ let in_flight ?config rest =
 let%expect_test "timeout_and_drain" =
   let s = in_flight [ tap "B"; tap "f4" ] in
   (* the deadline falls with no event: A is released and keeps the slot *)
-  let d = Option.get (Inject.next_deadline s.inj) in
+  let d = Option.get (next_deadline s.inj) in
   at s d;
   state s;
   (* the scans of the drain count, but the slot is not free until a watched fetch *)
@@ -161,7 +161,7 @@ let%expect_test "timeout_and_drain" =
 
 let%expect_test "late_completion" =
   let s = in_flight [ tap "f4" ] in
-  let d = Option.get (Inject.next_deadline s.inj) in
+  let d = Option.get (next_deadline s.inj) in
   at s d;
   (* the take of A, after its release: its own, late; F4 is not touched by it *)
   at s ~events:[ fetch (d + 50) taken; scan (d + 60); scan (d + 70) ] (d + 80);
@@ -183,7 +183,7 @@ let%expect_test "late_completion" =
 
 let%expect_test "resync_by_the_next_poll" =
   let s = in_flight [] in
-  let d = Option.get (Inject.next_deadline s.inj) in
+  let d = Option.get (next_deadline s.inj) in
   at s d;
   (* a poll before the release was applied is not a resynchronisation *)
   at s ~events:[ fetch (d - 5) getc ] (d + 1);
@@ -201,15 +201,15 @@ let%expect_test "resync_by_the_next_poll" =
 
 let%expect_test "drain_with_no_fetch" =
   let s = in_flight [ tap "B" ] in
-  let d = Option.get (Inject.next_deadline s.inj) in
+  let d = Option.get (next_deadline s.inj) in
   at s d;
   state s;
-  let stall = Option.get (Inject.next_deadline s.inj) in
+  let stall = Option.get (next_deadline s.inj) in
   Printf.printf "stall report at +%d ms\n" ((stall - d) / m 1);
   at s stall;
   state s;
   (* B is not pressed, and falls to its admission deadline *)
-  let admit = Option.get (Inject.next_deadline s.inj) in
+  let admit = Option.get (next_deadline s.inj) in
   at s admit;
   state s;
   [%expect
@@ -228,7 +228,7 @@ let%expect_test "drain_with_no_fetch" =
 let%expect_test "queue_after_boot_with_no_poll" =
   let s = boot () in
   at s ~requests:[ tap "A" ] 5000;
-  let admit = Option.get (Inject.next_deadline s.inj) in
+  let admit = Option.get (next_deadline s.inj) in
   Printf.printf "admission at +%d ms\n" ((admit - 5000) / m 1);
   at s admit;
   state s;
@@ -245,7 +245,7 @@ let%expect_test "boot_deadline_from_the_release" =
   state s;
   (* the falling edge is the only record of its batch *)
   at s ~events:[ release 40 ] 100;
-  let d = Option.get (Inject.next_deadline s.inj) in
+  let d = Option.get (next_deadline s.inj) in
   Printf.printf "boot deadline %d = release + %d ms\n" d ((d - 40) / m 1);
   at s d;
   state s;
@@ -269,7 +269,7 @@ let%expect_test "boot_deadline_from_the_release" =
 
 let%expect_test "three_way_boundary" =
   let s = in_flight [] in
-  let d = Option.get (Inject.next_deadline s.inj) in
+  let d = Option.get (next_deadline s.inj) in
   (* the take on the last clock before the deadline, a request at the boundary *)
   at s ~events:[ fetch (d - 1) taken ] d ~requests:[ tap "f4" ];
   state s;

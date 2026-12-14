@@ -36,11 +36,12 @@ let gen_session =
     List.map2
       (fun action gap ->
         cycle := !cycle + gap;
-        { Session.cycle = !cycle; action })
+        { Session.cycle = Rk86_clock.of_int !cycle; action })
       actions gaps
   in
   let lines =
-    if stop then lines @ [ { Session.cycle = !cycle + 40_000; action = Stop } ] else lines
+    if stop then lines @ [ { Session.cycle = Rk86_clock.of_int (!cycle + 40_000); action = Stop } ]
+    else lines
   in
   let* policy = oneof_list [ "monitor"; "game" ] in
   return { Session.header = { header with policy }; lines }
@@ -55,12 +56,15 @@ let%expect_test "print" =
       Session.header = { header with image = String.make 64 'a'; rom = "<roms>" };
       lines =
         [
-          { cycle = 433_902; action = Keys { keys = -1L; modifiers = 0 } };
-          { cycle = 500_000; action = Keys { keys = 0x20L; modifiers = 3 } };
-          { cycle = 600_000; action = Reset };
-          { cycle = 700_000; action = Load { sha256 = String.make 64 'b'; entry = 0x100 } };
-          { cycle = 800_000; action = Checkpoint "after-load" };
-          { cycle = 900_000; action = Stop };
+          { cycle = Rk86_clock.of_int 433_902; action = Keys { keys = -1L; modifiers = 0 } };
+          { cycle = Rk86_clock.of_int 500_000; action = Keys { keys = 0x20L; modifiers = 3 } };
+          { cycle = Rk86_clock.of_int 600_000; action = Reset };
+          {
+            cycle = Rk86_clock.of_int 700_000;
+            action = Load { sha256 = String.make 64 'b'; entry = 0x100 };
+          };
+          { cycle = Rk86_clock.of_int 800_000; action = Checkpoint "after-load" };
+          { cycle = Rk86_clock.of_int 900_000; action = Stop };
         ];
     }
   in
@@ -196,6 +200,40 @@ let%expect_test "header" =
     the header is incomplete
     |}]
 
+(* the clocks of a log are exact up to the clock's range, and past it an error, never an exception *)
+let%expect_test "wide_clocks" =
+  let log lines =
+    String.concat "\n"
+      ([ Session.format; "image " ^ header.image; "rom r"; "policy monitor" ] @ lines @ [ "" ])
+  in
+  let text = log [ "2147483648 reset"; "4294967296 checkpoint w"; "9007199254740991 stop" ] in
+  (match Session.parse text with
+  | Ok s -> Printf.printf "reserialized: %b\n" (Session.print s = text)
+  | Error m -> print_endline m);
+  let refused line = Result.is_error (Session.parse (log [ line ])) in
+  (* 2^53 is past the range only where the clock is a float *)
+  let float = Rk86_clock.of_string "9007199254740992" = None in
+  List.iter
+    (fun line -> Printf.printf "%S as the clock allows: %b\n" line (refused line = float))
+    [ "9007199254740992 stop"; "9007199254740993 stop"; "9007199254740991 reset" ];
+  List.iter
+    (fun line -> Printf.printf "%S refused: %b\n" line (refused line))
+    [
+      "99999999999999999999 stop"; "4611686018427387903 reset"; "-1 stop"; "0x10 stop"; "1_000 stop";
+    ];
+  [%expect
+    {|
+    reserialized: true
+    "9007199254740992 stop" as the clock allows: true
+    "9007199254740993 stop" as the clock allows: true
+    "9007199254740991 reset" as the clock allows: true
+    "99999999999999999999 stop" refused: true
+    "4611686018427387903 reset" refused: true
+    "-1 stop" refused: true
+    "0x10 stop" refused: true
+    "1_000 stop" refused: true
+    |}]
+
 (* the images of a bundle *)
 
 let image n = String.make 100 (Char.chr n)
@@ -213,11 +251,11 @@ let session ~initial ~loads =
       List.mapi
         (fun k img ->
           {
-            Session.cycle = 100_000 * (k + 1);
+            Session.cycle = Rk86_clock.of_int (100_000 * (k + 1));
             action = Load { sha256 = Session.digest img; entry = 0 };
           })
         loads
-      @ [ { cycle = 100_000 * (List.length loads + 1); action = Stop } ];
+      @ [ { cycle = Rk86_clock.of_int (100_000 * (List.length loads + 1)); action = Stop } ];
   }
 
 let show = function Ok () -> print_endline "ok" | Error m -> print_endline m

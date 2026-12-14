@@ -115,11 +115,10 @@ rk86-oracle-test: build
 web-wasm:
 	local/scripts/web-wasm.sh
 
-# Call scripts: every operation of the native engine's C ABI recorded and replayed.
+# Call scripts: every operation of the engine's C ABI, the native library against the WebAssembly module
+# under Node.
 web-callscript: export RK86_OUT = $(RK86_ROOT)
-web-callscript: export TMPDIR = $(RK86_ROOT)/rk86/private/tmp
-web-callscript:
-	mkdir -p $(TMPDIR)
+web-callscript: web-wasm
 	local/scripts/web-callscript.sh
 
 # 8080EX1 on the emitted Verilog under Verilator: about half an hour of one core, so not part of ci.

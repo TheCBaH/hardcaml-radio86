@@ -1,19 +1,47 @@
 #!/bin/sh
-# The call scripts (local/rk86/engine/callscript): each recipe is recorded on the native engine and
-# replayed, with byte-identical results. The scripts, images and results are in the private tree.
-# usage: web-callscript.sh   (RK86_OUT and TMPDIR as make web-callscript sets them)
+# The call scripts (local/rk86/engine/callscript): each recipe is recorded on the native engine, then
+# replayed natively and by the WebAssembly build under Node (make web-wasm); every call must return the
+# same. The scripts, images, results and dumps are in the private tree.
+# usage: web-callscript.sh   (RK86_OUT as make web-callscript sets it)
 set -eu
 root=$(cd "$(dirname "$0")/../.." && pwd)
 cd "$root"
 dir=${RK86_OUT:?}/rk86/private/callscript
+# the native engine is built under TMPDIR, which must be in the private tree
+TMPDIR=$RK86_OUT/rk86/private/tmp
+export TMPDIR
 rm -rf "$dir"
-mkdir -p "$dir"
+mkdir -p "$dir/dump" "$TMPDIR"
 opam exec -- dune build local/rk86/engine/callscript/rk86_callscript.exe
 tool=$root/_build/default/local/rk86/engine/callscript/rk86_callscript.exe
+module=$root/_build/web/rk86.mjs
+driver=$root/local/web/wasm/callscript.mjs
+
+# fails with the first line where the builds differ, their results there and the bytes dumped
+same() { # recipe
+    cmp -s "$dir/$1.native" "$dir/$1.wasm" && return 0
+    line=$(diff "$dir/$1.native" "$dir/$1.wasm" | sed -n '1s/[acd,].*//p')
+    echo "web-callscript: $1: the builds differ at line $line; call, native, wasm:" >&2
+    for file in "$dir/$1.calls" "$dir/$1.native" "$dir/$1.wasm"; do
+        sed -n "${line}p" "$file" >&2
+    done
+    "$tool" replay --dump "$line" "$dir/dump" "$dir/$1.calls" > /dev/null
+    node "$driver" --dump "$line" "$dir/dump" "$module" "$dir/$1.calls" > /dev/null
+    exit 1
+}
 
 for recipe in $("$tool" recipes); do
     "$tool" record "$recipe" "$dir" > "$dir/$recipe.recorded"
     "$tool" replay "$dir/$recipe.calls" > "$dir/$recipe.native"
     cmp "$dir/$recipe.recorded" "$dir/$recipe.native"
+    node "$driver" "$module" "$dir/$recipe.calls" > "$dir/$recipe.wasm"
+    same "$recipe"
     echo "web-callscript: $recipe: $(wc -l < "$dir/$recipe.native") calls, identical"
 done
+
+# a wrong byte read from RAM must not pass, though every batch agrees
+node "$driver" --corrupt-read "$module" "$dir/boot.calls" > "$dir/boot.corrupt"
+if cmp -s "$dir/boot.native" "$dir/boot.corrupt"; then
+    echo "web-callscript: a corrupted read went unnoticed" >&2
+    exit 1
+fi

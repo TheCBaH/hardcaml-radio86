@@ -1,21 +1,24 @@
 open I8080_trace
 
+let at = Rk86_clock.of_int
+
 (* MVI A,2a / STA 2000 / HLT as the instruction model would report them from the pins. *)
 let cycle seq kind addr data first last : Bus.cycle =
+  let first = at first and last = at last in
   { epoch = 0; seq; kind; status = None; addr = Some addr; data; first; last; waits = 0 }
 
 let regs ?(a = 0) ?(pc = 0) () = Regs.of_ints ~a ~b:0 ~c:0 ~d:0 ~e:0 ~h:0 ~l:0 ~f:2 ~sp:0xfe00 ~pc
 
 let instr idx pc bytes accesses first last before after : Instr.t =
   {
-    idx;
+    idx = at idx;
     epoch = 0;
     pc = Some pc;
     bytes;
     expected_len = Some (List.length bytes);
     text = None;
-    first;
-    last;
+    first = at first;
+    last = at last;
     tstates = last - first + 1;
     accesses;
     before = Some before;
@@ -51,6 +54,8 @@ let setup =
     start_regs = None;
   }
 
+let times n = Some (Int64.mul (Rk86_clock.to_int64 n) 14L)
+
 let show (r : Lockstep.report) =
   Printf.printf "agree=%d halted=%b%s\n" r.compared r.halted
     (match r.divergence with
@@ -58,11 +63,11 @@ let show (r : Lockstep.report) =
     | Some d -> Format.asprintf "\n%a" Lockstep.pp_divergence d)
 
 let%expect_test "the fixture agrees with the model" =
-  show (Lockstep.run setup ~time_of:(fun n -> Some (Int64.of_int (n * 14))) (program ()));
+  show (Lockstep.run setup ~time_of:times (program ()));
   [%expect {| agree=3 halted=true |}]
 
 let%expect_test "a wrong register is the first divergence, with its T-states and times" =
-  show (Lockstep.run setup ~time_of:(fun n -> Some (Int64.of_int (n * 14))) (program ~a1:0x2b ()));
+  show (Lockstep.run setup ~time_of:times (program ~a1:0x2b ()));
   [%expect
     {|
     agree=0 halted=false

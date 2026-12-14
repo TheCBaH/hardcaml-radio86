@@ -2,13 +2,19 @@ module C = Hwfrp_sinks.Chrome_trace
 module J = Hwfrp_sinks.Json
 
 let hexo w = function None -> "~" | Some v -> Printf.sprintf "%0*x" w v
+let int = Rk86_clock.to_int
 let str kvs = List.map (fun (k, v) -> (k, J.Str v)) kvs
 
 let of_event = function
   | Events.Bus (Bus.Reset { epoch; at }) ->
       [
         C.Instant
-          { lane = "control"; name = "reset"; at; args = str [ ("epoch", string_of_int epoch) ] };
+          {
+            lane = "control";
+            name = "reset";
+            at = int at;
+            args = str [ ("epoch", string_of_int epoch) ];
+          };
       ]
   | Events.Bus (Bus.Done c) ->
       let name =
@@ -21,8 +27,8 @@ let of_event = function
           {
             lane = "bus";
             name;
-            start = c.first;
-            stop = c.last;
+            start = int c.first;
+            stop = int c.last;
             args = str [ ("waits", string_of_int c.waits); ("seq", string_of_int c.seq) ];
           };
       ]
@@ -32,13 +38,13 @@ let of_event = function
           {
             lane = "bus";
             name = Printf.sprintf "abandoned %s" (Bus.kind_name c.kind);
-            start = c.first;
-            stop = c.last;
+            start = int c.first;
+            stop = int c.last;
             args = str [ ("why", why) ];
           };
       ]
   | Events.Bus (Bus.Note { at; msg }) | Events.Instr (Instr.Note { at; msg }) ->
-      [ C.Instant { lane = "control"; name = "note"; at; args = str [ ("msg", msg) ] } ]
+      [ C.Instant { lane = "control"; name = "note"; at = int at; args = str [ ("msg", msg) ] } ]
   | Events.Bus (Bus.Start _) -> []
   | Events.Instr (Instr.Halt_evidence { first; samples }) ->
       [
@@ -46,12 +52,13 @@ let of_event = function
           {
             lane = "control";
             name = "halt cycle";
-            at = first;
+            at = int first;
             args =
               str
                 (List.map
                    (fun (n, a, pc) ->
-                     (Printf.sprintf "n%d" n, Printf.sprintf "a=%s pc=%s" (hexo 4 a) (hexo 4 pc)))
+                     ( "n" ^ Rk86_clock.to_string n,
+                       Printf.sprintf "a=%s pc=%s" (hexo 4 a) (hexo 4 pc) ))
                    samples);
           };
       ]
@@ -60,8 +67,8 @@ let of_event = function
         {
           lane = "instructions";
           name = Option.value i.text ~default:"?";
-          start = i.first;
-          stop = i.last;
+          start = int i.first;
+          stop = int i.last;
           args =
             str
               [
@@ -76,7 +83,7 @@ let of_event = function
           List.filter_map
             (fun n ->
               Option.map
-                (fun v -> C.Counter { name = "reg " ^ n; at = i.last; value = v })
+                (fun v -> C.Counter { name = "reg " ^ n; at = int i.last; value = v })
                 (Regs.get r n))
             Regs.names
       | None -> [])

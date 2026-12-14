@@ -7,11 +7,12 @@ val parse : string -> (Frame.t list, string) result
 
 type diff = string
 
-val compare_transfers : expected:Bus.cycle list -> actual:Bus.cycle list -> offset:int -> diff list
+val compare_transfers :
+  expected:Bus.cycle list -> actual:Bus.cycle list -> offset:Rk86_clock.t -> diff list
 (** Kind, first and last T-state (the actual ones minus [offset]), waits, and the address and data where
     both are known. *)
 
-val first_t1 : Events.t list -> int option
+val first_t1 : Events.t list -> Rk86_clock.t option
 (** The T-state of the first cycle start, for [offset]. *)
 
 val compare_pins : expected:Frame.t list -> actual:Frame.t list -> diff list

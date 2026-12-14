@@ -9,12 +9,12 @@ type setup = {
 type plant = No_plant | Ult | Aux | Carry
 
 type divergence = {
-  idx : int;
+  idx : Rk86_clock.t option;
   pc : int option;
   what : string;
   detail : string;
-  first : int;
-  last : int;
+  first : Rk86_clock.t;
+  last : Rk86_clock.t;
   time_first : int64 option;
   time_last : int64 option;
 }
@@ -51,9 +51,10 @@ let pp_access ppf = function
 let show_accesses l = String.concat "; " (List.map (Format.asprintf "%a" pp_access) l)
 
 let pp_divergence ppf d =
-  Format.fprintf ppf "instruction %d%s: %s: %s (T%d-%d%s)" d.idx
+  Format.fprintf ppf "instruction %s%s: %s: %s (T%s-%s%s)"
+    (Option.fold d.idx ~none:"-1" ~some:Rk86_clock.to_string)
     (match d.pc with Some p -> Printf.sprintf " at %04x" p | None -> "")
-    d.what d.detail d.first d.last
+    d.what d.detail (Rk86_clock.to_string d.first) (Rk86_clock.to_string d.last)
     (match (d.time_first, d.time_last) with
     | Some a, Some b -> Printf.sprintf ", waveform time %Ld-%Ld" a b
     | _ -> "")
@@ -161,7 +162,7 @@ module Model (V : Rivet_compute.VALUE with type t = int) (M : MEMORY) = struct
     let diverge (i : Instr.t) what detail =
       let d =
         {
-          idx = i.idx;
+          idx = Some i.idx;
           pc = i.pc;
           what;
           detail;
@@ -186,7 +187,7 @@ module Model (V : Rivet_compute.VALUE with type t = int) (M : MEMORY) = struct
       | Some note ->
           classified :=
             ( {
-                idx = i.idx;
+                idx = Some i.idx;
                 pc = i.pc;
                 what;
                 detail;
@@ -350,12 +351,12 @@ module Model (V : Rivet_compute.VALUE with type t = int) (M : MEMORY) = struct
     if not !started then (
       let d =
         {
-          idx = -1;
+          idx = None;
           pc = None;
           what = "capture";
           detail = Printf.sprintf "no observed instruction starts at %04x" setup.pc;
-          first = 0;
-          last = 0;
+          first = Rk86_clock.zero;
+          last = Rk86_clock.zero;
           time_first = None;
           time_last = None;
         }

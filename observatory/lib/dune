@@ -10,5 +10,6 @@
   jsont
   jsont.bytesrw
   i8080_core
+  hardcaml-radio86.rk86_clock
   rivet.i8080_sem
   rivet.compute))

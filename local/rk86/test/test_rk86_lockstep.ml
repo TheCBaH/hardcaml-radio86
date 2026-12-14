@@ -54,7 +54,8 @@ let%expect_test "boot_lockstep" =
   (match
      List.find_opt (fun (i : I8080_trace.Instr.t) -> i.pc = Some getc) (instructions capture)
    with
-  | Some i -> Printf.printf "the first fe63 compared: %b\n" (i.idx < r.lockstep.compared)
+  | Some i ->
+      Printf.printf "the first fe63 compared: %b\n" (Rk86_clock.to_int i.idx < r.lockstep.compared)
   | None -> print_endline "fe63 never fetched");
   let boot, pass = expected_writes () in
   let made = List.map (fun (a, d) -> Printf.sprintf "%04x %02x" a d) r.device_writes in

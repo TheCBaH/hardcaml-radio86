@@ -8,26 +8,30 @@ module Pipeline = I8080_core.Pipeline
 (* The master cycle of each T-state, as runs of equally spaced samples, newest first: a CPU tick that
    divides the master clock evenly takes one run however long the capture. *)
 module Ticks = struct
-  type run = { n : int; cycle : Clock.t; step : int; length : int; last : Clock.t }
-  type t = { count : int; runs : run list }
+  type run = { n : Clock.t; cycle : Clock.t; step : int; single : bool; last : Clock.t }
+  type t = { count : Clock.t; runs : run list }
 
-  let empty = { count = 0; runs = [] }
+  let empty = { count = Clock.zero; runs = [] }
+
+  (* two T-states further apart take a run each: a step is an int of 32 bits *)
+  let widest = 1 lsl 24
 
   let add t cycle =
     let runs =
       match t.runs with
-      | r :: rest when r.length = 1 ->
-          { r with step = Clock.diff cycle r.cycle; length = 2; last = cycle } :: rest
-      | r :: rest when Clock.diff cycle r.last = r.step ->
-          { r with length = r.length + 1; last = cycle } :: rest
-      | l -> { n = t.count; cycle; step = 0; length = 1; last = cycle } :: l
+      | r :: rest when r.single && Clock.O.(cycle <= Clock.add_int r.cycle widest) ->
+          { r with step = Clock.diff cycle r.cycle; single = false; last = cycle } :: rest
+      | r :: rest when (not r.single) && Clock.equal cycle (Clock.add_int r.last r.step) ->
+          { r with last = cycle } :: rest
+      | l -> { n = t.count; cycle; step = 0; single = true; last = cycle } :: l
     in
-    { count = t.count + 1; runs }
+    { count = Clock.add_int t.count 1; runs }
 
   let cycle t n =
-    if n < 0 || n >= t.count then invalid_arg (Printf.sprintf "Rk86 observe: no T-state %d" n);
-    let r = List.find (fun r -> r.n <= n) t.runs in
-    Clock.add r.cycle (Clock.mul_int (Clock.of_int (n - r.n)) r.step)
+    if Clock.O.(n >= t.count) then
+      invalid_arg (Printf.sprintf "Rk86 observe: no T-state %s" (Clock.to_string n));
+    let r = List.find (fun r -> Clock.O.(r.n <= n)) t.runs in
+    Clock.add r.cycle (Clock.mul_int (Clock.delta n r.n) r.step)
 end
 
 (* a CPU event at the master cycles of the T-states it names *)
@@ -313,7 +317,7 @@ let of_record (h : Samples.header) =
   fun (r : Samples.record) ->
     let f =
       {
-        Frame.n = 0;
+        Frame.n = Clock.zero;
         time = 0L;
         a = a r;
         dout = (if dout_en r <> 0 then Some (dout r) else None);

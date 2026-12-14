@@ -153,8 +153,8 @@ module Memory = struct
 
   type t = {
     mem : Rk_mem.t;
-    cycle_of : int -> Rk86_clock.t;  (** the master cycle of a T-state *)
-    release : int -> unit;  (** the T-states before this one are not asked for again *)
+    cycle_of : Rk86_clock.t -> Rk86_clock.t;  (** the master cycle of a T-state *)
+    release : Rk86_clock.t -> unit;  (** the T-states before this one are not asked for again *)
     src : source;  (** the records not yet taken *)
     mutable window : Commits.out list;  (** taken up to the end of the instruction, not applied *)
     mutable records : Commits.commit list;  (** the CPU's, of the instruction *)
@@ -285,12 +285,15 @@ let held ~hlda (i : Instr.t) ~model =
         | [] -> total
         | ((c : Cpu_bus.cycle), length) :: rest -> (
             let stop =
-              match rest with ((next : Cpu_bus.cycle), _) :: _ -> next.first | [] -> i.last + 1
+              match rest with
+              | ((next : Cpu_bus.cycle), _) :: _ -> next.first
+              | [] -> Rk86_clock.add_int i.last 1
             in
-            let over = stop - c.first - c.waits - length in
+            let span = Rk86_clock.diff stop c.first in
+            let over = span - c.waits - length in
             let high =
               List.length
-                (List.filter Fun.id (List.init (stop - c.first) (fun k -> hlda (c.first + k))))
+                (List.filter Fun.id (List.init span (fun k -> hlda (Rk86_clock.add_int c.first k))))
             in
             let before_hlda =
               match c.kind with
@@ -322,10 +325,10 @@ let joined (a : Lockstep.report) (b : Lockstep.report) =
   }
 
 type frames = {
-  cycle : int -> Rk86_clock.t;  (** the master cycle of a T-state *)
-  hlda : int -> bool;
-  time : int -> int64 option;  (** the waveform time of a T-state *)
-  release : int -> unit;  (** the T-states before this one are not asked for again *)
+  cycle : Rk86_clock.t -> Rk86_clock.t;  (** the master cycle of a T-state *)
+  hlda : Rk86_clock.t -> bool;
+  time : Rk86_clock.t -> int64 option;  (** the waveform time of a T-state *)
+  release : Rk86_clock.t -> unit;  (** the T-states before this one are not asked for again *)
 }
 
 let run_events ?plant ?(all = false) ~rom ?(ram = "") ~frames events =
@@ -429,25 +432,28 @@ let run_events ?plant ?(all = false) ~rom ?(ram = "") ~frames events =
 let run ?plant ?all ~rom ?ram (capture : Observe.capture) =
   let frames = Array.of_list capture.frames in
   let frame n =
-    if n < 0 || n >= Array.length frames then invalid_arg "Lockstep_rk86: no such T-state"
-    else frames.(n)
+    let n = Rk86_clock.to_int n in
+    if n >= Array.length frames then invalid_arg "Lockstep_rk86: no such T-state" else frames.(n)
   in
   run_events ?plant ?all ~rom ?ram
     ~frames:
       {
         cycle = (fun n -> fst (frame n));
         hlda = (fun n -> (snd (frame n)).Frame.hlda = Some true);
-        time = (fun n -> if n < Array.length frames then Some (snd frames.(n)).Frame.time else None);
+        time =
+          (fun n ->
+            let n = Rk86_clock.to_int n in
+            if n < Array.length frames then Some (snd frames.(n)).Frame.time else None);
         release = ignore;
       }
     (List.to_seq capture.events)
 
 let run_trace ?plant ?all ~rom ?ram binding trace =
-  let table = Hashtbl.create 256 and order = Queue.create () and count = ref 0 in
+  let table = Hashtbl.create 256 and order = Queue.create () and count = ref Rk86_clock.zero in
   let on_frame ~cycle f =
     Hashtbl.replace table !count (cycle, f);
     Queue.add !count order;
-    incr count
+    count := Rk86_clock.add_int !count 1
   in
   let frame n =
     match Hashtbl.find_opt table n with
@@ -455,7 +461,7 @@ let run_trace ?plant ?all ~rom ?ram binding trace =
     | None -> invalid_arg "Lockstep_rk86: T-state outside the window"
   in
   let release n =
-    while match Queue.peek_opt order with Some k -> k < n | None -> false do
+    while match Queue.peek_opt order with Some k -> Rk86_clock.O.(k < n) | None -> false do
       Hashtbl.remove table (Queue.take order)
     done
   in

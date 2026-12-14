@@ -1,12 +1,14 @@
+module Clock = Rk86_clock
+
 type t = {
-  idx : int;
+  idx : Clock.t;
   epoch : int;
   pc : int option;
   bytes : int list;
   expected_len : int option;
   text : string option;
-  first : int;
-  last : int;
+  first : Clock.t;
+  last : Clock.t;
   tstates : int;
   accesses : Bus.cycle list;
   before : Regs.t option;
@@ -17,35 +19,38 @@ type t = {
 
 type out =
   | Instruction of t
-  | Halt_evidence of { first : int; samples : (int * int option * int option) list }
-  | Note of { at : int; msg : string }
+  | Halt_evidence of { first : Clock.t; samples : (Clock.t * int option * int option) list }
+  | Note of { at : Clock.t; msg : string }
 
 type open_instr = {
   o_pc : int option;
   o_epoch : int;
-  o_first : int;
+  o_first : Clock.t;
   mutable o_bytes : int list;  (** Reversed. *)
   mutable o_len : int option;
   mutable o_acc : Bus.cycle list;  (** Reversed. *)
   mutable o_before : Regs.t option;
-  mutable o_last : int;
+  mutable o_last : Clock.t;
   mutable o_bad : string;  (** Non-empty: the instruction cannot be complete. *)
   mutable o_snapped : bool;  (** [o_before] has been read. *)
 }
 
-type halt_window = { h_first : int; mutable h_samples : (int * int option * int option) list }
+type halt_window = {
+  h_first : Clock.t;
+  mutable h_samples : (Clock.t * int option * int option) list;
+}
 
 type state = {
   rule : Snapshot.t;
-  idx : int;
+  idx : Clock.t;
   cur : open_instr option;
-  pending : (open_instr * int) option;
+  pending : (open_instr * Clock.t) option;
       (** The previous instruction, closed when the next fetch's registers are read, with its index. *)
   halt : halt_window option;
-  recent : (int * int option * int option) list;  (** The last few samples, newest first. *)
+  recent : (Clock.t * int option * int option) list;  (** The last few samples, newest first. *)
 }
 
-let init rule = { rule; idx = 0; cur = None; pending = None; halt = None; recent = [] }
+let init rule = { rule; idx = Clock.zero; cur = None; pending = None; halt = None; recent = [] }
 
 let describe bytes ~origin =
   match bytes with
@@ -83,7 +88,7 @@ let close idx o ~after ~complete ~why =
     text;
     first = o.o_first;
     last = o.o_last;
-    tstates = o.o_last - o.o_first + 1;
+    tstates = Clock.diff o.o_last o.o_first + 1;
     accesses = List.rev o.o_acc;
     before = o.o_before;
     after = (if complete then after else None);
@@ -115,7 +120,7 @@ let step st (f : Frame.t) (outs : Bus.out list) =
     Option.iter
       (fun o ->
         emit (Instruction (close !idx o ~after ~complete ~why));
-        incr idx)
+        idx := Clock.add_int !idx 1)
       !cur;
     cur := None
   in
@@ -156,17 +161,17 @@ let step st (f : Frame.t) (outs : Bus.out list) =
           close_pending ~after:None ~why:"the next fetch did not finish";
           (match !cur with
           | Some prev ->
-              prev.o_last <- at - 1;
+              prev.o_last <- Clock.add_int at (-1);
               if st.rule = Snapshot.Fetch_t1 then begin
                 (* too early on vm80a (see Snapshot); kept to show it *)
                 let snap = snapshot ~addr ~advanced:false in
                 emit (Instruction (close !idx prev ~after:snap ~complete:true ~why:""));
-                incr idx;
+                idx := Clock.add_int !idx 1;
                 cur := None
               end
               else begin
                 pending := Some (prev, !idx);
-                incr idx;
+                idx := Clock.add_int !idx 1;
                 cur := None
               end
           | None -> ());
@@ -229,8 +234,8 @@ let step st (f : Frame.t) (outs : Bus.out list) =
               o.o_acc <- cycle :: o.o_acc;
               if o.o_bad = "" then
                 o.o_bad <-
-                  Printf.sprintf "%s cycle at T-state %d abandoned: %s" (Bus.kind_name cycle.kind)
-                    cycle.first why
+                  Printf.sprintf "%s cycle at T-state %s abandoned: %s" (Bus.kind_name cycle.kind)
+                    (Clock.to_string cycle.first) why
           | None -> ()))
     outs;
   let sample = (f.n, f.a, Option.bind f.regs (fun r -> r.Frame.pc)) in
@@ -250,8 +255,8 @@ let finish st (outs : Bus.out list) =
               o.o_acc <- cycle :: o.o_acc;
               if o.o_bad = "" then
                 o.o_bad <-
-                  Printf.sprintf "%s cycle at T-state %d abandoned: %s" (Bus.kind_name cycle.kind)
-                    cycle.first why
+                  Printf.sprintf "%s cycle at T-state %s abandoned: %s" (Bus.kind_name cycle.kind)
+                    (Clock.to_string cycle.first) why
           | _ -> ())
         outs)
     st.cur;

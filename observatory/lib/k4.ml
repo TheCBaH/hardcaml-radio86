@@ -28,7 +28,7 @@ let parse text =
           match toks with
           | [ n; a; dout; din; sync; dbin; wr_n; wait; hlda; inte; ready; hold; int_; reset ] -> (
               let r =
-                let* n = Option.to_result ~none:"bad n" (int_of_string_opt n) in
+                let* n = Option.to_result ~none:"bad n" (Rk86_clock.of_string n) in
                 let* a = hex_cell 4 a in
                 let* dout = hex_cell 2 dout in
                 let* din = hex_cell 2 din in
@@ -45,7 +45,7 @@ let parse text =
                 Ok
                   {
                     Frame.n;
-                    time = Int64.of_int n;
+                    time = Rk86_clock.to_int64 n;
                     a;
                     dout;
                     din;
@@ -82,11 +82,12 @@ let compare_transfers ~expected ~actual ~offset =
       match List.nth_opt actual i with
       | None -> ()
       | Some (a : Bus.cycle) ->
-          let a_first = a.first - offset and a_last = a.last - offset in
+          let a_first = Rk86_clock.diff a.first offset and a_last = Rk86_clock.diff a.last offset in
           if e.kind <> a.kind then
             add "transfer %d: kind %s, observed %s" i (Bus.kind_name e.kind) (Bus.kind_name a.kind);
-          if e.first <> a_first || e.last <> a_last then
-            add "transfer %d: T%d-%d, observed T%d-%d" i e.first e.last a_first a_last;
+          let e_first = Rk86_clock.to_int e.first and e_last = Rk86_clock.to_int e.last in
+          if e_first <> a_first || e_last <> a_last then
+            add "transfer %d: T%d-%d, observed T%d-%d" i e_first e_last a_first a_last;
           if e.waits <> a.waits then add "transfer %d: %d waits, observed %d" i e.waits a.waits;
           let cmp name x y =
             match (x, y) with
@@ -115,10 +116,11 @@ let compare_pins ~(expected : Frame.t list) ~(actual : Frame.t list) =
   let rec go e a =
     match (e, a) with
     | (e : Frame.t) :: er, (a : Frame.t) :: ar ->
+        let n = Rk86_clock.to_string e.n in
         let cmp name x y =
           match (x, y) with
-          | Some x, Some y when x <> y -> add "n=%d %s: expected %x, got %x" e.n name x y
-          | Some x, None -> add "n=%d %s: expected %x, got an unknown value" e.n name x
+          | Some x, Some y when x <> y -> add "n=%s %s: expected %x, got %x" n name x y
+          | Some x, None -> add "n=%s %s: expected %x, got an unknown value" n name x
           | _ -> ()
         in
         let cmpb name x y = cmp name (Option.map Bool.to_int x) (Option.map Bool.to_int y) in

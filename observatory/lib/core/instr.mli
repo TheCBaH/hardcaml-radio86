@@ -4,14 +4,14 @@
     never in the middle of the next fetch's work. *)
 
 type t = {
-  idx : int;
+  idx : Rk86_clock.t;
   epoch : int;
   pc : int option;  (** The address of the opcode fetch. *)
   bytes : int list;  (** The opcode and operand bytes as fetched. *)
   expected_len : int option;  (** From Rivet's descriptor table. *)
   text : string option;  (** Rivet's canonical text; [None] when the bytes are incomplete. *)
-  first : int;
-  last : int;
+  first : Rk86_clock.t;
+  last : Rk86_clock.t;
       (** The T-state before the next instruction's [T1] (internal T-states included), or the first [WAIT]
           sample for [HLT]; the last transfer's T-state when no next instruction began. *)
   tstates : int;
@@ -24,10 +24,13 @@ type t = {
 
 type out =
   | Instruction of t
-  | Halt_evidence of { first : int; samples : (int * int option * int option) list }
+  | Halt_evidence of {
+      first : Rk86_clock.t;
+      samples : (Rk86_clock.t * int option * int option) list;
+    }
       (** The samples around the halt cycle (the five before it, which include the [HLT] fetch, and the cycle
           itself): T-state, [A] pin and the internal [PC]. Evidence only. *)
-  | Note of { at : int; msg : string }
+  | Note of { at : Rk86_clock.t; msg : string }
 
 type state
 

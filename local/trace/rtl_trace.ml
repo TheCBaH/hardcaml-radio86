@@ -10,7 +10,7 @@ let frames (r : I8080_rtl.Harness.result) =
       else
         Some
           {
-            Frame.n = s.n - r.pre_sync;
+            Frame.n = Rk86_clock.of_int (s.n - r.pre_sync);
             time = Int64.of_int s.n;
             a = i s.a;
             dout = s.dout;

@@ -1,3 +1,5 @@
+module Clock = Rk86_clock
+
 type kind =
   | Fetch
   | Mem_read
@@ -43,24 +45,24 @@ type cycle = {
   status : int option;
   addr : int option;
   data : int option;
-  first : int;
-  last : int;
+  first : Clock.t;
+  last : Clock.t;
   waits : int;
 }
 
 type out =
-  | Reset of { epoch : int; at : int }
+  | Reset of { epoch : int; at : Clock.t }
   | Start of {
       epoch : int;
       seq : int;
       kind : kind;
       status : int option;
       addr : int option;
-      at : int;
+      at : Clock.t;
     }
   | Done of cycle
   | Abandoned of { cycle : cycle; why : string }
-  | Note of { at : int; msg : string }
+  | Note of { at : Clock.t; msg : string }
 
 type open_cycle = {
   c : cycle;
@@ -68,7 +70,7 @@ type open_cycle = {
   mutable dbin_seen : bool;
   mutable wr_seen : bool;
   mutable wdata : int option;
-  mutable wlast : int;
+  mutable wlast : Clock.t;
   mutable closed : bool;
   mutable waits : int;
 }

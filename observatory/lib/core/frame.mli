@@ -26,7 +26,7 @@ type regs = {
 }
 
 type t = {
-  n : int;  (** The T-state number: 0 at the first sample of the capture. *)
+  n : Rk86_clock.t;  (** The T-state number: 0 at the first sample of the capture. *)
   time : int64;  (** Trace timestamp, in the units of the trace; 0 for a trace without time. *)
   a : int option;
   dout : int option;

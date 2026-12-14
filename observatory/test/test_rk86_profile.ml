@@ -108,7 +108,7 @@ let coordinates rows =
           in
           (match before with
           | Some (cycle, n) ->
-              Printf.printf "T-state %d sampled at @%s, commit %d later: " n
+              Printf.printf "T-state %s sampled at @%s, commit %d later: " (Rk86_clock.to_string n)
                 (Rk86_clock.to_string cycle) (Rk86_clock.diff c.cycle cycle)
           | None -> print_string "before the first T-state: ");
           print e
@@ -274,8 +274,8 @@ let%expect_test "uneven_ticks" =
     (function
       | Events.Cpu { first = Some first; cycle; ev = I8080_trace.Events.Bus (Done c) } ->
           let cycle = Rk86_clock.to_int cycle and first = Rk86_clock.to_int first in
-          Printf.printf "T%d-%d @%d-%d %b\n" c.first c.last first cycle
-            (first = at c.first && cycle = at c.last)
+          let t1 = Rk86_clock.to_int c.first and t2 = Rk86_clock.to_int c.last in
+          Printf.printf "T%d-%d @%d-%d %b\n" t1 t2 first cycle (first = at t1 && cycle = at t2)
       | _ -> ())
     r.events;
   [%expect

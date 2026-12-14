@@ -1,6 +1,8 @@
-type t = { bus : Bus.t; instr : Instr.state; count : int; first_t1 : int option }
+module Clock = Rk86_clock
 
-let init rule = { bus = Bus.init; instr = Instr.init rule; count = 0; first_t1 = None }
+type t = { bus : Bus.t; instr : Instr.state; count : Clock.t; first_t1 : Clock.t option }
+
+let init rule = { bus = Bus.init; instr = Instr.init rule; count = Clock.zero; first_t1 = None }
 
 let step t (f : Frame.t) =
   let bus, bouts = Bus.step t.bus f in
@@ -10,7 +12,7 @@ let step t (f : Frame.t) =
     | Some _ as x -> x
     | None -> List.find_map (function Bus.Start { at; _ } -> Some at | _ -> None) bouts
   in
-  ( { bus; instr; count = t.count + 1; first_t1 },
+  ( { bus; instr; count = Clock.add_int t.count 1; first_t1 },
     List.map (fun o -> Events.Bus o) bouts @ List.map (fun o -> Events.Instr o) iouts )
 
 let finish t =

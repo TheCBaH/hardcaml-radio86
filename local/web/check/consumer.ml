@@ -144,4 +144,5 @@ let run () =
     (fun (l : Session.line) -> Printf.printf "@%s %s\n" (Clock.to_string l.cycle) (action l.action))
     (Bundle.session bundle).lines;
   check "the bundled image" (Bundle.resolve bundle ~sha256 = image);
-  Loop.close loop
+  Loop.close loop;
+  Fixtures.run ()

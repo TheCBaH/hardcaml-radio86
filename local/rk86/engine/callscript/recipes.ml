@@ -1,5 +1,6 @@
 (* The sessions the call scripts are recorded from: the calls run on the native engine, so that
    every action has the clock the engine is at. *)
+module Clock = Rk86_clock
 module Fixture = Rk86_engine_fixture.Fixture
 module Samples = Rk86_observe.Samples
 module Watch = Rk86_observe.Observe.Watch
@@ -132,6 +133,45 @@ let oversized s =
   run s 1_000;
   s.exec Close
 
+(* the counter moved to just under a clock at which an int of 32 bits wraps, then keys and runs on each
+   side of it, and a reset and a load whose releases are past it *)
+let seeded boundary s =
+  let seed before = s.exec (Seed (Clock.of_int64 (Int64.sub boundary (Int64.of_int before)))) in
+  let booted () =
+    create s;
+    run s 4_000_000
+  in
+  booted ();
+  seed 3;
+  keys s (Fixture.key "A");
+  run s 2;
+  keys s 0L;
+  run s 1;
+  keys s (Fixture.key "space");
+  run s 1;
+  keys s 0L;
+  run ~stop:3 s 1_000_000;
+  run s 1_000_000;
+  screen s;
+  s.exec Close;
+  booted ();
+  seed 2;
+  reset s;
+  times 8 (fun () -> run s 1);
+  run s 100_000;
+  screen s;
+  s.exec Close;
+  booted ();
+  stage s Fixture.program;
+  seed 100;
+  load s 0;
+  run s 99;
+  run s 2;
+  run s 40_000;
+  ram s 0 64;
+  run s 1_000_000;
+  s.exec Close
+
 (* what the engine alone is timed on *)
 let bench s =
   create s;
@@ -150,5 +190,7 @@ let all =
       ("chord", chord);
       ("one_clock", one_clock);
       ("oversized", oversized);
+      ("seed31", seeded 0x8000_0000L);
+      ("seed32", seeded 0x1_0000_0000L);
       ("bench", bench);
     ]

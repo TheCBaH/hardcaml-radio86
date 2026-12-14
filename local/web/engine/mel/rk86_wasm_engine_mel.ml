@@ -15,6 +15,7 @@ module Shim = struct
   external run : shim -> handle -> int -> int -> string = "run" [@@mel.send]
   external cycle : shim -> handle -> float = "cycle" [@@mel.send]
   external ram : shim -> handle -> int -> int = "ram" [@@mel.send]
+  external seed : shim -> handle -> float -> int = "seed" [@@mel.send]
   external close : shim -> handle -> unit = "close" [@@mel.send]
 
   let roles () = roles shim
@@ -26,6 +27,7 @@ module Shim = struct
   let run h ~clocks ~stop = run shim h clocks stop
   let cycle h = cycle shim h
   let ram h address = ram shim h address
+  let seed h ~cycle = seed shim h cycle
   let close h = close shim h
 end
 

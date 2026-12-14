@@ -86,6 +86,11 @@ export function rk86Engine(M) {
             const length = Number(M._rk86_run(h, toBigInt(clocks), stop));
             return getString(M._rk86_batch(h), length);
         },
+        // of a test build
+        seed(h, cycle) {
+            if (!M._rk86_test_set_cycle) throw new Error('rk86: not a test build');
+            return M._rk86_test_set_cycle(h, toBigInt(cycle));
+        },
         cycle(h) {
             return toNumber(M._rk86_cycle(h));
         },

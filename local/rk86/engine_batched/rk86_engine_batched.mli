@@ -20,20 +20,31 @@ module Abi : sig
     cycle : unit ptr -> int64;
     ram : unit ptr -> int -> int;
     close : unit ptr -> unit;
+    set_cycle : (unit ptr -> int64 -> int) option;  (** of a test build *)
   }
 
-  val load : cache:bool -> t
+  val load : cache:bool -> test:bool -> t
   (** Builds the library, or takes the kept one, and binds it. The compiler's output is on stdout
       and stderr. *)
 end
 
-type options = { cache : bool  (** Whether to keep the library for the next run. *) }
+type options = {
+  cache : bool;  (** Whether to keep the library for the next run. *)
+  test : bool;  (** A library with [rk86_test_set_cycle], for {!Make.seed}. *)
+}
 
 val default : options
 
 module Make (_ : sig
   val options : options
-end) : Rk86_engine.Engine.S
+end) : sig
+  include Rk86_engine.Engine.S
+
+  val seed : t -> Rk86_clock.t -> unit
+  (** Moves the engine to a later clock without stepping the machine; the next batch carries the
+      jump. Raises [Invalid_argument] inside a RESET window, for a clock that has passed or without
+      a test build. *)
+end
 
 include Rk86_engine.Engine.S
 (** With {!default}. *)

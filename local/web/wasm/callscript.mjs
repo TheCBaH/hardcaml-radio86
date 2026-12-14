@@ -131,6 +131,11 @@ const operations = {
         }
         return [`ram ${bytes.length} ${sha256(bytes)}`, bytes];
     },
+    seed(cycle) {
+        const h = live();
+        M._rk86_test_set_cycle(h, BigInt(cycle));
+        return [`seed ${M._rk86_cycle(h)}`];
+    },
     close() {
         M._rk86_close(live());
         engine = 0;

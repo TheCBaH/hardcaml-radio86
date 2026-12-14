@@ -407,6 +407,17 @@ const uint8_t* rk86_batch(void* h) { return static_cast<Engine*>(h)->out.data();
 
 int64_t rk86_cycle(void* h) { return static_cast<Engine*>(h)->cycle; }
 
+#ifdef RK86_TEST
+// Moves the counter forward without stepping the model; the next batch carries the jump in its first
+// delta. -1 inside a RESET window, with actions queued or for a clock that has passed.
+int rk86_test_set_cycle(void* h, int64_t cycle) {
+    auto* e = static_cast<Engine*>(h);
+    if (e->windowed || !e->actions.empty() || cycle < static_cast<int64_t>(e->cycle)) return -1;
+    e->cycle = cycle;
+    return 0;
+}
+#endif
+
 int rk86_ram(void* h, unsigned address) {
     auto* e = static_cast<Engine*>(h);
     return address < ram_words ? e->top.rootp->RK86_JOIN(rk86_top__DOT__, RK86_RAM)[address] : -1;

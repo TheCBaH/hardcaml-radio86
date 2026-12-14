@@ -22,7 +22,7 @@ let build backend work =
         end))
     | "batched" ->
         (module Rk86_engine_batched.Make (struct
-          let options = { Rk86_engine_batched.cache = false }
+          let options = { Rk86_engine_batched.default with cache = false }
         end))
     | "verilator" ->
         (module Rk86_engine_verilator.Make (struct

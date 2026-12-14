@@ -16,6 +16,7 @@ module type Shim = sig
   val run : handle -> clocks:int -> stop:int -> string
   val cycle : handle -> float
   val ram : handle -> int -> int
+  val seed : handle -> cycle:float -> int
   val close : handle -> unit
 end
 
@@ -26,7 +27,13 @@ let clock n = Clock.of_int64 (Int64.of_float n)
 let roles_text roles =
   String.concat "," (List.map (fun (name, width) -> Printf.sprintf "%s:%d" name width) roles)
 
-module Make (S : Shim) : Engine.S = struct
+module type S = sig
+  include Engine.S
+
+  val seed : t -> Clock.t -> unit
+end
+
+module Make (S : Shim) : S = struct
   type t = {
     h : S.handle;
     header : Samples.header;
@@ -86,6 +93,10 @@ module Make (S : Shim) : Engine.S = struct
     batch
 
   let cycle t = t.cycle
+
+  let seed t cycle =
+    if S.seed t.h ~cycle:(number cycle) <> 0 then invalid_arg "Rk86_wasm_engine.seed";
+    t.cycle <- cycle
 
   let ram t =
     Some

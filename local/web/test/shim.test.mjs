@@ -1,5 +1,6 @@
 // The shim over the built module (make web-wasm), against the module's own exports.
-// usage: RK86_MODULE=_build/web/rk86.mjs node --test local/web/test/shim.test.mjs
+// usage: RK86_MODULE=_build/web/rk86.mjs RK86_TEST_MODULE=_build/web/rk86-test.mjs \
+//        node --test local/web/test/shim.test.mjs
 import assert from 'node:assert/strict';
 import { resolve } from 'node:path';
 import { test } from 'node:test';
@@ -7,7 +8,9 @@ import { pathToFileURL } from 'node:url';
 
 import { rk86Engine } from '../wasm/rk86_engine.mjs';
 
-const createRk86 = (await import(pathToFileURL(resolve(process.env.RK86_MODULE)))).default;
+const factory = async (path) => (await import(pathToFileURL(resolve(path)))).default;
+const createRk86 = await factory(process.env.RK86_MODULE);
+const createTestRk86 = await factory(process.env.RK86_TEST_MODULE);
 const zeros = '\0'.repeat(0x8000);
 
 const load = async () => {
@@ -97,5 +100,26 @@ test('what the shim refuses', async () => {
     assert.throws(() => rk86.run(h, 2 ** 53, 0), RangeError);
     assert.throws(() => rk86.reset(h, -1), RangeError);
     assert.throws(() => rk86.keys(h, 0.5, 0, 0, 0), RangeError);
+    rk86.close(h);
+});
+
+test('the clock of a test build moves forward', async () => {
+    const rk86 = rk86Engine(await createTestRk86());
+    const h = console_(rk86);
+    // under the cold boot's RESET
+    assert.equal(rk86.seed(h, 100), -1);
+    rk86.run(h, 1000, 0);
+    assert.equal(rk86.seed(h, 999), -1);
+    assert.equal(rk86.seed(h, 2 ** 32), 0);
+    assert.equal(rk86.cycle(h), 2 ** 32);
+    rk86.run(h, 1000, 0);
+    assert.equal(rk86.cycle(h), 2 ** 32 + 1000);
+    rk86.close(h);
+});
+
+test('the site build cannot move it', async () => {
+    const { rk86 } = await load();
+    const h = console_(rk86);
+    assert.throws(() => rk86.seed(h, 100), /not a test build/);
     rk86.close(h);
 });

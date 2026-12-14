@@ -6,7 +6,8 @@ module Private = Rk86_engine.Private
 
 let lib =
   lazy
-    (Private.with_captured_output ~log:(Private.log "callscript") (fun () -> Abi.load ~cache:true))
+    (Private.with_captured_output ~log:(Private.log "callscript") (fun () ->
+         Abi.load ~cache:true ~test:true))
 
 let run_clocks = ref 0
 let run_seconds = ref 0.
@@ -51,6 +52,7 @@ module Native = struct
     string_from_ptr (lib.batch h) ~length
 
   let ram h address = (lib ()).ram h address
+  let seed h ~cycle = ignore (Option.get (lib ()).set_cycle h (Clock.to_int64 cycle))
   let close h = (lib ()).close h
 end
 

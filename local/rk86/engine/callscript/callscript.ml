@@ -7,6 +7,7 @@ type op =
   | Action of { cycle : Clock.t; kind : int; a : int64; b : int64 }
   | Run of { clocks : int; stop : int }
   | Ram of { addr : int; len : int }
+  | Seed of Clock.t
   | Close
 
 let numbers l = String.concat "," (List.map string_of_int l)
@@ -22,6 +23,7 @@ let print = function
       Printf.sprintf "action %s %d %Ld %Ld" (Clock.to_string cycle) kind a b
   | Run { clocks; stop } -> Printf.sprintf "run %d %d" clocks stop
   | Ram { addr; len } -> Printf.sprintf "ram %d %d" addr len
+  | Seed c -> "seed " ^ Clock.to_string c
   | Close -> "close"
 
 exception Bad of string
@@ -85,6 +87,7 @@ let op_of_words = function
       Action { cycle = clock cycle; kind = number kind; a = int64 a; b = int64 b }
   | [ "run"; clocks; stop ] -> Run { clocks = length clocks; stop = number stop }
   | [ "ram"; addr; len ] -> Ram { addr = number addr; len = number len }
+  | [ "seed"; c ] -> Seed (clock c)
   | [ "close" ] -> Close
   | w -> bad "unknown operation %S" (String.concat " " w)
 
@@ -110,6 +113,7 @@ module type Abi = sig
   val run : engine -> clocks:int -> stop:int -> string
   val cycle : engine -> Clock.t
   val ram : engine -> int -> int
+  val seed : engine -> cycle:Clock.t -> unit
   val close : engine -> unit
 end
 
@@ -168,6 +172,10 @@ module Make (A : Abi) = struct
         in
         go 0;
         digested "ram" (Buffer.length b) (Buffer.contents b) ""
+    | Seed cycle ->
+        let e = engine t in
+        A.seed e ~cycle;
+        plain ("seed " ^ Clock.to_string (A.cycle e))
     | Close ->
         A.close (engine t);
         t.engine <- None;
@@ -179,7 +187,13 @@ module Make (A : Abi) = struct
     r
 end
 
-module Adapter (E : Rk86_session.Engine.S) = struct
+module type Seeded = sig
+  include Rk86_session.Engine.S
+
+  val seed : t -> Clock.t -> unit
+end
+
+module Adapter (E : Seeded) = struct
   module Session = Rk86_session.Session
 
   type t = {
@@ -214,6 +228,7 @@ module Adapter (E : Rk86_session.Engine.S) = struct
         let images ~sha256 = List.assoc sha256 t.staged in
         let e = E.create ~tier ~watch ~images ~image:(contents t image) () in
         t.engine <- Some e;
+        t.staged <- [];
         let header = E.header_bytes e in
         { line = "create " ^ I8080_core.Sha256.hex header; bytes = header }
     | Stage { sha256; image } ->
@@ -250,6 +265,10 @@ module Adapter (E : Rk86_session.Engine.S) = struct
         let len = max 0 (min len (Rk86_spec.Ram.words - addr)) in
         let bytes = String.init len (fun i -> Char.chr (read (addr + i))) in
         digested "ram" len bytes ""
+    | Seed cycle ->
+        let e = engine t in
+        E.seed e cycle;
+        { line = "seed " ^ Clock.to_string (E.cycle e); bytes = "" }
     | Close ->
         E.close (engine t);
         t.engine <- None;

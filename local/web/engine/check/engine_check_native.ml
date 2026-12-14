@@ -3,6 +3,10 @@ module Env = struct
   let read file = In_channel.with_open_bin file In_channel.input_all
 end
 
-module Check = Rk86_engine_check.Make (Rk86_engine_batched) (Env)
+module Engine = Rk86_engine_batched.Make (struct
+  let options = { Rk86_engine_batched.default with test = true }
+end)
+
+module Check = Rk86_engine_check.Make (Engine) (Env)
 
 let () = Check.main ()

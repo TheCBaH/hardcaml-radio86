@@ -14,6 +14,7 @@ type op =
   | Action of { cycle : Rk86_clock.t; kind : int; a : int64; b : int64 }
   | Run of { clocks : int; stop : int }
   | Ram of { addr : int; len : int }
+  | Seed of Rk86_clock.t  (** Of a test build of the engine. *)
   | Close
 
 val print : op -> string
@@ -35,6 +36,7 @@ module type Abi = sig
   val run : engine -> clocks:int -> stop:int -> string
   val cycle : engine -> Rk86_clock.t
   val ram : engine -> int -> int
+  val seed : engine -> cycle:Rk86_clock.t -> unit
   val close : engine -> unit
 end
 
@@ -61,7 +63,14 @@ end
 
 (** The same script over an engine's own interface, to compare its adapters. Lines hold what the
     interface gives: no role names, stage indices or return codes. *)
-module Adapter (E : Rk86_session.Engine.S) : sig
+module type Seeded = sig
+  include Rk86_session.Engine.S
+
+  val seed : t -> Rk86_clock.t -> unit
+  (** Moves a test build to a later clock without stepping the machine. *)
+end
+
+module Adapter (E : Seeded) : sig
   type t
 
   val create : images:(string -> string) -> t

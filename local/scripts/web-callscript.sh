@@ -14,8 +14,16 @@ rm -rf "$dir"
 mkdir -p "$dir/dump" "$TMPDIR"
 opam exec -- dune build local/rk86/engine/callscript/rk86_callscript.exe
 tool=$root/_build/default/local/rk86/engine/callscript/rk86_callscript.exe
-module=$root/_build/web/rk86.mjs
 driver=$root/local/web/wasm/callscript.mjs
+
+# the recipes that move the clock run on the test build
+module_of() { # script
+    if grep -q '^seed ' "$1"; then
+        echo "$root/_build/web/rk86-test.mjs"
+    else
+        echo "$root/_build/web/rk86.mjs"
+    fi
+}
 
 # fails with the first line where the builds differ, their results there and the bytes dumped
 same() { # recipe
@@ -26,7 +34,7 @@ same() { # recipe
         sed -n "${line}p" "$file" >&2
     done
     "$tool" replay --dump "$line" "$dir/dump" "$dir/$1.calls" > /dev/null
-    node "$driver" --dump "$line" "$dir/dump" "$module" "$dir/$1.calls" > /dev/null
+    node "$driver" --dump "$line" "$dir/dump" "$(module_of "$dir/$1.calls")" "$dir/$1.calls" > /dev/null
     exit 1
 }
 
@@ -34,17 +42,17 @@ for recipe in $("$tool" recipes); do
     "$tool" record "$recipe" "$dir" > "$dir/$recipe.recorded"
     "$tool" replay "$dir/$recipe.calls" > "$dir/$recipe.native"
     cmp "$dir/$recipe.recorded" "$dir/$recipe.native"
-    node "$driver" "$module" "$dir/$recipe.calls" > "$dir/$recipe.wasm"
+    node "$driver" "$(module_of "$dir/$recipe.calls")" "$dir/$recipe.calls" > "$dir/$recipe.wasm"
     same "$recipe"
     echo "web-callscript: $recipe: $(wc -l < "$dir/$recipe.native") calls, identical"
 done
 
 # the engine alone over 16 M clocks of the console tier: clocks per second of each build
 "$tool" replay --time "$dir/bench.calls" > /dev/null
-node "$driver" --time "$module" "$dir/bench.calls" > /dev/null
+node "$driver" --time "$(module_of "$dir/bench.calls")" "$dir/bench.calls" > /dev/null
 
 # a wrong byte read from RAM must not pass, though every batch agrees
-node "$driver" --corrupt-read "$module" "$dir/boot.calls" > "$dir/boot.corrupt"
+node "$driver" --corrupt-read "$(module_of "$dir/boot.calls")" "$dir/boot.calls" > "$dir/boot.corrupt"
 if cmp -s "$dir/boot.native" "$dir/boot.corrupt"; then
     echo "web-callscript: a corrupted read went unnoticed" >&2
     exit 1

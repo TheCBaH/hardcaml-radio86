@@ -5,7 +5,7 @@ module type Env = sig
   (** A whole file, one byte a character. *)
 end
 
-module Make (E : Rk86_session.Engine.S) (Env : Env) = struct
+module Make (E : Callscript.Seeded) (Env : Env) = struct
   (* a call script (§ callscript) over the engine; with [corrupt], a byte read from RAM is wrong *)
   let adapter ~corrupt path =
     let module Damaged = struct

@@ -114,14 +114,15 @@ let launch (module E : Rk86_engine.Engine.S) ~image ~entry ~keys =
             bytes := Option.value ~default:(-1) (Rk86_observe.Monitor.byte m 0x7609) :: !bytes;
             ignore cycle
         | Events.Fetch { cycle; addr }
-          when addr = entry && !entered = None && cycle > key_down (List.length keys - 1) ->
+          when addr = entry && !entered = None
+               && Rk86_clock.to_int cycle > key_down (List.length keys - 1) ->
             entered := Some cycle
         | _ -> ())
       events
   in
   let run_to c =
-    while E.cycle e < c do
-      observe (feed (E.run e ~clocks:(min 4_000 (c - E.cycle e)) ()))
+    while Rk86_clock.to_int (E.cycle e) < c do
+      observe (feed (E.run e ~clocks:(min 4_000 (c - Rk86_clock.to_int (E.cycle e))) ()))
     done
   in
   List.iteri
@@ -147,8 +148,8 @@ let screens (module E : Rk86_engine.Engine.S) ~image ~keys =
   in
   let batch s = match Decode.batch d s with Ok o -> take o | Error m -> fail "decode: %s" m in
   let run_to c =
-    while E.cycle e < c do
-      batch (E.run e ~clocks:(min 250_000 (c - E.cycle e)) ())
+    while Rk86_clock.to_int (E.cycle e) < c do
+      batch (E.run e ~clocks:(min 250_000 (c - Rk86_clock.to_int (E.cycle e))) ())
     done
   in
   List.iteri

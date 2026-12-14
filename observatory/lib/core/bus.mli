@@ -28,25 +28,26 @@ type cycle = {
   status : int option;
   addr : int option;  (** [A] in the [T1] sample (the port for I/O). *)
   data : int option;  (** The accepted or written byte; [None] for a halt acknowledge. *)
-  first : int;  (** [T1]'s T-state number. *)
-  last : int;  (** The T-state that accepted the transfer. *)
+  first : Rk86_clock.t;  (** [T1]'s T-state number. *)
+  last : Rk86_clock.t;  (** The T-state that accepted the transfer. *)
   waits : int;  (** Samples with [WAIT] high inside the cycle. *)
 }
 
 type out =
-  | Reset of { epoch : int; at : int }
+  | Reset of { epoch : int; at : Rk86_clock.t }
   | Start of {
       epoch : int;
       seq : int;
       kind : kind;
       status : int option;
       addr : int option;
-      at : int;
+      at : Rk86_clock.t;
     }
   | Done of cycle
   | Abandoned of { cycle : cycle; why : string }
       (** The cycle ended without an accepted transfer: [data] is what was seen so far. *)
-  | Note of { at : int; msg : string }  (** Unknown data or an unexpected pin combination. *)
+  | Note of { at : Rk86_clock.t; msg : string }
+      (** Unknown data or an unexpected pin combination. *)
 
 type t
 

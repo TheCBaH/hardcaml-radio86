@@ -4,8 +4,8 @@
 
 type frame = {
   field : int option;
-  first : int;  (** The master cycle of the first scan. *)
-  cycle : int;  (** The master cycle of the strobe that ends the field. *)
+  first : Rk86_clock.t;  (** The master cycle of the first scan. *)
+  cycle : Rk86_clock.t;  (** The master cycle of the strobe that ends the field. *)
   rows : int;
   lines : int;  (** Of a row. *)
   columns : int;

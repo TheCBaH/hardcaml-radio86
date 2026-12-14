@@ -242,7 +242,7 @@ let observe ?rule m file =
   | Ok r -> r
   | Error l -> failwith (String.concat "\n" l)
 
-let first_t1 (r : Observe.result) = Option.value (K4.first_t1 r.events) ~default:0
+let first_t1 (r : Observe.result) = Option.value (K4.first_t1 r.events) ~default:Rk86_clock.zero
 
 let%expect_test "hwfrp decodes the Vcd.wrap waveform of the fixture" =
   let file, _ = vcd_of Fixture.nowait in
@@ -297,7 +297,7 @@ let%expect_test "every sample of the waveform equals the harness sample" =
       let file, run = vcd_of stim in
       let r = observe (hardcaml_manifest ()) file in
       let t1 = first_t1 r in
-      let frames = List.filter (fun (f : Frame.t) -> f.n >= t1) r.frames in
+      let frames = List.filter (fun (f : Frame.t) -> Rk86_clock.O.(f.n >= t1)) r.frames in
       let diffs = K4.compare_pins ~expected:(I8080_rtl_trace.Rtl_trace.frames run) ~actual:frames in
       Printf.printf "%s: %d samples, %s\n" name (List.length frames)
         (if diffs = [] then "equal" else String.concat "; " diffs))
@@ -310,11 +310,11 @@ let%expect_test "every sample of the waveform equals the harness sample" =
 let%expect_test "an undriven data bus is unknown in the waveform, not zero" =
   let file, _ = vcd_of Fixture.nowait in
   let r = observe (hardcaml_manifest ()) file in
-  let f n = List.find (fun (f : Frame.t) -> f.n = n) r.frames in
+  let f n = List.find (fun (f : Frame.t) -> Rk86_clock.to_int f.n = n) r.frames in
   let show (f : Frame.t) =
     match f.dout with Some v -> Printf.sprintf "%02x" v | None -> "unknown"
   in
-  let t1 = first_t1 r in
+  let t1 = Rk86_clock.to_int (first_t1 r) in
   Printf.printf "T1 %s, T2 %s, write T2 %s\n" (show (f t1)) (show (f (t1 + 1))) (show (f (t1 + 18)));
   [%expect {| T1 a2, T2 unknown, write T2 2a |}]
 

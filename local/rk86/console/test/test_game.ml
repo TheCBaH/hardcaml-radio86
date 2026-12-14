@@ -79,11 +79,11 @@ let%expect_test "legacy_input_has_a_window_and_repeat_extends_it" =
   at s ~requests:[ tap "A" ] 100;
   at s ~events:[ down 150 (key "A") ] 151;
   state s;
-  let first = Option.get (Inject.next_deadline s.inj) in
+  let first = Option.get (next_deadline s.inj) in
   Printf.printf "the window ends %d clocks after the first read\n" (first - 150);
   (* a repeat of the key before the end *)
   at s ~requests:[ tap "A" ] (first - 1000);
-  let second = Option.get (Inject.next_deadline s.inj) in
+  let second = Option.get (next_deadline s.inj) in
   Printf.printf "extended by %d clocks\n" (second - first);
   at s second;
   state s;
@@ -100,7 +100,7 @@ let%expect_test "legacy_input_has_a_window_and_repeat_extends_it" =
 let%expect_test "a_key_never_read_is_let_go" =
   let s = game () in
   at s ~requests:[ press "A"; tap "B" ] 100;
-  Printf.printf "bound at +%d ms\n" ((Option.get (Inject.next_deadline s.inj) - 100) / Inject.ms 1);
+  Printf.printf "bound at +%d ms\n" ((Option.get (next_deadline s.inj) - 100) / Inject.ms 1);
   at s (100 + fallback);
   state s;
   (* the release of a key already let go is of no use *)

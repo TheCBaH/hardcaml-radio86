@@ -1,0 +1,28 @@
+; The shared behaviour under the default implementation (int63; float53 under --profile float53), the
+; float53 range under either profile, and int63's beyond it.
+
+(library
+ (name rk86_clock_test)
+ (modules test_clock)
+ (inline_tests)
+ (preprocess
+  (pps ppx_expect))
+ (libraries rk86_clock))
+
+(library
+ (name rk86_clock_float53_test)
+ (modules test_float53)
+ (inline_tests)
+ (preprocess
+  (pps ppx_expect))
+ (libraries rk86_clock rk86_clock_float53))
+
+(library
+ (name rk86_clock_int63_test)
+ (modules test_int63)
+ (enabled_if
+  (<> %{profile} float53))
+ (inline_tests)
+ (preprocess
+  (pps ppx_expect))
+ (libraries rk86_clock rk86_clock_native))

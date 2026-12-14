@@ -3,12 +3,23 @@
 
 (library
  (name consumer)
- (modules consumer)
+ (modules consumer fixtures stub)
  (modes byte native melange)
- (libraries rk86_spec i8080_core rk86_stream rk86_session rk86_console_core))
+ (libraries
+  rk86_clock
+  rk86_spec
+  i8080_core
+  rk86_stream
+  rk86_session
+  rk86_console_core))
 
 (executable
  (name consumer_main)
  (modules consumer_main)
- (modes native js)
  (libraries consumer))
+
+(executable
+ (name consumer_js)
+ (modules consumer_js)
+ (modes js)
+ (libraries consumer hardcaml-radio86.rk86_clock.float53))

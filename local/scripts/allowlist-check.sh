@@ -11,7 +11,8 @@ import re
 import sys
 
 # a virtual library does not require its implementations, so they are listed too
-PURE = """rk86_spec i8080_core i8080_decode i8080_decode.rivet i8080_decode.melange rk86_stream"""
+PURE = """rk86_spec i8080_core i8080_decode i8080_decode.rivet i8080_decode.melange rk86_stream
+    rk86_clock rk86_clock.native rk86_clock.float53"""
 PURE = ["hardcaml-radio86." + n for n in PURE.split()] + ["rk86_session", "rk86_console_core"]
 
 RIVET = """asm_core asm_syntax codec compute driver_direct fmt foundation i8080 i8080_asm

@@ -4,13 +4,13 @@
 
 type t
 
-val create : ?start:int -> Rk86_observe.Samples.header -> t
+val create : ?start:Rk86_clock.t -> Rk86_observe.Samples.header -> t
 (** The first batch begins at clock [start] (default 0). *)
 
 val header : t -> Rk86_observe.Samples.header
 val header_bytes : t -> string
 
-val observe : t -> cycle:int -> int array -> unit
+val observe : t -> cycle:Rk86_clock.t -> int array -> unit
 (** The values of every role ({!Rk86_observe.Samples.roles} [Full]) of the master clock [cycle]
     before its rising edge, with its inputs applied; clocks follow one another. The first clock is
     always sent, and both edges of RESET, and then:
@@ -21,10 +21,10 @@ val observe : t -> cycle:int -> int array -> unit
 
     A watched fetch is tagged from the real CPU tick, whether or not the tier sends it. *)
 
-val marker : t -> cycle:int -> Rk86_observe.Samples.marker -> unit
+val marker : t -> cycle:Rk86_clock.t -> Rk86_observe.Samples.marker -> unit
 
 val stopped : t -> Stop.t -> bool
 (** Whether the last clock observed carries an event of the set. *)
 
-val finish : t -> end_:int -> string
+val finish : t -> end_:Rk86_clock.t -> string
 (** The batch of what was observed and marked since the last, ending before the clock [end_]. *)

@@ -1,8 +1,10 @@
+module Clock = Rk86_clock
+
 type row = {
   field : int option;
   row : int option;
-  first : int;
-  last : int;
+  first : Clock.t;
+  last : Clock.t;
   owned : int;
   bursts : int;
   bytes : int;
@@ -11,8 +13,8 @@ type row = {
 
 type field = {
   field : int option;
-  first : int;
-  last : int;
+  first : Clock.t;
+  last : Clock.t;
   rows : int;
   owned : int;
   bursts : int;
@@ -20,24 +22,31 @@ type field = {
   cpu : int;
 }
 
-type violation = { cycle : int; what : string }
+type violation = { cycle : Clock.t; what : string }
 type out = Row of row | Field of field | Violation of violation
 type counts = { owned : int; bursts : int; bytes : int; cpu : int }
-type target = { field : int option; row : int option; since : int }
+type target = { field : int option; row : int option; since : Clock.t }
 
 type t = {
   clocked : Clocked.t;
   hlda : bool;
-  at : int;  (** The master cycle up to which HLDA time is counted. *)
+  at : Clock.t;  (** The master cycle up to which HLDA time is counted. *)
   target : target option;
   acc : counts;
-  sofar : counts * int * int;  (** The rows so far, their count and the cycle the field began. *)
+  sofar : counts * int * Clock.t;  (** The rows so far, their count and the cycle the field began. *)
 }
 
 let zero = { owned = 0; bursts = 0; bytes = 0; cpu = 0 }
 
 let init =
-  { clocked = Clocked.init; hlda = false; at = 0; target = None; acc = zero; sofar = (zero, 0, 0) }
+  {
+    clocked = Clocked.init;
+    hlda = false;
+    at = Clock.zero;
+    target = None;
+    acc = zero;
+    sofar = (zero, 0, Clock.zero);
+  }
 
 let plus (a : counts) (b : counts) : counts =
   {
@@ -49,7 +58,7 @@ let plus (a : counts) (b : counts) : counts =
 
 (* HLDA time up to [cycle] *)
 let account t cycle =
-  let owned = if t.hlda then cycle - t.at else 0 in
+  let owned = if t.hlda then Clock.diff cycle t.at else 0 in
   { t with at = cycle; acc = { t.acc with owned = t.acc.owned + owned } }
 
 let retarget t (f : Events.fill) =

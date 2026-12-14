@@ -1,3 +1,5 @@
+module Clock = Rk86_clock
+
 type swap = Fixed | Flag of int option
 
 type regs = {
@@ -17,7 +19,7 @@ type regs = {
 }
 
 type t = {
-  n : int;
+  n : Clock.t;
   time : int64;
   a : int option;
   dout : int option;
@@ -55,6 +57,6 @@ let no_regs =
 let pp ppf f =
   let h w = function None -> String.make w '~' | Some v -> Printf.sprintf "%0*x" w v in
   let b = function None -> "~" | Some true -> "1" | Some false -> "0" in
-  Format.fprintf ppf "%d %s %s %s %s %s %s %s %s %s %s %s %s %s" f.n (h 4 f.a) (h 2 f.dout)
-    (h 2 f.din) (b f.sync) (b f.dbin) (b f.wr_n) (b f.wait) (b f.hlda) (b f.inte) (b f.ready)
-    (b f.hold) (b f.int_) (b f.reset)
+  Format.fprintf ppf "%s %s %s %s %s %s %s %s %s %s %s %s %s %s" (Clock.to_string f.n) (h 4 f.a)
+    (h 2 f.dout) (h 2 f.din) (b f.sync) (b f.dbin) (b f.wr_n) (b f.wait) (b f.hlda) (b f.inte)
+    (b f.ready) (b f.hold) (b f.int_) (b f.reset)

@@ -4,11 +4,11 @@
 set -eu
 cd "$(dirname "$0")/../.."
 check=local/web/check
-opam exec -- dune build ./$check/consumer_main.exe ./$check/consumer_main.bc.js @$check/mel/melange
+opam exec -- dune build ./$check/consumer_main.exe ./$check/consumer_js.bc.js @$check/mel/melange
 build=_build/default/$check
 native=$($build/consumer_main.exe)
 printf '%s\n' "$native"
-for js in "$build/consumer_main.bc.js" "$build/mel/out/$check/mel/consumer_mel.mjs"; do
+for js in "$build/consumer_js.bc.js" "$build/mel/out/$check/mel/consumer_mel.mjs"; do
     out=$(node "$js")
     if [ "$out" != "$native" ]; then
         printf '%s differs from the native build:\n%s\n' "$js" "$out" >&2

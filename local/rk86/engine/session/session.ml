@@ -1,3 +1,5 @@
+module Clock = Rk86_clock
+
 type action =
   | Keys of { keys : int64; modifiers : int }
   | Reset
@@ -11,33 +13,44 @@ let load_clocks = Rk86_spec.Ram.words
 let digest = I8080_core.Sha256.hex
 
 module Schedule = struct
-  type t = { start : int; release : int; at : int; acted : int }
+  type t = { start : Clock.t; release : Clock.t; at : Clock.t; acted : Clock.t option }
 
-  let initial = { start = 0; release = reset_clocks; at = 0; acted = -1 }
+  let initial =
+    { start = Clock.zero; release = Clock.of_int reset_clocks; at = Clock.zero; acted = None }
 
   let release action ~at =
     match action with
-    | Reset -> Some (at + reset_clocks)
-    | Load _ -> Some (at + load_clocks + reset_clocks)
+    | Reset -> Some (Clock.add_int at reset_clocks)
+    | Load _ -> Some (Clock.add_int at (load_clocks + reset_clocks))
     | Keys _ | Stop | Checkpoint _ -> None
 
   let admit t ~at action =
-    let window = Printf.sprintf "RESET window [%d, %d]" t.start t.release in
-    if at < t.at then
-      Error (Printf.sprintf "clock %d is before the clock %d of the line before" at t.at)
+    let clock = Clock.to_string at in
+    let window () =
+      Printf.sprintf "RESET window [%s, %s]" (Clock.to_string t.start) (Clock.to_string t.release)
+    in
+    let acted = Option.fold t.acted ~none:false ~some:(Clock.equal at) in
+    if Clock.O.(at < t.at) then
+      Error
+        (Printf.sprintf "clock %s is before the clock %s of the line before" clock
+           (Clock.to_string t.at))
     else
       match action with
       | Keys _ ->
-          if at <= t.release then Error (Printf.sprintf "keys at %d inside the %s" at window)
-          else Ok { t with at; acted = at }
-      | Reset | Load _ ->
-          if at <= t.release then
-            Error (Printf.sprintf "reset or load at %d inside the %s" at window)
-          else if t.acted = at then
-            Error (Printf.sprintf "reset or load at %d, the clock of keys" at)
-          else Ok { start = at; release = Option.get (release action ~at); at; acted = at }
+          if Clock.O.(at <= t.release) then
+            Error (Printf.sprintf "keys at %s inside the %s" clock (window ()))
+          else Ok { t with at; acted = Some at }
+      | Reset | Load _ -> (
+          if Clock.O.(at <= t.release) then
+            Error (Printf.sprintf "reset or load at %s inside the %s" clock (window ()))
+          else if acted then Error (Printf.sprintf "reset or load at %s, the clock of keys" clock)
+          else
+            match release action ~at with
+            | release -> Ok { start = at; release = Option.get release; at; acted = Some at }
+            | exception Invalid_argument _ ->
+                Error (Printf.sprintf "reset or load at %s ends past the clock's range" clock))
       | Stop ->
-          if t.acted = at then Error (Printf.sprintf "stop at %d, the clock of an action" at)
+          if acted then Error (Printf.sprintf "stop at %s, the clock of an action" clock)
           else Ok { t with at }
       | Checkpoint _ -> Ok { t with at }
 end
@@ -49,16 +62,19 @@ let rom_identity =
   Printf.sprintf "emu80v4 6b19c0d monitor-sha1 %s font-sha1 %s" Rk86_spec.Rom_digests.monitor_sha1
     Rk86_spec.Rom_digests.font_sha1
 
-type line = { cycle : int; action : action }
+type line = { cycle : Clock.t; action : action }
 type t = { header : header; lines : line list }
 
 let text_of_line { cycle; action } =
-  match action with
-  | Keys { keys; modifiers } -> Printf.sprintf "%d keys %016Lx %x" cycle keys modifiers
-  | Reset -> Printf.sprintf "%d reset" cycle
-  | Load { sha256; entry } -> Printf.sprintf "%d load %s %x" cycle sha256 entry
-  | Stop -> Printf.sprintf "%d stop" cycle
-  | Checkpoint name -> Printf.sprintf "%d checkpoint %s" cycle name
+  let words =
+    match action with
+    | Keys { keys; modifiers } -> Printf.sprintf "keys %016Lx %x" keys modifiers
+    | Reset -> "reset"
+    | Load { sha256; entry } -> Printf.sprintf "load %s %x" sha256 entry
+    | Stop -> "stop"
+    | Checkpoint name -> "checkpoint " ^ name
+  in
+  Clock.to_string cycle ^ " " ^ words
 
 let print t =
   String.concat "\n"
@@ -73,12 +89,6 @@ let is_word s =
   && String.for_all
        (function 'a' .. 'z' | 'A' .. 'Z' | '0' .. '9' | '_' | '-' | '.' -> true | _ -> false)
        s
-
-let number s =
-  if
-    s <> "" && String.for_all (function '0' .. '9' -> true | _ -> false) s && String.length s < 18
-  then Some (int_of_string s)
-  else None
 
 let hex ~digits s =
   if is_hex s && String.length s <= digits then Some (Int64.of_string ("0x" ^ s)) else None
@@ -129,7 +139,7 @@ let parse text =
           | l :: rest -> (
               match String.split_on_char ' ' l with
               | c :: words -> (
-                  match number c with
+                  match Clock.of_string c with
                   | None -> fail n "no clock at the start of %S" l
                   | Some cycle -> (
                       match action_of_words words with

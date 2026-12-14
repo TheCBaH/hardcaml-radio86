@@ -1,6 +1,7 @@
 (* The Cyclesim engine's sample stream against the waveform path (Rig.observe, which gives hwfrp
    what Vcd.wrap would), over the boot to the monitor's first wait for a key and one field more. *)
 open Hardcaml
+module Clock = Rk86_clock
 module Samples = Rk86_observe.Samples
 module Observe = Rk86_observe.Observe
 module Events = Rk86_observe.Events
@@ -27,7 +28,7 @@ let decode header batches =
 let show e =
   match Events.to_text e with
   | Some t -> t
-  | None -> Printf.sprintf "@%d (no text)" (Events.cycle e)
+  | None -> Printf.sprintf "@%s (no text)" (Clock.to_string (Events.cycle e))
 
 let same what a b =
   let rec go k = function
@@ -62,8 +63,9 @@ let stopped =
      let stop = Stop.of_list [ Watched_fetch; Ppi_read ] in
      let batches = ref [] and events = ref [] in
      let limit = ref 4_000_000 and fe63 = ref None and read = ref None in
-     while E.cycle e < !limit do
-       let b = E.run e ~clocks:(!limit - E.cycle e) ~stop () in
+     let cycle () = Clock.to_int (E.cycle e) in
+     while cycle () < !limit do
+       let b = E.run e ~clocks:(!limit - cycle ()) ~stop () in
        batches := b :: !batches;
        match Observe.decode d b with
        | Error m -> failwith m
@@ -72,19 +74,19 @@ let stopped =
            List.iter
              (function
                | Events.Fetch { cycle; addr = 0xfe63 } when !fe63 = None ->
-                   fe63 := Some cycle;
-                   limit := cycle + 1 + field_clocks
+                   fe63 := Some (Clock.to_int cycle);
+                   limit := Clock.to_int cycle + 1 + field_clocks
                | Events.Ppi
                    { write = false; port = Some 1; pa = Some pa; data = Some data; cycle; _ }
                  when !read = None && pa <> 0xff ->
-                   read := Some (cycle, data)
+                   read := Some (Clock.to_int cycle, data)
                | _ -> ())
              l
      done;
      let events = List.rev_append !events (Observe.close d) in
      match (!fe63, !read) with
      | Some fe63, Some read ->
-         { header = E.header e; batches = List.rev !batches; events; fe63; last = E.cycle e; read }
+         { header = E.header e; batches = List.rev !batches; events; fe63; last = cycle (); read }
      | _ -> failwith "no wait for a key, or no key scan after it")
 
 let unstopped tier =
@@ -184,8 +186,11 @@ let%expect_test "stops" =
           | last :: before ->
               if k < n - 1 then begin
                 incr ends;
-                if last.cycle <> end_ - 1 || (not (stops last)) || List.exists stops before then
-                  incr bad
+                if
+                  Clock.to_int last.cycle <> Clock.to_int end_ - 1
+                  || (not (stops last))
+                  || List.exists stops before
+                then incr bad
               end
           | [] -> if k < n - 1 then incr bad))
     s.batches;
@@ -252,7 +257,7 @@ let stream_clocks header batches ks =
       match
         Samples.Reader.batch header b ~f:(function
           | Samples.Record r ->
-              fill r.cycle;
+              fill (Clock.to_int r.cycle);
               cur := Some r.values
           | Marker _ -> ())
       with
@@ -284,7 +289,7 @@ let%expect_test "boundary" =
   ignore
     (Samples.Reader.batch (E.header e) second ~f:(function
       | Samples.Marker { cycle; marker = Keys { applied; _ } } ->
-          marked := (cycle, applied) :: !marked
+          marked := (Clock.to_int cycle, Clock.to_int applied) :: !marked
       | _ -> ()));
   List.iter
     (fun (cycle, applied) -> Printf.printf "marker at %d, applied %d\n" cycle applied)
@@ -316,9 +321,9 @@ let synthetic tier ~levels ~pulses ~last =
     List.iter
       (fun (at, sets) -> if at = cycle then List.iter (fun (n, v) -> d.(index n) <- v) sets)
       pulses;
-    Producer.observe p ~cycle d
+    Producer.observe p ~cycle:(Clock.of_int cycle) d
   done;
-  let b = Producer.finish p ~end_:(last + 1) in
+  let b = Producer.finish p ~end_:(Clock.of_int (last + 1)) in
   decode (Producer.header p) [ b ]
 
 let fetch_t1 ~tick ~a = [ ("tick", tick); ("sync", 1); ("dout_en", 1); ("dout", 0xa2); ("a", a) ]
@@ -346,10 +351,14 @@ let%expect_test "projection_by_hand" =
   same "console events, the full tier's filtered" (List.filter console_kind full)
     (without_cpu console);
   let releases =
-    List.filter_map (function Events.Reset_release r -> Some r.cycle | _ -> None) console
+    List.filter_map
+      (function Events.Reset_release r -> Some (Clock.to_int r.cycle) | _ -> None)
+      console
   in
   let fetches =
-    List.filter_map (function Events.Fetch f -> Some (f.cycle, f.addr) | _ -> None) console
+    List.filter_map
+      (function Events.Fetch f -> Some (Clock.to_int f.cycle, f.addr) | _ -> None)
+      console
   in
   Printf.printf "releases %s; fetches %s\n"
     (String.concat "," (List.map string_of_int releases))
@@ -366,7 +375,7 @@ let%expect_test "header_and_ram_read" =
   | Ok (h, n) ->
       Printf.printf "header %b, whole %b\n" (h = E.header e) (n = String.length (E.header_bytes e))
   | Error m -> print_endline m);
-  Printf.printf "cycle %d, ram %b\n" (E.cycle e) (Option.is_some (E.ram e));
+  Printf.printf "cycle %s, ram %b\n" (Clock.to_string (E.cycle e)) (Option.is_some (E.ram e));
   let t = Sim.create ~ram_read:false () in
   (match Sim.ram_byte t 0 with
   | _ -> print_endline "read"

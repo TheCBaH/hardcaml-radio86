@@ -5,7 +5,7 @@ module Discover = I8080_trace.Discover
 module Reference = Ovcd_types.Reference
 
 type stats = { cycles : int; tstates : int; diagnostics : Diag.t list }
-type capture = { events : Events.t list; frames : (int * Frame.t) list; stats : stats }
+type capture = { events : Events.t list; frames : (Rk86_clock.t * Frame.t) list; stats : stats }
 
 let bind_check (b : Profile.binding) tr =
   let sigs = Discover.signals tr in
@@ -139,7 +139,7 @@ let video_signals (b : Profile.binding) tr net clk =
         ] ->
           let at =
             {
-              Events.cycle = 0;
+              Events.cycle = Rk86_clock.zero;
               field;
               row;
               line;
@@ -157,7 +157,7 @@ let video_signals (b : Profile.binding) tr net clk =
             drq = bool drq;
             strobe = bool strobe;
             at;
-            fill = { Events.cycle = 0; buf; field = fill_field; row = fill_row };
+            fill = { Events.cycle = Rk86_clock.zero; buf; field = fill_field; row = fill_row };
             frame = bool frame;
             underrun = bool underrun;
           }
@@ -190,7 +190,7 @@ let with_events ?watch ?(on_frame = fun ~cycle:_ _ -> ()) (b : Profile.binding) 
           init = init m.snapshot;
           step =
             (fun ~(tick : Trace.tick) ->
-              step ?watch ~cycle:tick.index ~tick:tick.enabled
+              step ?watch ~cycle:(Rk86_clock.of_int tick.index) ~tick:tick.enabled
                 ~time:(Ovcd_types.Timestamp.to_int64 tick.time));
           finish = (fun st -> finish ~last:(last st) st);
           every_tick = true;

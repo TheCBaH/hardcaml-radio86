@@ -93,7 +93,7 @@ let k4 manifest hand against from_pc =
          preamble) is not part of the comparison *)
       let offset =
         match from_pc with
-        | None -> Option.value (K4.first_t1 r.events) ~default:0
+        | None -> Option.value (K4.first_t1 r.events) ~default:Rk86_clock.zero
         | Some pc -> (
             match
               List.find_map
@@ -107,14 +107,18 @@ let k4 manifest hand against from_pc =
             | None -> die "%s: no instruction fetch at %04x" trace pc)
       in
       let actual_transfers =
-        List.filter (fun (c : Bus.cycle) -> c.first >= offset) (Events.transfers r.events)
+        List.filter
+          (fun (c : Bus.cycle) -> Rk86_clock.O.(c.first >= offset))
+          (Events.transfers r.events)
       in
       let d =
         K4.compare_transfers ~expected:(Events.transfers evs) ~actual:actual_transfers ~offset
       in
       let ei = Events.instructions evs in
       let ai =
-        List.filter (fun (i : Instr.t) -> i.first >= offset) (Events.instructions r.events)
+        List.filter
+          (fun (i : Instr.t) -> Rk86_clock.O.(i.first >= offset))
+          (Events.instructions r.events)
       in
       let d =
         d
@@ -129,7 +133,7 @@ let k4 manifest hand against from_pc =
                (fun (e : Instr.t) (a : Instr.t) ->
                  if e.text <> a.text || e.bytes <> a.bytes || e.pc <> a.pc then
                    [
-                     Printf.sprintf "instruction %d: %s, observed %s" e.idx
+                     Printf.sprintf "instruction %s: %s, observed %s" (Rk86_clock.to_string e.idx)
                        (Option.value e.text ~default:"?")
                        (Option.value a.text ~default:"?");
                    ]
@@ -291,9 +295,10 @@ let frames manifest trace from until =
   print_endline "# n a do di sync dbin wr_n wait | acc bc de hl sp pc wz flags(zspcac)";
   List.iter
     (fun (f : Frame.t) ->
-      if f.n >= from && f.n <= until then begin
+      let n = Rk86_clock.to_int f.n in
+      if n >= from && n <= until then begin
         let b = function None -> "~" | Some true -> "1" | Some false -> "0" in
-        Printf.printf "%d %s %s %s %s %s %s %s |" f.n (h 4 f.a) (h 2 f.dout) (h 2 f.din) (b f.sync)
+        Printf.printf "%d %s %s %s %s %s %s %s |" n (h 4 f.a) (h 2 f.dout) (h 2 f.din) (b f.sync)
           (b f.dbin) (b f.wr_n) (b f.wait);
         match f.regs with
         | Some r ->
@@ -337,20 +342,20 @@ let pins manifest trace pin_trace from_pc =
   let start =
     match start with Some n -> n | None -> die "%s: no instruction fetch to anchor on" trace
   in
-  let frames = List.filter (fun (f : Frame.t) -> f.n >= start) r.frames in
+  let frames = List.filter (fun (f : Frame.t) -> Rk86_clock.O.(f.n >= start)) r.frames in
   let bad = ref [] in
   let add fmt = Printf.ksprintf (fun s -> if List.length !bad < 20 then bad := s :: !bad) fmt in
   if List.length frames <> List.length rows then
-    add "%d samples in the waveform from T%d, %d rows in %s" (List.length frames) start
-      (List.length rows) pin_trace;
+    add "%d samples in the waveform from T%s, %d rows in %s" (List.length frames)
+      (Rk86_clock.to_string start) (List.length rows) pin_trace;
   List.iter2
     (fun (f : Frame.t) (row : Frame.t) ->
+      let n = Rk86_clock.to_string row.n in
       let cmp name x y =
         match (x, y) with
-        | Some x, Some y when x <> y -> add "n=%d %s: waveform %x, harness %x" row.n name x y
+        | Some x, Some y when x <> y -> add "n=%s %s: waveform %x, harness %x" n name x y
         | None, Some _ ->
-            add "n=%d %s: unknown in the waveform, %x in the harness trace" row.n name
-              (Option.get y)
+            add "n=%s %s: unknown in the waveform, %x in the harness trace" n name (Option.get y)
         | _ -> () (* the harness writes zz for a bus nothing drives *)
       in
       let cmpb name x y = cmp name (Option.map Bool.to_int x) (Option.map Bool.to_int y) in
@@ -371,8 +376,8 @@ let pins manifest trace pin_trace from_pc =
     (List.filteri (fun i _ -> i < List.length rows) frames)
     (List.filteri (fun i _ -> i < List.length frames) rows);
   if !bad = [] then
-    Printf.printf "%s: %d T-state samples from T%d equal the harness pin trace %s\n" trace
-      (List.length rows) start pin_trace
+    Printf.printf "%s: %d T-state samples from T%s equal the harness pin trace %s\n" trace
+      (List.length rows) (Rk86_clock.to_string start) pin_trace
   else begin
     List.iter prerr_endline (List.rev !bad);
     exit 1

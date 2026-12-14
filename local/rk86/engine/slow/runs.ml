@@ -19,7 +19,7 @@ let make ?(image = "") name (module E : Rk86_engine.Engine.S) ~tier =
   {
     name;
     run = (fun ~clocks ?stop () -> E.run e ~clocks ?stop ());
-    cycle = (fun () -> E.cycle e);
+    cycle = (fun () -> Rk86_clock.to_int (E.cycle e));
     ram = (fun () -> E.ram e);
     keys = (fun keys -> E.apply e (Keys { keys; modifiers = 0 }));
     apply = E.apply e;
@@ -45,7 +45,7 @@ let finish t = Observe.close t.decoder
 let show e =
   match Events.to_text e with
   | Some text -> text
-  | None -> Printf.sprintf "@%d (no text)" (Events.cycle e)
+  | None -> Printf.sprintf "@%s (no text)" (Rk86_clock.to_string (Events.cycle e))
 
 (* [None] when equal, else where they differ *)
 let difference a b =

@@ -7,8 +7,8 @@
 type row = {
   field : int option;
   row : int option;  (** The fill target: the row being filled and its field. *)
-  first : int;  (** The master cycle the target was set. *)
-  last : int;  (** And the one that replaced it. *)
+  first : Rk86_clock.t;  (** The master cycle the target was set. *)
+  last : Rk86_clock.t;  (** And the one that replaced it. *)
   owned : int;  (** Master clocks of HLDA high between the two. *)
   bursts : int;  (** Rises of HLDA. *)
   bytes : int;  (** Commits of the DMA. *)
@@ -17,8 +17,8 @@ type row = {
 
 type field = {
   field : int option;
-  first : int;
-  last : int;
+  first : Rk86_clock.t;
+  last : Rk86_clock.t;
   rows : int;
   owned : int;
   bursts : int;
@@ -27,7 +27,7 @@ type field = {
 }
 (** The rows of one field's fill, when the target moves on to another field. *)
 
-type violation = { cycle : int; what : string }
+type violation = { cycle : Rk86_clock.t; what : string }
 type out = Row of row | Field of field | Violation of violation
 type t
 

@@ -1,5 +1,7 @@
+module Clock = Rk86_clock
+
 type ppi = {
-  cycle : int;
+  cycle : Clock.t;
   write : bool;
   port : int option;
   data : int option;
@@ -9,7 +11,7 @@ type ppi = {
 }
 
 type dma = {
-  cycle : int;
+  cycle : Clock.t;
   drq : bool option;
   hrq : bool option;
   hlda : bool option;
@@ -18,7 +20,7 @@ type dma = {
 }
 
 type scan = {
-  cycle : int;
+  cycle : Clock.t;
   field : int option;
   row : int option;
   line : int option;
@@ -32,23 +34,23 @@ type scan = {
   cursor : bool option;
 }
 
-type fill = { cycle : int; buf : int option; field : int option; row : int option }
+type fill = { cycle : Clock.t; buf : int option; field : int option; row : int option }
 
 type crtc =
   | Scan of scan
   | Fill of fill
-  | Frame of { cycle : int; field : int option }
+  | Frame of { cycle : Clock.t; field : int option }
   | Underrun of fill
 
 type t =
-  | Cpu of { first : int option; cycle : int; ev : I8080_core.Events.t }
+  | Cpu of { first : Clock.t option; cycle : Clock.t; ev : I8080_core.Events.t }
   | Bus of Commits.out
   | Ppi of ppi
   | Dma of dma
   | Crtc of crtc
-  | Fetch of { cycle : int; addr : int }
-  | Reset_release of { cycle : int }
-  | Action of { cycle : int; marker : Samples.marker }
+  | Fetch of { cycle : Clock.t; addr : int }
+  | Reset_release of { cycle : Clock.t }
+  | Action of { cycle : Clock.t; marker : Samples.marker }
 
 let crtc_cycle = function Scan s -> s.cycle | Fill f | Underrun f -> f.cycle | Frame f -> f.cycle
 
@@ -74,8 +76,8 @@ let bus_text = function
         c.epoch
   | Reset r -> Printf.sprintf "bus-reset epoch=%d" r.epoch
   | Discarded d ->
-      Printf.sprintf "discarded %s a=%s since @%d epoch=%d: %s" (direction (Some d.write))
-        (hexs 4 d.addr) d.since d.epoch d.why
+      Printf.sprintf "discarded %s a=%s since @%s epoch=%d: %s" (direction (Some d.write))
+        (hexs 4 d.addr) (Clock.to_string d.since) d.epoch d.why
   | Note n -> "bus-note " ^ n.msg
 
 let ppi_text (p : ppi) =
@@ -107,23 +109,27 @@ let crtc_text = function
   | Underrun f -> "underrun " ^ fill_text f
 
 let action_text : Samples.marker -> string = function
-  | Keys k -> Printf.sprintf "keys applied=%d keys=%016Lx modifiers=%x" k.applied k.keys k.modifiers
+  | Keys k ->
+      Printf.sprintf "keys applied=%s keys=%016Lx modifiers=%x" (Clock.to_string k.applied) k.keys
+        k.modifiers
   | Reset -> "reset"
   | Load_start l -> "load-start " ^ l.sha256
   | Load_done l -> "load-done " ^ l.sha256
 
+let at cycle = "@" ^ Clock.to_string cycle
+
 let to_text = function
-  | Bus o -> Some (Printf.sprintf "@%d %s" (Commits.cycle o) (bus_text o))
-  | Ppi p -> Some (Printf.sprintf "@%d %s" p.cycle (ppi_text p))
-  | Dma d -> Some (Printf.sprintf "@%d %s" d.cycle (dma_text d))
-  | Crtc c -> Some (Printf.sprintf "@%d %s" (crtc_cycle c) (crtc_text c))
-  | Fetch f -> Some (Printf.sprintf "@%d fetch %04x" f.cycle f.addr)
-  | Reset_release r -> Some (Printf.sprintf "@%d reset-release" r.cycle)
-  | Action a -> Some (Printf.sprintf "@%d action %s" a.cycle (action_text a.marker))
+  | Bus o -> Some (Printf.sprintf "%s %s" (at (Commits.cycle o)) (bus_text o))
+  | Ppi p -> Some (Printf.sprintf "%s %s" (at p.cycle) (ppi_text p))
+  | Dma d -> Some (Printf.sprintf "%s %s" (at d.cycle) (dma_text d))
+  | Crtc c -> Some (Printf.sprintf "%s %s" (at (crtc_cycle c)) (crtc_text c))
+  | Fetch f -> Some (Printf.sprintf "%s fetch %04x" (at f.cycle) f.addr)
+  | Reset_release r -> Some (at r.cycle ^ " reset-release")
+  | Action a -> Some (Printf.sprintf "%s action %s" (at a.cycle) (action_text a.marker))
   | Cpu { first; cycle; ev } ->
       Option.map
         (fun s ->
           match first with
-          | Some f -> Printf.sprintf "@%d-%d %s" f cycle s
-          | None -> Printf.sprintf "@%d %s" cycle s)
+          | Some f -> Printf.sprintf "%s-%s %s" (at f) (Clock.to_string cycle) s
+          | None -> Printf.sprintf "%s %s" (at cycle) s)
         (I8080_core.Events.to_text ev)

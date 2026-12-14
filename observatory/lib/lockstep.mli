@@ -23,14 +23,14 @@ type plant =
   | Carry  (** Deliberate model bugs, to show that the check notices one. *)
 
 type divergence = {
-  idx : int;  (** The observed instruction's index. *)
+  idx : Rk86_clock.t option;  (** The observed instruction's index; [None]: of the capture. *)
   pc : int option;
   what : string;
       (** [pc], [bytes], [accesses], [access order], [reg <name>], [tstates], [capture], [unobserved] or
           one of the memory's own ({!MEMORY.verdict}). *)
   detail : string;
-  first : int;
-  last : int;  (** T-states of the observed instruction. *)
+  first : Rk86_clock.t;
+  last : Rk86_clock.t;  (** T-states of the observed instruction. *)
   time_first : int64 option;
   time_last : int64 option;  (** Waveform timestamps of those samples. *)
 }
@@ -83,7 +83,7 @@ module Make (M : MEMORY) : sig
     ?held:(Instr.t -> model:int -> int) ->
     M.t ->
     setup ->
-    time_of:(int -> int64 option) ->
+    time_of:(Rk86_clock.t -> int64 option) ->
     Instr.t list ->
     report
   (** [held] gives the T-states of an instruction the CPU stood in HOLD, apart from its waits; [model]
@@ -95,14 +95,19 @@ module Make (M : MEMORY) : sig
     ?held:(Instr.t -> model:int -> int) ->
     M.t ->
     setup ->
-    time_of:(int -> int64 option) ->
+    time_of:(Rk86_clock.t -> int64 option) ->
     Instr.t Seq.t ->
     report
   (** {!run} on instructions as they come: each is held until the next has come, to tell the last. *)
 end
 
 val run :
-  ?plant:plant -> ?all:bool -> setup -> time_of:(int -> int64 option) -> Instr.t list -> report
+  ?plant:plant ->
+  ?all:bool ->
+  setup ->
+  time_of:(Rk86_clock.t -> int64 option) ->
+  Instr.t list ->
+  report
 (** On a fresh {!Flat}. *)
 
 val plant_of_string : string -> plant option

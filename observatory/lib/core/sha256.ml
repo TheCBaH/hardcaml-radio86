@@ -1,72 +1,77 @@
-let k =
-  [|
-    0x428a2f98;
-    0x71374491;
-    0xb5c0fbcf;
-    0xe9b5dba5;
-    0x3956c25b;
-    0x59f111f1;
-    0x923f82a4;
-    0xab1c5ed5;
-    0xd807aa98;
-    0x12835b01;
-    0x243185be;
-    0x550c7dc3;
-    0x72be5d74;
-    0x80deb1fe;
-    0x9bdc06a7;
-    0xc19bf174;
-    0xe49b69c1;
-    0xefbe4786;
-    0x0fc19dc6;
-    0x240ca1cc;
-    0x2de92c6f;
-    0x4a7484aa;
-    0x5cb0a9dc;
-    0x76f988da;
-    0x983e5152;
-    0xa831c66d;
-    0xb00327c8;
-    0xbf597fc7;
-    0xc6e00bf3;
-    0xd5a79147;
-    0x06ca6351;
-    0x14292967;
-    0x27b70a85;
-    0x2e1b2138;
-    0x4d2c6dfc;
-    0x53380d13;
-    0x650a7354;
-    0x766a0abb;
-    0x81c2c92e;
-    0x92722c85;
-    0xa2bfe8a1;
-    0xa81a664b;
-    0xc24b8b70;
-    0xc76c51a3;
-    0xd192e819;
-    0xd6990624;
-    0xf40e3585;
-    0x106aa070;
-    0x19a4c116;
-    0x1e376c08;
-    0x2748774c;
-    0x34b0bcb5;
-    0x391c0cb3;
-    0x4ed8aa4a;
-    0x5b9cca4f;
-    0x682e6ff3;
-    0x748f82ee;
-    0x78a5636f;
-    0x84c87814;
-    0x8cc70208;
-    0x90befffa;
-    0xa4506ceb;
-    0xbef9a3f7;
-    0xc67178f2;
-  |]
+(* an int has 32 bits under js_of_ocaml and Melange: the constants are written as Int32, the sums are
+   taken modulo 2^32 and the digest is printed by halves *)
+let m = (0xffff lsl 16) lor 0xffff
+let words = Array.map (fun x -> Int32.to_int x land m)
 
-let m = 0xffffffff
+let k =
+  words
+    [|
+      0x428a2f98l;
+      0x71374491l;
+      0xb5c0fbcfl;
+      0xe9b5dba5l;
+      0x3956c25bl;
+      0x59f111f1l;
+      0x923f82a4l;
+      0xab1c5ed5l;
+      0xd807aa98l;
+      0x12835b01l;
+      0x243185bel;
+      0x550c7dc3l;
+      0x72be5d74l;
+      0x80deb1fel;
+      0x9bdc06a7l;
+      0xc19bf174l;
+      0xe49b69c1l;
+      0xefbe4786l;
+      0x0fc19dc6l;
+      0x240ca1ccl;
+      0x2de92c6fl;
+      0x4a7484aal;
+      0x5cb0a9dcl;
+      0x76f988dal;
+      0x983e5152l;
+      0xa831c66dl;
+      0xb00327c8l;
+      0xbf597fc7l;
+      0xc6e00bf3l;
+      0xd5a79147l;
+      0x06ca6351l;
+      0x14292967l;
+      0x27b70a85l;
+      0x2e1b2138l;
+      0x4d2c6dfcl;
+      0x53380d13l;
+      0x650a7354l;
+      0x766a0abbl;
+      0x81c2c92el;
+      0x92722c85l;
+      0xa2bfe8a1l;
+      0xa81a664bl;
+      0xc24b8b70l;
+      0xc76c51a3l;
+      0xd192e819l;
+      0xd6990624l;
+      0xf40e3585l;
+      0x106aa070l;
+      0x19a4c116l;
+      0x1e376c08l;
+      0x2748774cl;
+      0x34b0bcb5l;
+      0x391c0cb3l;
+      0x4ed8aa4al;
+      0x5b9cca4fl;
+      0x682e6ff3l;
+      0x748f82eel;
+      0x78a5636fl;
+      0x84c87814l;
+      0x8cc70208l;
+      0x90befffal;
+      0xa4506cebl;
+      0xbef9a3f7l;
+      0xc67178f2l;
+    |]
+
 let rotr x n = (x lsr n) lor (x lsl (32 - n)) land m
 
 type t = {
@@ -74,26 +79,27 @@ type t = {
   w : int array;
   block : Bytes.t;
   mutable fill : int;  (** bytes of [block] waiting for the rest *)
-  mutable length : int;
+  mutable length : int64;
 }
 
 let init () =
   {
     h =
-      [|
-        0x6a09e667;
-        0xbb67ae85;
-        0x3c6ef372;
-        0xa54ff53a;
-        0x510e527f;
-        0x9b05688c;
-        0x1f83d9ab;
-        0x5be0cd19;
-      |];
+      words
+        [|
+          0x6a09e667l;
+          0xbb67ae85l;
+          0x3c6ef372l;
+          0xa54ff53al;
+          0x510e527fl;
+          0x9b05688cl;
+          0x1f83d9abl;
+          0x5be0cd19l;
+        |];
     w = Array.make 64 0;
     block = Bytes.create 64;
     fill = 0;
-    length = 0;
+    length = 0L;
   }
 
 (* the 64 bytes of [b] from [off] *)
@@ -139,7 +145,7 @@ let compress { h; w; _ } b off =
   h.(7) <- (h.(7) + !hh) land m
 
 let feed c b off len =
-  c.length <- c.length + len;
+  c.length <- Int64.add c.length (Int64.of_int len);
   let rec go off len =
     if len > 0 then
       if c.fill = 0 && len >= 64 then begin
@@ -160,15 +166,17 @@ let feed c b off len =
   go off len
 
 let finish c =
-  let bits = c.length * 8 in
+  let bits = Int64.shift_left c.length 3 in
   (* the padding: 80, zeros up to eight bytes short of a block, the length in bits *)
   let pad = Bytes.make (((119 - c.fill) mod 64) + 9) '\000' in
   Bytes.set pad 0 '\x80';
   for i = 0 to 7 do
-    Bytes.set pad (Bytes.length pad - 1 - i) (Char.chr ((bits lsr (8 * i)) land 0xff))
+    let byte = Int64.to_int (Int64.shift_right_logical bits (8 * i)) land 0xff in
+    Bytes.set pad (Bytes.length pad - 1 - i) (Char.chr byte)
   done;
   feed c pad 0 (Bytes.length pad);
-  String.concat "" (Array.to_list (Array.map (Printf.sprintf "%08x") c.h))
+  let digits w = Printf.sprintf "%04x%04x" ((w lsr 16) land 0xffff) (w land 0xffff) in
+  String.concat "" (Array.to_list (Array.map digits c.h))
 
 let hex s =
   let c = init () in

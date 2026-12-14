@@ -8,6 +8,7 @@ module Monitor = Rk86_observe.Monitor
 module Session = Rk86_engine.Session
 module Stop = Rk86_engine.Stop
 module Decode = Rk86_engine.Decode
+module Clock = Rk86_clock
 open Rk86_console_lib
 
 let getc, taken, ruslat_at, f4_at, putc =
@@ -47,12 +48,12 @@ module Make (E : Rk86_engine.Engine.S) = struct
     }
 
   let loop t = t.l
-  let cycle t = L.cycle t.l
+  let cycle t = Clock.to_int (L.cycle t.l)
   let inject t = L.inject t.l
   let phase t = Inject.phase (inject t)
   let configure t config = L.configure t.l config
   let request t r = L.request t.l r
-  let script t ~at r = L.script t.l ~at (Request r)
+  let script t ~at r = L.script t.l ~at:(Clock.of_int at) (Request r)
   let type_text t s = List.iter (fun k -> request t (Inject.Tap k)) (text s)
 
   (* one batch and one boundary; the events of the batch *)
@@ -67,7 +68,7 @@ module Make (E : Rk86_engine.Engine.S) = struct
       (function
         | Events.Fetch { cycle; addr } when addr = taken ->
             let byte = Monitor.byte (Analysis.monitor (Decode.analysis (L.decoder t.l))) 0x7609 in
-            t.taken_bytes <- (cycle, Option.value byte ~default:(-1)) :: t.taken_bytes
+            t.taken_bytes <- (Clock.to_int cycle, Option.value byte ~default:(-1)) :: t.taken_bytes
         | _ -> ())
       b.events;
     b.events
@@ -90,7 +91,8 @@ module Make (E : Rk86_engine.Engine.S) = struct
 
   let fetches t addr =
     List.filter_map
-      (function Events.Fetch { cycle; addr = a } when a = addr -> Some cycle | _ -> None)
+      (function
+        | Events.Fetch { cycle; addr = a } when a = addr -> Some (Clock.to_int cycle) | _ -> None)
       (events t)
 
   let notes t = L.notes t.l
@@ -98,7 +100,7 @@ module Make (E : Rk86_engine.Engine.S) = struct
   let accepted t =
     List.filter_map
       (fun (n : Inject.note) ->
-        match n.what with Accepted { key; by } -> Some (n.cycle, key, by) | _ -> None)
+        match n.what with Accepted { key; by } -> Some (Clock.to_int n.cycle, key, by) | _ -> None)
       (notes t)
 
   let actions t = L.lines t.l
@@ -108,7 +110,7 @@ module Make (E : Rk86_engine.Engine.S) = struct
     List.filter_map
       (function
         | { Session.cycle; action = Keys { keys; modifiers } } when keys <> 0L || modifiers <> 0 ->
-            Some cycle
+            Some (Clock.to_int cycle)
         | _ -> None)
       (actions t)
 
@@ -123,7 +125,7 @@ module Make (E : Rk86_engine.Engine.S) = struct
 
   let ruslat_changes t =
     List.filter_map
-      (function Analysis.Monitor (Ruslat { cycle; _ }) -> Some cycle | _ -> None)
+      (function Analysis.Monitor (Ruslat { cycle; _ }) -> Some (Clock.to_int cycle) | _ -> None)
       (records t)
 
   let timeouts t =

@@ -226,7 +226,8 @@ let dma_bytes s =
     | [] -> List.rev acc
     | (c : Rk86_observe.Commits.commit) :: rest as all -> (
         match fills with
-        | f :: later when f.cycle <= c.cycle -> go (Some (f.field, f.row)) later acc all
+        | f :: later when Rk86_clock.O.(f.cycle <= c.cycle) ->
+            go (Some (f.field, f.row)) later acc all
         | _ -> go target fills ((target, c.addr, c.data) :: acc) rest)
   in
   go None fills []

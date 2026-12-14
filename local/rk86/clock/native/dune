@@ -1,0 +1,19 @@
+; Native only, so that a JavaScript link that forgets float53 fails.
+
+(library
+ (name rk86_clock_native)
+ (public_name hardcaml-radio86.rk86_clock.native)
+ (modes native)
+ (implements hardcaml-radio86.rk86_clock))
+
+(rule
+ (enabled_if
+  (<> %{profile} float53))
+ (action
+  (copy# ../src/int63.ml rk86_clock.ml)))
+
+(rule
+ (enabled_if
+  (= %{profile} float53))
+ (action
+  (copy# ../src/float53.ml rk86_clock.ml)))

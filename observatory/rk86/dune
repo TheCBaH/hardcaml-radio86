@@ -13,4 +13,5 @@
   jsont
   jsont.bytesrw
   i8080_trace
-  rk86_stream))
+  rk86_stream
+  hardcaml-radio86.rk86_clock))

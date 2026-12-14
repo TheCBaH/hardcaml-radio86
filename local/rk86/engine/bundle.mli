@@ -9,8 +9,8 @@ val directory : private_tree:string -> name:string -> string
 (** [<private_tree>/sessions/<name>]. *)
 
 val open_ : string -> (t, string) result
-(** The bundle in a directory. An error names the digest of an image that is missing or does not
-    match its name. *)
+(** The bundle in a directory, or in a tar archive of its files ({!Rk86_web_core.Tar}), as the web
+    console exports it: {!load}. *)
 
 val of_files : session:string -> images:string list -> (t, string) result
 (** The log in a file and the images in files, found by their digests ({!make}). *)

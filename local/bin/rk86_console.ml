@@ -84,11 +84,12 @@ let session_file =
     & info [ "session" ] ~docv:"FILE"
         ~doc:"A session log to run, its images given with $(b,--image); $(b,--headless) only.")
 
-let bundle_dir =
+let bundle_path =
   Arg.(
     value
-    & opt (some dir) None
-    & info [ "bundle" ] ~docv:"DIR" ~doc:"A session bundle to run; $(b,--headless) only.")
+    & opt (some file) None
+    & info [ "bundle" ] ~docv:"DIR|TAR"
+        ~doc:"A session bundle to run, a directory or a tar archive; $(b,--headless) only.")
 
 let image_files =
   Arg.(
@@ -487,7 +488,7 @@ let replay_cmd =
   Cmd.v
     (Cmd.info "replay" ~doc:"A session log run exactly as logged, with no injector.")
     Term.(
-      const replay $ out $ engine $ tier $ session_file $ bundle_dir $ image_files $ check_env
+      const replay $ out $ engine $ tier $ session_file $ bundle_path $ image_files $ check_env
       $ print_out_root)
 
 let bench_cmd =
@@ -501,7 +502,7 @@ let () =
        (Cmd.group
           ~default:
             Term.(
-              const console $ out $ engine $ headless $ session_file $ bundle_dir $ image_files
+              const console $ out $ engine $ headless $ session_file $ bundle_path $ image_files
               $ load_file $ lenient $ frames_dir $ print_text $ record $ kitty $ speed $ measure
               $ typed $ policy $ play $ clocks_run $ check_env $ print_out_root)
           (Cmd.info "rk86_console" ~doc:"The Radio-86RK in a terminal.")

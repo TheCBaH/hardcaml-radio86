@@ -88,5 +88,10 @@ let run () =
     (fun (l : Session.line) -> Printf.printf "@%s %s\n" (Clock.to_string l.cycle) (action l.action))
     (Bundle.session bundle).lines;
   check "the bundled image" (Bundle.resolve bundle ~sha256 = image);
+  let archive = Rk86_web_core.Tar.write (Bundle.entries bundle) in
+  Printf.printf "archive of %d bytes, sha256 %s\n" (String.length archive) (Session.digest archive);
+  let files = ok (Rk86_web_core.Tar.read archive) in
+  let again = ok (Bundle.load (fun name -> Ok (List.assoc_opt name files))) in
+  check "the archived image" (Bundle.resolve again ~sha256 = image);
   Loop.close loop;
   Fixtures.run ()

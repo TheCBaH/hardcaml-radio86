@@ -14,8 +14,3 @@
   jsont.bytesrw
   i8080_trace
   rk86_stream))
-
-(rule
- (with-stdout-to
-  labels_data.ml
-  (run gen/gen_labels.exe %{dep:../../thirdparty/rk86-monitor/monitor.sym})))

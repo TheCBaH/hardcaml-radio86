@@ -5,3 +5,10 @@
  (name rk86_stream)
  (public_name hardcaml-radio86.rk86_stream)
  (libraries i8080_core))
+
+(rule
+ (with-stdout-to
+  labels_data.ml
+  (run
+   gen/gen_labels.exe
+   %{dep:../../../thirdparty/rk86-monitor/monitor.sym})))

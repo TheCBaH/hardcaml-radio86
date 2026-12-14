@@ -1,6 +1,6 @@
 module Analysis = Rk86_observe.Analysis
 module Events = Rk86_observe.Events
-module Observe = Rk86_observe.Observe
+module Observe = Rk86_stream.Observe
 
 type t = {
   decoder : Observe.decoder;
@@ -12,7 +12,7 @@ type out = { events : Events.t list; records : Analysis.record list }
 
 let create ?(image = "") ~resolve header =
   {
-    decoder = Observe.of_samples Rk86_observe.Bindings.top header;
+    decoder = Observe.of_samples ~snapshot:Fetch_accepted header;
     resolve;
     analysis = Analysis.init ~ram:(Rk86.Sim.image image) ();
   }

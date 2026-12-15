@@ -95,6 +95,26 @@ let%expect_test "from_worker" =
     {type: "error", text: "no tape"}
     |}]
 
+let%expect_test "glyphs" =
+  let message atlas : Protocol.from_worker = Glyphs atlas in
+  List.iter
+    (fun atlas ->
+      let w = Protocol.from_worker_wire (message atlas) in
+      (match w with
+      | Object fields -> print_endline (String.concat " " (List.map fst fields))
+      | _ -> print_endline "no object");
+      match Protocol.from_worker_of_wire w with
+      | Ok m -> if m <> message atlas then print_endline "not the same message back"
+      | Error e -> print_endline e)
+    [ Font (Bytes.make 1280 '?'); Rk86_web_core.Glyph_atlas.unicode; Font (Bytes.make 10 '?') ];
+  [%expect
+    {|
+    type width lines underline rows
+    type width lines underline chars
+    type width lines underline rows
+    bad glyphs
+    |}]
+
 let%expect_test "refused" =
   let show w =
     match (Protocol.to_worker_of_wire w, Protocol.from_worker_of_wire w) with

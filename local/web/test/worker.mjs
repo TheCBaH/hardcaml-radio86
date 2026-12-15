@@ -2,9 +2,9 @@
 // the worker exports and the frames it posted, for a native replay to compare
 // (rk86_cells_check). What it writes holds screens: a private directory.
 // usage: node worker.mjs <rk86.mjs> <program> <scenario> <directory>
-import { writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { start } from '../app/worker_host.mjs';
 import { rk86Engine } from '../wasm/rk86_engine.mjs';
@@ -12,11 +12,19 @@ import { rk86Engine } from '../wasm/rk86_engine.mjs';
 const [modulePath, program, scenario, directory] = process.argv.slice(2);
 const load = (path) => import(pathToFileURL(resolve(path)));
 
+// the files of the site, from where the repository has them
+const emulator = fileURLToPath(new URL('../../../thirdparty/emu80v4/dist/rk86/', import.meta.url));
+const site = { 'roms/sgr.bin': `${emulator}sgr.bin` };
+
 const frames = [];
 const notes = [];
+let glyphs;
 let listener = () => {};
 const scope = {
+    fetch: async (name) =>
+        site[name] ? new Response(readFileSync(site[name])) : new Response(null, { status: 404 }),
     postMessage(m) {
+        if (m.type === 'glyphs') glyphs = m;
         if (m.type === 'error') fail(`the worker says: ${m.text}`);
         if (m.type === 'frame') frames.push(m);
         if (m.type === 'note') notes.push(m.text);
@@ -101,6 +109,7 @@ send({ type: 'hello', version: 'rk86-web/1' });
 const { backend } = await ready;
 send({ type: 'speed', speed: 'max' });
 await scenarios[scenario]();
+if (glyphs?.rows?.length !== 128 * glyphs?.lines) fail('no font glyphs');
 await exportSession();
 console.log(`worker test ${scenario}: ${backend}: ${frames.length} frames, ${notes.length} notes`);
 process.exit(0);

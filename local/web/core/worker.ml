@@ -10,9 +10,11 @@ module type Host = sig
   val now_ms : unit -> float
   val post : Wire.t -> unit
   val defer : float -> (unit -> unit) -> unit
+  val fetch : string -> ((string, string) result -> unit) -> unit
 end
 
 let status_ms = 250.
+let font = "roms/sgr.bin"
 
 (* the keys that tap a text, and whether every character has one *)
 let typed text =
@@ -70,6 +72,14 @@ module Make (E : Rk86_session.Engine.S) (H : Host) = struct
     in
     { loop; pacer; delay; keys = Web_keys.empty; status_due = 0.; shown = Monitor }
 
+  let glyphs () =
+    H.fetch font (fun file ->
+        match Result.bind file Glyph_atlas.of_font with
+        | Ok atlas -> send (Glyphs atlas)
+        | Error m ->
+            send (Note ("no font: " ^ m));
+            send (Glyphs Glyph_atlas.unicode))
+
   let export s =
     match Bundle.make (Loop.session s.loop) ~images:(Loop.images s.loop) with
     | Error m -> error ("export: " ^ m)
@@ -123,6 +133,7 @@ module Make (E : Rk86_session.Engine.S) (H : Host) = struct
         t.session <- Some s;
         send (Ready { version; build = H.build; backend = H.backend });
         status s;
+        glyphs ();
         H.defer 0. (fun () -> run s)
     | Ok (Hello { version }), None -> error ("the page speaks " ^ version)
     | Ok _, None -> error "no hello yet"

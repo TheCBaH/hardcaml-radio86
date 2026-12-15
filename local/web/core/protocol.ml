@@ -33,6 +33,7 @@ type from_worker =
       policy : Inject.policy;
       state : [ `Running | `Paused | `Switching of float | `Stepping ];
     }
+  | Glyphs of Glyph_atlas.t
   | Note of string
   | Bundle of { name : string; bytes : Bytes.t }
   | Error of string
@@ -100,6 +101,19 @@ let from_worker_wire = function
            ("policy", name_of policies policy);
          ]
         @ state)
+  | Glyphs atlas ->
+      let glyphs : string * Wire.t =
+        match atlas with
+        | Font rows -> ("rows", Bytes rows)
+        | Unicode chars -> ("chars", List (List.map (fun c -> Wire.Int c) (Array.to_list chars)))
+      in
+      message "glyphs"
+        [
+          ("width", Int Glyph_atlas.width);
+          ("lines", Int Glyph_atlas.lines);
+          ("underline", Int Glyph_atlas.underline);
+          glyphs;
+        ]
   | Note text -> message "note" [ ("text", String text) ]
   | Bundle { name; bytes } -> message "bundle" [ ("name", String name); ("bytes", Bytes bytes) ]
   | Error text -> message "error" [ ("text", String text) ]
@@ -113,6 +127,18 @@ let get w name decode =
   | Some v -> Option.to_result ~none:("bad " ^ name) (decode v)
 
 let kind w = get w "type" Wire.string
+
+let glyphs w : Glyph_atlas.t option =
+  let code_points l =
+    let ints = List.filter_map Wire.int l in
+    if List.length ints = 128 && List.length l = 128 then
+      Some (Glyph_atlas.Unicode (Array.of_list ints))
+    else None
+  in
+  match (Wire.field "rows" w, Wire.field "chars" w) with
+  | Some (Bytes rows), None when Bytes.length rows = 128 * Glyph_atlas.lines -> Some (Font rows)
+  | None, Some (List chars) -> code_points chars
+  | _ -> None
 
 let to_worker_of_wire w =
   let int = get w "id" Wire.int in
@@ -202,6 +228,9 @@ let from_worker_of_wire w =
         | _ -> Result.error "bad state"
       in
       Ok (Status { cycle; rate; tier; policy; state })
+  | "glyphs" ->
+      let* atlas = Option.to_result ~none:"bad glyphs" (glyphs w) in
+      Ok (Glyphs atlas)
   | "note" ->
       let* text = get w "text" Wire.string in
       Ok (Note text)

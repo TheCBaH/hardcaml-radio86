@@ -10,6 +10,10 @@ external post : host -> js -> unit = "post" [@@mel.send]
 external bytes : host -> string -> js = "bytes" [@@mel.send]
 external defer : host -> float -> ((unit -> unit)[@mel.uncurry]) -> unit = "defer" [@@mel.send]
 external listen : host -> ((js -> unit)[@mel.uncurry]) -> unit = "listen" [@@mel.send]
+
+external fetch : host -> string -> ((bool -> string -> unit)[@mel.uncurry]) -> unit = "fetch"
+[@@mel.send]
+
 external inj : 'a -> js = "%identity"
 external as_bool : js -> bool = "%identity"
 external as_float : js -> float = "%identity"
@@ -50,6 +54,7 @@ module Host = struct
   let now_ms () = now host
   let post w = post host (js w)
   let defer ms f = defer host ms f
+  let fetch name k = fetch host name (fun ok data -> k (if ok then Ok data else Error data))
 end
 
 module Worker = Rk86_web_core.Worker.Make (Rk86_wasm_engine_mel) (Host)

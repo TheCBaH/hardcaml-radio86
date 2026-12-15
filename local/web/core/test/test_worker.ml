@@ -6,12 +6,16 @@ module Wire = Rk86_web_core.Wire
 let deferred : (unit -> unit) Queue.t = Queue.create ()
 let posted : Protocol.from_worker Queue.t = Queue.create ()
 
+let site : (string -> (string, string) result) ref =
+  ref (function "roms/sgr.bin" -> Ok Rk86.Roms.font | name -> Error ("no " ^ name))
+
 module Host = struct
   let backend = "test"
   let build = "0123abc"
   let now_ms () = 0.
   let post w = Queue.add (Result.get_ok (Protocol.from_worker_of_wire w)) posted
   let defer _ f = Queue.add f deferred
+  let fetch name k = k (!site name)
 end
 
 module Worker = Rk86_web_core.Worker.Make (Rk86_engine.Cyclesim_engine) (Host)
@@ -25,6 +29,8 @@ let show : Protocol.from_worker -> unit = function
   | Status { cycle; policy; _ } ->
       Printf.printf "status %s %s\n" (Clock.to_string cycle)
         (match policy with Monitor -> "monitor" | Game -> "game")
+  | Glyphs (Font _) -> print_endline "glyphs of the font"
+  | Glyphs (Unicode _) -> print_endline "glyphs of Unicode"
   | Note text -> Printf.printf "note %s\n" text
   | Bundle { name; bytes } ->
       let files = Result.get_ok (Tar.read (Bytes.to_string bytes)) in
@@ -59,6 +65,7 @@ let%expect_test "messages, rounds and an export" =
     error the page speaks rk86-web/0
     ready rk86-web/1 0123abc test
     status 0 monitor
+    glyphs of the font
     |}];
   send w (Hello { version = Protocol.version });
   send w (Set_policy Game);
@@ -102,4 +109,15 @@ let%expect_test "messages, rounds and an export" =
     432139 keys 0000000000000000 0
     592139 reset
     912139 stop
+    |}]
+
+let%expect_test "a font that is not there" =
+  (site := fun _ -> Error "404");
+  send (Worker.create ()) (Hello { version = Protocol.version });
+  [%expect
+    {|
+    ready rk86-web/1 0123abc test
+    status 0 monitor
+    note no font: 404
+    glyphs of Unicode
     |}]

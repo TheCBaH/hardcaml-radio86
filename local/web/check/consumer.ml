@@ -79,7 +79,12 @@ let messages ~clock cells =
           state = `Switching 0.25;
         };
       Protocol.frame ~clock cells;
-    ]
+    ];
+  (* the code points of the glyphs, from string literals that the builds hold differently *)
+  let glyphs = Protocol.Glyphs Rk86_web_core.Glyph_atlas.unicode in
+  let w = Protocol.from_worker_wire glyphs in
+  check "the glyphs read back" (Protocol.from_worker_of_wire w = Ok glyphs);
+  Printf.printf "glyphs %s\n" (Session.digest (Rk86_web_core.Wire.show w))
 
 let run () =
   clocks ();

@@ -33,6 +33,7 @@ type from_worker =
       policy : Rk86_console_core.Inject.policy;
       state : [ `Running | `Paused | `Switching of float | `Stepping ];
     }
+  | Glyphs of Glyph_atlas.t  (** What to draw a {!Frame}'s codes with, after [hello]. *)
   | Note of string
   | Bundle of { name : string; bytes : Bytes.t }  (** A ustar archive ({!Tar}). *)
   | Error of string

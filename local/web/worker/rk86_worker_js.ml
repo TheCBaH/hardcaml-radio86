@@ -37,6 +37,12 @@ module Host = struct
   let now_ms () = Js.float_of_number (call "now" [||])
   let post w = ignore (call "post" [| js w |])
   let defer ms f = ignore (call "defer" [| inj (Js.number_of_float ms); inj (Js.wrap_callback f) |])
+
+  let fetch name k =
+    let answer ok data =
+      k (if Js.to_bool ok then Ok (Js.to_bytestring data) else Error (Js.to_string data))
+    in
+    ignore (call "fetch" [| inj (Js.string name); inj (Js.wrap_callback answer) |])
 end
 
 module Worker = Rk86_web_core.Worker.Make (Rk86_wasm_engine_jsoo) (Host)

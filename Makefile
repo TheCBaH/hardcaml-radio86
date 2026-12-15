@@ -6,7 +6,7 @@ RIVET_TOOL = scripts/rivet-tool.sh
 SEEDS ?= 24
 UNITS ?= 150
 
-.PHONY: deps versions build test test-observatory test-vm80a test-local test-workloads test-float53 decode-bench workloads-vm80a fmt fmt-check fetch observe-test rtl-test verilog-test exerciser-test synth-stat lockstep-test rtl-lockstep-test pin-check signals-check stage-uploads rom-scan rk86-test rk86-verilog-test rk86-long-test rk86-bounded-test rk86-ref-test rk86-engine-test rk86-oracle-test web-wasm web-callscript web-node-test web-bench web-check allowlist-check ci clean
+.PHONY: deps versions build test test-observatory test-vm80a test-local test-workloads test-float53 decode-bench workloads-vm80a fmt fmt-check fetch observe-test rtl-test verilog-test exerciser-test synth-stat lockstep-test rtl-lockstep-test pin-check signals-check stage-uploads rom-scan rk86-test rk86-verilog-test rk86-long-test rk86-bounded-test rk86-ref-test rk86-engine-test rk86-oracle-test web-wasm web-callscript web-node-test web-bench web-check web-site web-site-check allowlist-check ci clean
 
 deps:
 	opam install . --deps-only --with-test -y
@@ -148,6 +148,13 @@ web-bench: web-wasm
 # The consumer of the pure libraries, natively and under node as js_of_ocaml and Melange build it: one output.
 web-check:
 	local/scripts/web-check.sh
+
+# The site of the web console, _build/web/site, and the check of what of it may be published.
+web-site: web-wasm
+	local/scripts/web-site.sh
+
+web-site-check:
+	local/scripts/web-site-check.sh
 
 # The closure of each pure library holds nothing native.
 allowlist-check:

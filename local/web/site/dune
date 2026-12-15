@@ -1,0 +1,14 @@
+; The check of the site against a stand-in of it: the built files are stubs.
+
+(cram
+ (deps
+  %{project_root}/local/scripts/web-site-check.sh
+  %{project_root}/local/scripts/rom-scan.sh
+  %{project_root}/local/web/site.manifest
+  %{project_root}/local/web/app/index.html
+  %{project_root}/local/web/app/about.html.in
+  %{project_root}/PROVENANCE.md
+  %{project_root}/thirdparty/emu80v4/dist/rk86/rk86.rom
+  %{project_root}/thirdparty/emu80v4/dist/rk86/sgr.bin
+  (glob_files
+   %{project_root}/thirdparty/emu80v4/dist/rk86/sdcard/GAMES/{TETRIS1,XONIX}.RK)))

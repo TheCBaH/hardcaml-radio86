@@ -5,9 +5,11 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Radio-86RK</title>
     <link rel="stylesheet" href="styles.css" />
+    <link rel="icon" href="data:," />
   </head>
   <body>
     <main>
+      <p id="preview">Preview, built from the development branch: it may change or break.</p>
       <canvas id="screen" width="936" height="600" aria-label="Radio-86RK screen"></canvas>
       <div id="controls">
         <label
@@ -37,6 +39,7 @@
       </div>
       <div id="status" role="status">starting</div>
       <div id="note"></div>
+      <a href="about.html">About these files</a>
     </main>
     <script type="module" src="main.mjs"></script>
   </body>

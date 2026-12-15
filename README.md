@@ -138,6 +138,13 @@ pieces of the RK86 monitor and font, raw or as hex, and the monitor's strings. A
 `summary-check.sh` rewrites each through that type's codec, refusing unknown or repeated members, and runs
 `rom-scan.sh` on the result; the workflows upload summaries only if it succeeds.
 
+The one exception is the web console's site, a preview of which may be published with GitHub Pages. It holds
+ROM bytes: `rk86.wasm` has the monitor and the font as the circuit's ROMs, `roms/sgr.bin` is the font, and
+`tapes/TETRIS1.RK` and `tapes/XONIX.RK` are the games. `make web-site` assembles it and `make web-site-check`
+refuses it unless it is exactly the files of [`local/web/site.manifest`](local/web/site.manifest), the hosted
+ones are those of [PROVENANCE.md](PROVENANCE.md), its `about.html` attributes them, its page says it is a
+preview and no other file holds ROM bytes. No ROM of a user's is hosted.
+
 ## Licence
 
 MIT. vm80a is CC BY 3.0 (1801BM1), used unmodified through the released `vm80a_sim`.

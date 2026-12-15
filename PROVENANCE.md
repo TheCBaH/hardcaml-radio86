@@ -41,8 +41,20 @@ rk86-monitor has no licence file and states none. Only the names and values in `
 - The Verilog, netlists, waveforms, memory dumps, traces and screens of a machine that runs the monitor or
   shows the font hold ROM bytes too.
 
-None of this is committed, CI publishes none of the ROM-bearing outputs (README, "What CI publishes"), and
-whether a release carries any is decided for each release.
+None of this is committed. CI publishes none of the ROM-bearing outputs but the files of the site below
+(README, "What CI publishes"), and whether a release carries any is decided for each release.
+
+## What the site publishes
+
+The files of the web console's site that hold these bytes. `about.html` there attributes each of them, and
+`web-site-check.sh` compares the hosted ones with the tables of this file.
+
+| File of the site | What it holds |
+| --- | --- |
+| `rk86.wasm` | The monitor, with the restored byte, and the font, compiled into the circuit |
+| `roms/sgr.bin` | The font |
+| `tapes/TETRIS1.RK` | The game tape of that name (below) |
+| `tapes/XONIX.RK` | The game tape of that name (below) |
 
 ## The game tapes
 

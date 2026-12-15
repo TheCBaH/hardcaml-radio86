@@ -143,7 +143,11 @@ session() { # scenario, build, program
     mkdir -p "$out"
     [ "$1" = boot ] || cp "$dir/worker/$1.reference" "$out/reference.txt"
     node local/web/test/worker.mjs "$root/_build/web/rk86.mjs" "$3" "$1" "$out"
-    "$check_cells" --engine batched --bundle "$out/session.tar" --frames "$out/frames.txt"
+    # one for each export: session.tar with frames.txt, and those with a suffix
+    for tar in "$out"/session*.tar; do
+        frames=${tar%.tar}.txt
+        "$check_cells" --engine batched --bundle "$tar" --frames "$out/frames${frames#"$out/session"}"
+    done
 }
 
 mkdir -p "$dir/worker"

@@ -10,6 +10,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { start } from '../app/worker_host.mjs';
 import { rk86Engine } from '../wasm/rk86_engine.mjs';
+import { keyLines } from './session.mjs';
 
 const [modulePath, program, scenario, directory] = process.argv.slice(2);
 const load = (path) => import(pathToFileURL(resolve(path)));
@@ -77,11 +78,59 @@ const line = (f) =>
     [f.clock, f.rows, f.columns, f.cursor ? f.cursor.join(',') : '-', hex(f.codes), hex(f.attrs)]
         .join(' ');
 
-// a key goes down and up, as a browser reports it
-function press(code, key, flags = {}) {
-    const event = { code, key, shift: false, ctrl: false, ...flags };
-    request('key', { down: true, ...event });
-    request('key', { down: false, ...event });
+// a key goes down or up, as a browser reports it
+const move = (down) => (code, key, flags = {}) =>
+    request('key', { down, code, key, shift: false, ctrl: false, ...flags });
+const down = move(true);
+const up = move(false);
+function press(code, key, flags) {
+    down(code, key, flags);
+    up(code, key, flags);
+}
+// what was sent before has been delivered once a round has posted
+const round = () => next('round', (m) => m.type === 'frame' || m.type === 'status');
+// frames of emulated time, 20 ms each
+function pass(count) {
+    let n = 0;
+    return next(`${count} frames`, (m) => m.type === 'frame' && ++n === count);
+}
+
+function ends(lines, ...tail) {
+    const last = lines.slice(-tail.length);
+    if (last.join() !== tail.join()) fail(`keys end ${last.join(', ')}, not ${tail.join(', ')}`);
+}
+
+const NONE = '0000000000000000 0';
+
+// US Shift+2, which types @ there: the game keys hold both places, and the monitor taps its own @
+// once. The policy changes in the round of the chord each way.
+async function shift2() {
+    const shift = ['ShiftLeft', 'Shift', { shift: true }];
+    const two = ['Digit2', '@', { shift: true }];
+    const typed = (c) => screen(c, (lines) => last(lines).includes(c));
+    send({ type: 'policy', policy: 'game' });
+    down(...shift);
+    down(...two);
+    await typed('"');
+    up(...shift);
+    await round();
+    up(...two);
+    await round();
+    send({ type: 'policy', policy: 'monitor' });
+    down(...shift);
+    down(...two);
+    up(...two);
+    up(...shift);
+    await typed('@');
+    const lines = await exportSession();
+    ends(
+        lines,
+        '0000000000040000 1',
+        '0000000000040000 0',
+        NONE,
+        '0000000100000000 0',
+        NONE,
+    );
 }
 
 const scenarios = {
@@ -96,8 +145,34 @@ const scenarios = {
         press('KeyF', 'f');
         press('Enter', 'Enter');
         await screen('dump', (lines) => lines.some((l) => l.startsWith('03F0')) && prompt(lines));
+        await shift2();
+    },
+    async XONIX() {
+        await game('XONIX');
+        await play();
     },
 };
+
+// an export with a key held, then keys while another tape loads: it still starts, and none stays down
+async function play() {
+    const started = 'the program started: game keys';
+    if (!notes.some((n) => n.endsWith(started))) {
+        await next(started, (m) => m.type === 'note' && m.text.endsWith(started));
+    }
+    down('ArrowRight', 'ArrowRight');
+    await round();
+    ends(await exportSession('-held'), '0000000000004000 0');
+    up('ArrowRight', 'ArrowRight');
+    await pass(10);
+    request('load', { tape: 'TETRIS1' });
+    await next('load', (m) => m.type === 'note' && m.text === 'loading TETRIS1');
+    down('ArrowLeft', 'ArrowLeft');
+    press('KeyA', 'a');
+    await screen('the other game', (lines) => lines.some((l) => l.includes('<<<')));
+    up('ArrowLeft', 'ArrowLeft');
+    await pass(10);
+    ends(await exportSession(), NONE);
+}
 
 // the codes and attributes of a line of Cells_log, but for the underline, which the cursor blinks
 const shown = (codes, attrs) => `${codes} ${hex(Buffer.from(attrs, 'hex').map((a) => a & ~4))}`;
@@ -116,13 +191,16 @@ async function game(name) {
     );
 }
 
-async function exportSession() {
+// writes session<suffix>.tar and the frames it covers, and gives its key lines
+async function exportSession(suffix = '') {
     const bundle = next('bundle', (m) => m.type === 'bundle');
     request('export');
     const { name, bytes } = await bundle;
     if (!/^rk86-session-\d+\.tar$/.test(name)) fail(`a bundle named ${name}`);
-    writeFileSync(join(directory, 'session.tar'), bytes);
-    writeFileSync(join(directory, 'frames.txt'), frames.map((f) => `${line(f)}\n`).join(''));
+    writeFileSync(join(directory, `session${suffix}.tar`), bytes);
+    const covered = frames.map((f) => `${line(f)}\n`).join('');
+    writeFileSync(join(directory, `frames${suffix}.txt`), covered);
+    return keyLines(bytes);
 }
 
 const { default: createRk86 } = await load(modulePath);

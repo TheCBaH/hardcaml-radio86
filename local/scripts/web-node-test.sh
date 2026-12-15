@@ -127,17 +127,8 @@ done
 worker=local/web/worker
 opam exec -- dune build ./$worker/rk86_worker_js.bc.js @$worker/mel/melange \
     local/bin/rk86_console.exe local/bin/rk86_cells_check.exe
-console=$root/_build/default/local/bin/rk86_console.exe
 check_cells=$root/_build/default/local/bin/rk86_cells_check.exe
-games=thirdparty/emu80v4/dist/rk86/sdcard/GAMES
 
-reference() { # tape
-    rm -rf "${RK86_OUT:?}/rk86/private/sessions/web-$1"
-    "$console" --headless --engine batched --load "$games/$1.RK" --clocks 48000000 \
-        --record "web-$1"
-    "$check_cells" --engine batched --bundle "$RK86_OUT/rk86/private/sessions/web-$1" \
-        > "$dir/worker/$1.reference"
-}
 session() { # scenario, build, program
     out=$dir/worker/$2/$1
     mkdir -p "$out"
@@ -152,7 +143,7 @@ session() { # scenario, build, program
 
 mkdir -p "$dir/worker"
 for tape in TETRIS1 XONIX; do
-    spawn "$dir/worker/$tape.console" reference $tape
+    spawn "$dir/worker/$tape.console" local/scripts/web-reference.sh $tape "$dir/worker/$tape.reference"
 done
 join
 for scenario in boot TETRIS1 XONIX; do

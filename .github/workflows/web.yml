@@ -43,7 +43,7 @@ jobs:
         run: ${{ steps.container.outputs.exec }} make web-check
       - name: Adapters over the WebAssembly engine under Node
         run: ${{ steps.container.outputs.exec }} make web-node-test
-      - name: The site and what of it may be published
-        run: ${{ steps.container.outputs.exec }} make web-site web-site-check
+      - name: The site, what of it may be published, and it in Chromium
+        run: ${{ steps.container.outputs.exec }} make web-site web-site-check web-e2e
       - name: Throughput and size of each build
         run: ${{ steps.container.outputs.exec }} make web-bench

@@ -1,7 +1,7 @@
 #!/bin/sh
-# The Node tests of the web build (make web-wasm): the engine's shim, the page's renderer, the adapters of
-# local/web/engine as js_of_ocaml and Melange build them against the native batched engine, and the
-# console's worker of local/web/worker, whose exports are replayed natively. The call scripts,
+# The Node tests of the web build (make web-wasm): the engine's shim, the page's renderer and download, the
+# adapters of local/web/engine as js_of_ocaml and Melange build them against the native batched engine,
+# and the console's worker of local/web/worker, whose exports are replayed natively. The call scripts,
 # images, sessions and results are in the private tree.
 # usage: web-node-test.sh   (RK86_OUT as make web-node-test sets it)
 set -eu
@@ -15,7 +15,7 @@ rm -rf "$dir"
 mkdir -p "$dir" "$TMPDIR"
 
 RK86_MODULE=$root/_build/web/rk86.mjs RK86_TEST_MODULE=$root/_build/web/rk86-test.mjs \
-    node --test local/web/test/shim.test.mjs local/web/test/renderer.test.mjs
+    node --test local/web/test/shim.test.mjs local/web/test/renderer.test.mjs local/web/test/download.test.mjs
 
 check=local/web/engine/check
 opam exec -- dune build local/rk86/engine/callscript/rk86_callscript.exe \

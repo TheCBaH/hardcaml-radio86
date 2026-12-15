@@ -1,5 +1,6 @@
 // The page: the worker's frames on the canvas and its status, and the keyboard and controls as
 // messages to it (rk86-web/1).
+import { download } from './download.mjs';
 import { Screen } from './renderer.mjs';
 
 const element = (id) => document.getElementById(id);
@@ -36,6 +37,10 @@ const receive = {
         element('status').textContent =
             `${seconds} s  ${Math.round(100 * m.rate)}%  ${m.state}  keys: ${m.policy}`;
         if (document.activeElement !== element('policy')) element('policy').value = m.policy;
+    },
+    bundle(m) {
+        download(m, document);
+        note(`saved ${m.name}`);
     },
     note: (m) => note(m.text),
     error: (m) => note(m.text, true),
@@ -80,6 +85,10 @@ element('tape').addEventListener('change', (e) => {
 });
 element('reset').addEventListener('click', (e) => {
     request('reset');
+    e.currentTarget.blur();
+});
+element('export').addEventListener('click', (e) => {
+    request('export');
     e.currentTarget.blur();
 });
 for (const [name, message] of [

@@ -125,6 +125,30 @@
  (libraries rk86_engine rk86_console_machine))
 
 (library
+ (name rk86_console_loop_stops)
+ (modules test_loop_stops)
+ (inline_tests)
+ (preprocess
+  (pps ppx_expect))
+ (libraries rk86_engine rk86_console_machine))
+
+(library
+ (name rk86_console_retier)
+ (modules test_retier)
+ (inline_tests)
+ (preprocess
+  (pps ppx_expect))
+ (libraries rk86_engine rk86_console_machine))
+
+(library
+ (name rk86_console_retier_state)
+ (modules test_retier_state)
+ (inline_tests)
+ (preprocess
+  (pps ppx_expect))
+ (libraries rk86_engine rk86_console_machine))
+
+(library
  (name rk86_console_loop_reset)
  (modules test_loop_reset)
  (inline_tests)

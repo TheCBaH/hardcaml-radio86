@@ -7,14 +7,32 @@ module Stop = Rk86_session.Stop
 module Decode = Rk86_session.Decode
 
 type item = Request of Inject.request | Action of Session.action
+type mem_view = Physical | Cpu
+type mem_byte = Byte of int | Io | Unavailable
+
+(* what the bus answers for an address, with the bytes of the RAM and of the ROM at hand *)
+let physical_byte ~ram ~rom a =
+  if a < 0x8000 then ram a else if a >= 0xf800 then rom (a - 0xf800) else Unavailable
+
+let cpu_byte ~ram ~rom ~shadowed a =
+  if a >= 0xf000 then rom (a land 0x7ff)
+  else if a >= 0x8000 then Io
+  else if a >= 0x1000 then ram a
+  else
+    match shadowed with
+    | Some true -> rom (a land 0x7ff)
+    | Some false -> ram a
+    | None -> Unavailable
 
 let min_slice = 1_000
 let max_slice = 4_000_000
 
 module Make (E : Rk86_session.Engine.S) = struct
   type t = {
-    e : E.t;
-    d : Decode.t;
+    mutable e : E.t;
+    mutable d : Decode.t;
+    mutable tier : Samples.tier;
+    watch : int list;
     initial : string;
     images : sha256:string -> string;
     loaded : (string, string) Hashtbl.t;
@@ -24,6 +42,8 @@ module Make (E : Rk86_session.Engine.S) = struct
     budget_ms : float;
     now_ms : unit -> float;
     mutable also : Stop.t;
+    mutable breaks : int list;  (** sorted *)
+    mutable frozen : bool;
     mutable pending : Inject.request list;  (** oldest first *)
     mutable scripted : (Clock.t * item) list;  (** by clock *)
     mutable lines : Session.line list;  (** newest first *)
@@ -35,7 +55,13 @@ module Make (E : Rk86_session.Engine.S) = struct
     mutable still : int;
   }
 
-  type batch = { events : Events.t list; records : Analysis.record list; clocks : int; ms : float }
+  type batch = {
+    events : Events.t list;
+    records : Analysis.record list;
+    clocks : int;
+    ms : float;
+    hits : Stop.t;
+  }
 
   let create ?(tier = Samples.Console) ?(watch = Rk86_stream.Observe.Watch.monitor) ?config
       ?(image = "") ?(images = Rk86_session.Engine.no_images) ?(slice = 160_000) ?(adaptive = true)
@@ -48,6 +74,8 @@ module Make (E : Rk86_session.Engine.S) = struct
     {
       e;
       d = Decode.create ~image ~resolve:images (E.header e);
+      tier;
+      watch;
       initial = image;
       images;
       loaded;
@@ -57,6 +85,8 @@ module Make (E : Rk86_session.Engine.S) = struct
       budget_ms;
       now_ms;
       also = Stop.none;
+      breaks = [];
+      frozen = false;
       pending = [];
       scripted = [];
       lines = [];
@@ -122,8 +152,8 @@ module Make (E : Rk86_session.Engine.S) = struct
 
   let stop_set t =
     let i = Inject.stop t.inj in
-    Stop.of_list
-      (List.filter (fun k -> Stop.mem i k || Stop.mem t.also k) [ Stop.Watched_fetch; Ppi_read ])
+    let injector = List.filter (Stop.mem i) [ Stop.Watched_fetch; Ppi_read ] in
+    Stop.union (Stop.of_list injector) t.also
 
   let take_records t records =
     List.iter
@@ -138,27 +168,33 @@ module Make (E : Rk86_session.Engine.S) = struct
         | _ -> ())
       records
 
-  let adapt t ~clocks ~ms =
-    if t.adaptive && clocks = t.slice && ms > 0. then begin
+  let adapted t ~slice ~clocks ~ms =
+    if t.adaptive && clocks = slice && ms > 0. then begin
       (* in float: slice times the budget passes 32 bits *)
-      let target = float_of_int t.slice *. t.budget_ms /. ms in
-      let target = int_of_float (Float.min target (float_of_int (2 * t.slice))) in
-      let target = max (t.slice / 2) target in
-      t.slice <- max min_slice (min max_slice target)
+      let target = float_of_int slice *. t.budget_ms /. ms in
+      let target = int_of_float (Float.min target (float_of_int (2 * slice))) in
+      let target = max (slice / 2) target in
+      max min_slice (min max_slice target)
     end
+    else slice
 
-  let round ?(poll = fun _ -> []) ?stop_at t =
+  let adapt t ~clocks ~ms = t.slice <- adapted t ~slice:t.slice ~clocks ~ms
+
+  let round ?(poll = fun _ -> []) ?stop_at ?limit t =
+    if t.frozen then invalid_arg "Loop.round: a retier is in flight";
+    (match limit with Some l when l < 1 -> invalid_arg "Loop.round: limit" | _ -> ());
     let now = cycle t in
     (match stop_at with
     | Some s when Clock.O.(now >= s) -> invalid_arg "Loop.round: at the stop"
     | _ -> ());
     let b = bound t ~stop_at in
+    let b = match limit with Some l -> min b l | None -> b in
     (* two rounds in a row that run nothing would be a loop with no end *)
     let b = if b = 0 && t.still >= 2 then 1 else b in
     if b = 0 then begin
       t.still <- t.still + 1;
       deliver t ~now ~final:false ~events:[] ~polled:[];
-      { events = []; records = []; clocks = 0; ms = 0. }
+      { events = []; records = []; clocks = 0; ms = 0.; hits = Stop.none }
     end
     else begin
       t.still <- 0;
@@ -175,9 +211,10 @@ module Make (E : Rk86_session.Engine.S) = struct
       let final = Option.fold stop_at ~none:false ~some:(Clock.equal end_) in
       let polled = if final then [] else poll t in
       deliver t ~now:end_ ~final ~events:out.events ~polled;
-      { events = out.events; records = out.records; clocks; ms }
+      { events = out.events; records = out.records; clocks; ms; hits = E.hits t.e }
     end
 
+  let boundary t = deliver t ~now:(cycle t) ~final:false ~events:[] ~polled:[]
   let cells t = Option.map snd t.cells
   let frame_clock t = Option.map fst t.cells
 
@@ -220,6 +257,146 @@ module Make (E : Rk86_session.Engine.S) = struct
       (Session.digests (session t))
 
   let decoder t = t.d
+  let tier t = t.tier
+  let frozen t = t.frozen
+  let breaks t = t.breaks
+
+  let set_breaks t addrs =
+    if List.exists (fun a -> a < 0 || a > 0xffff) addrs then
+      invalid_arg "Loop.set_breaks: address out of range";
+    let addrs = List.sort_uniq Int.compare addrs in
+    List.iter (fun a -> if not (List.mem a addrs) then E.set_break t.e a false) t.breaks;
+    List.iter (fun a -> if not (List.mem a t.breaks) then E.set_break t.e a true) addrs;
+    t.breaks <- addrs
+
+  let mem t view ~addr ~len =
+    if addr < 0 || len < 0 || addr + len > 0x10000 then invalid_arg "Loop.mem: out of range";
+    let read f a = match f with Some f -> Byte (f a) | None -> Unavailable in
+    let ram = read (E.ram t.e) and rom = read (E.rom t.e) in
+    let byte =
+      match view with
+      | Physical -> physical_byte ~ram ~rom
+      | Cpu -> cpu_byte ~ram ~rom ~shadowed:(E.shadowed t.e)
+    in
+    Array.init len (fun i -> byte (addr + i))
+
+  type retier = {
+    loop : t;
+    target : Samples.tier;
+    at : Clock.t;
+    mutable rslice : int;
+    mutable pair : (E.t * Decode.t) option;
+    mutable todo : Session.line list;  (** the log, to apply as the clock reaches it *)
+    mutable open_ : bool;
+  }
+
+  let retier_start ?slice t target =
+    if t.frozen then invalid_arg "Loop.retier_start: a retier is in flight";
+    t.frozen <- true;
+    let replayed (l : Session.line) =
+      match l.action with Keys _ | Reset | Load _ -> true | Stop | Checkpoint _ -> false
+    in
+    {
+      loop = t;
+      target;
+      at = cycle t;
+      rslice = max 1 (Option.value slice ~default:t.slice);
+      pair = None;
+      todo = List.filter replayed (lines t);
+      open_ = true;
+    }
+
+  let close_pair r =
+    Option.iter
+      (fun (e, d) ->
+        (try ignore (Decode.close d) with _ -> ());
+        try E.close e with _ -> ())
+      r.pair;
+    r.pair <- None
+
+  (* the loop goes on as it was, or as the replacement has it, with what was asked in the meantime *)
+  let resume r =
+    r.open_ <- false;
+    r.loop.frozen <- false;
+    boundary r.loop
+
+  let fraction r e =
+    let at = Int64.to_float (Clock.to_int64 r.at) in
+    if at = 0. then 1. else Int64.to_float (Clock.to_int64 (E.cycle e)) /. at
+
+  let advance r =
+    let t = r.loop in
+    let e, d =
+      match r.pair with
+      | Some p -> p
+      | None ->
+          let e = E.create ~tier:r.target ~watch:t.watch ~images:t.images ~image:t.initial () in
+          let d =
+            try Decode.create ~image:t.initial ~resolve:t.images (E.header e)
+            with ex ->
+              E.close e;
+              raise ex
+          in
+          r.pair <- Some (e, d);
+          (e, d)
+    in
+    let rec due () =
+      match r.todo with
+      | l :: rest when Clock.O.(l.cycle <= E.cycle e) ->
+          r.todo <- rest;
+          E.apply e l.action;
+          due ()
+      | _ -> ()
+    in
+    due ();
+    if Clock.O.(E.cycle e < r.at) then begin
+      let now = E.cycle e in
+      let b = Clock.capped r.at now ~cap:r.rslice in
+      let b = match r.todo with l :: _ -> Clock.capped l.cycle now ~cap:b | [] -> b in
+      let start = t.now_ms () in
+      let data = E.run e ~clocks:b () in
+      (match Decode.batch d data with Ok _ -> () | Error m -> failwith ("decode: " ^ m));
+      r.rslice <- adapted t ~slice:r.rslice ~clocks:b ~ms:(t.now_ms () -. start);
+      due ()
+    end;
+    if Clock.equal (E.cycle e) r.at then `Done else `Progress (fraction r e)
+
+  let swap r =
+    let t = r.loop in
+    let e, d = Option.get r.pair in
+    List.iter (fun a -> E.set_break e a true) t.breaks;
+    let old_e = t.e and old_d = t.d in
+    t.e <- e;
+    t.d <- d;
+    t.tier <- r.target;
+    r.pair <- None;
+    (try ignore (Decode.close old_d) with _ -> ());
+    try E.close old_e with _ -> ()
+
+  let retier_step r =
+    if not r.open_ then invalid_arg "Loop.retier_step: the retier has ended";
+    let attempt () =
+      match advance r with
+      | `Done ->
+          swap r;
+          `Done
+      | `Progress _ as p -> p
+    in
+    match attempt () with
+    | `Progress _ as p -> p
+    | `Done ->
+        resume r;
+        `Done
+    | exception ex ->
+        close_pair r;
+        resume r;
+        `Failed (Printexc.to_string ex)
+
+  let retier_cancel r =
+    if r.open_ then begin
+      close_pair r;
+      resume r
+    end
 
   let close t =
     ignore (Decode.close t.d);

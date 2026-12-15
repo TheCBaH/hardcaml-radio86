@@ -3,6 +3,9 @@ type item = Rk86_console_core.Loop.item =
   | Request of Inject.request
   | Action of Rk86_engine.Session.action
 
+type mem_view = Rk86_console_core.Loop.mem_view = Physical | Cpu
+type mem_byte = Rk86_console_core.Loop.mem_byte = Byte of int | Io | Unavailable
+
 let now_ms () = Unix.gettimeofday () *. 1000.
 
 module Make (E : Rk86_engine.Engine.S) = struct

@@ -1,0 +1,36 @@
+body {
+    margin: 0;
+    background: #111;
+    color: #ccc;
+    font-family: system-ui, sans-serif;
+}
+
+main {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 1rem;
+}
+
+#screen {
+    max-width: 100%;
+    background: #000;
+    image-rendering: pixelated;
+}
+
+#controls {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 1rem;
+}
+
+#status,
+#note {
+    min-height: 1.2em;
+    font-family: monospace;
+}
+
+#note.error {
+    color: #f66;
+}

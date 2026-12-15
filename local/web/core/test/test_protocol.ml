@@ -49,13 +49,22 @@ let%expect_test "from_worker" =
       Ack { id = 7; queued = true };
       Frame
         {
+          clock = past32;
           rows = 1;
           columns = 2;
           codes = Bytes.of_string "A\xff";
           attrs = Bytes.of_string "\x00\x0f";
           cursor = Some (0, 1);
         };
-      Frame { rows = 0; columns = 0; codes = Bytes.empty; attrs = Bytes.empty; cursor = None };
+      Frame
+        {
+          clock = Clock.zero;
+          rows = 0;
+          columns = 0;
+          codes = Bytes.empty;
+          attrs = Bytes.empty;
+          cursor = None;
+        };
       status `Running;
       status `Paused;
       status `Stepping;
@@ -75,8 +84,8 @@ let%expect_test "from_worker" =
     {|
     {type: "ready", version: "rk86-web/1", build: "0123abc", backend: "jsoo"}
     {type: "ack", id: 7, queued: true}
-    {type: "frame", rows: 1, columns: 2, codes: <41ff>, attrs: <000f>, cursor: [0, 1]}
-    {type: "frame", rows: 0, columns: 0, codes: <>, attrs: <>, cursor: null}
+    {type: "frame", clock: "9007199254740991", rows: 1, columns: 2, codes: <41ff>, attrs: <000f>, cursor: [0, 1]}
+    {type: "frame", clock: "0", rows: 0, columns: 0, codes: <>, attrs: <>, cursor: null}
     {type: "status", cycle: "9007199254740991", rate: 0.500, tier: "console", policy: "monitor", state: "running"}
     {type: "status", cycle: "9007199254740991", rate: 0.500, tier: "console", policy: "monitor", state: "paused"}
     {type: "status", cycle: "9007199254740991", rate: 0.500, tier: "console", policy: "monitor", state: "stepping"}
@@ -103,6 +112,7 @@ let%expect_test "refused" =
   show
     (message "frame"
        [
+         ("clock", String "1");
          ("rows", Int 1);
          ("columns", Int 2);
          ("codes", Bytes (Bytes.make 1 ' '));

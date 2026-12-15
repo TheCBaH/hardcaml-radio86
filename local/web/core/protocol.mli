@@ -19,6 +19,7 @@ type from_worker =
   | Ready of { version : string; build : string; backend : string }
   | Ack of { id : int; queued : bool }  (** [queued]: it arrived during a tier switch. *)
   | Frame of {
+      clock : Rk86_clock.t;  (** The one that ended its field, for a replay to find it. *)
       rows : int;
       columns : int;
       codes : Bytes.t;
@@ -36,7 +37,7 @@ type from_worker =
   | Bundle of { name : string; bytes : Bytes.t }  (** A ustar archive ({!Tar}). *)
   | Error of string
 
-val frame : Rk86_console_core.Cells.t -> from_worker
+val frame : clock:Rk86_clock.t -> Rk86_console_core.Cells.t -> from_worker
 val to_worker_wire : to_worker -> Wire.t
 val to_worker_of_wire : Wire.t -> (to_worker, string) result
 val from_worker_wire : from_worker -> Wire.t

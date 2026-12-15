@@ -1,0 +1,11 @@
+; The console's worker under js_of_ocaml and under Melange (mel/): each converts messages and gives
+; Rk86_web_core.Worker its host, the globalThis.rk86Host of app/worker_host.mjs.
+
+(executable
+ (name rk86_worker_js)
+ (modes js)
+ (libraries
+  rk86_web_core
+  rk86_wasm_engine_jsoo
+  js_of_ocaml
+  hardcaml-radio86.rk86_clock.float53))

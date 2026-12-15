@@ -64,6 +64,9 @@ module Make (E : Rk86_session.Engine.S) : sig
   val cells : t -> Cells.t option
   (** The last complete frame, as cells. *)
 
+  val frame_clock : t -> Rk86_clock.t option
+  (** The clock that ended the field {!cells} shows. *)
+
   val take_fresh : t -> Cells.t option
   (** {!cells} when a frame has come since the last call. *)
 
@@ -72,6 +75,9 @@ module Make (E : Rk86_session.Engine.S) : sig
 
   val notes : t -> Inject.note list
   (** In order. *)
+
+  val take_notes : t -> Inject.note list
+  (** The notes since the last call, in order. *)
 
   val lines : t -> Rk86_session.Session.line list
   (** The log so far, in order. *)

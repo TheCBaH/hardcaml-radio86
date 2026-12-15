@@ -19,6 +19,7 @@ type from_worker =
   | Ready of { version : string; build : string; backend : string }
   | Ack of { id : int; queued : bool }
   | Frame of {
+      clock : Clock.t;
       rows : int;
       columns : int;
       codes : Bytes.t;
@@ -36,9 +37,9 @@ type from_worker =
   | Bundle of { name : string; bytes : Bytes.t }
   | Error of string
 
-let frame (cells : Rk86_console_core.Cells.t) =
+let frame ~clock (cells : Rk86_console_core.Cells.t) =
   let codes, attrs = Cells_log.pack cells in
-  Frame { rows = cells.rows; columns = cells.columns; codes; attrs; cursor = cells.cursor }
+  Frame { clock; rows = cells.rows; columns = cells.columns; codes; attrs; cursor = cells.cursor }
 
 let policies = [ ("monitor", Inject.Monitor); ("game", Inject.Game) ]
 let speeds = [ ("max", `Max); ("100", `Real) ]
@@ -73,9 +74,10 @@ let from_worker_wire = function
       message "ready"
         [ ("version", String version); ("build", String build); ("backend", String backend) ]
   | Ack { id = n; queued } -> message "ack" [ id n; ("queued", Bool queued) ]
-  | Frame { rows; columns; codes; attrs; cursor } ->
+  | Frame { clock; rows; columns; codes; attrs; cursor } ->
       message "frame"
         [
+          ("clock", String (Clock.to_string clock));
           ("rows", Int rows);
           ("columns", Int columns);
           ("codes", Bytes codes);
@@ -152,6 +154,8 @@ let to_worker_of_wire w =
       Ok (Export { id })
   | k -> Result.error ("unknown message " ^ k)
 
+let clock w = Option.bind (Wire.string w) Clock.of_string
+
 let cursor = function
   | Wire.Null -> Some None
   | List [ r; c ] -> (
@@ -171,6 +175,7 @@ let from_worker_of_wire w =
       let* queued = get w "queued" Wire.bool in
       Ok (Ack { id; queued })
   | "frame" ->
+      let* clock = get w "clock" clock in
       let* rows = get w "rows" Wire.int in
       let* columns = get w "columns" Wire.int in
       let* codes = get w "codes" Wire.bytes in
@@ -179,9 +184,9 @@ let from_worker_of_wire w =
       let cells = rows * columns in
       if Bytes.length codes <> cells || Bytes.length attrs <> cells then
         Result.error "bad cell count"
-      else Ok (Frame { rows; columns; codes; attrs; cursor })
+      else Ok (Frame { clock; rows; columns; codes; attrs; cursor })
   | "status" ->
-      let* cycle = get w "cycle" (fun v -> Option.bind (Wire.string v) Clock.of_string) in
+      let* cycle = get w "cycle" clock in
       let* rate = get w "rate" Wire.float in
       let* tier = get w "tier" (one_of tiers) in
       let* policy = get w "policy" (one_of policies) in

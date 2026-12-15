@@ -1,0 +1,35 @@
+// What the OCaml worker asks of its host, as globalThis.rk86Host, and the engine it drives, as
+// globalThis.rk86. The scope is the worker's global one, or a test's stand-in for it.
+function host(scope, build, early) {
+    const yielded = [];
+    const channel = new MessageChannel();
+    channel.port1.onmessage = () => yielded.shift()();
+    return {
+        build,
+        now: () => performance.now(),
+        post: (message) => scope.postMessage(message),
+        // the OCaml side gives bytes as a string of one byte a character
+        bytes: (s) => Uint8Array.from(s, (c) => c.charCodeAt(0)),
+        listen(receive) {
+            scope.onmessage = (e) => receive(e.data);
+            early.splice(0).forEach(receive);
+        },
+        defer(ms, f) {
+            if (ms > 0) {
+                setTimeout(f, ms);
+            } else {
+                yielded.push(f);
+                channel.port2.postMessage(null);
+            }
+        },
+    };
+}
+
+export async function start(scope, { createRk86, rk86Engine, program, build = 'dev' }) {
+    // the page may send before the program listens
+    const early = [];
+    scope.onmessage = (e) => early.push(e.data);
+    globalThis.rk86 = rk86Engine(await createRk86());
+    globalThis.rk86Host = host(scope, build, early);
+    await program();
+}

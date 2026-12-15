@@ -6,6 +6,7 @@
  (libraries
   qcheck-core
   rk86
+  rk86_engine
   rk86_session
   rk86_stream
   rk86_console_core

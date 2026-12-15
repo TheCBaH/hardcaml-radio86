@@ -47,6 +47,18 @@ let read h batch =
   Samples.Reader.batch h batch ~f:(fun e -> seen := e :: !seen)
   |> Result.map (fun b -> (b, List.rev !seen))
 
+let sha1 () =
+  List.iter
+    (fun s -> Printf.printf "sha1 %d %s\n" (String.length s) (Rk86_spec.Sha1.hex s))
+    [
+      "";
+      "abc";
+      String.make 55 'a';
+      String.make 56 'a';
+      String.make 64 'a';
+      String.init 1024 (fun i -> Char.chr (255 - (i land 0xff)));
+    ]
+
 (* one batch with nothing in it from 0 to 2^32 *)
 let empty_batch () =
   let h = Samples.header ~tier:Console ~watch:[] in
@@ -254,6 +266,7 @@ let pipeline_seed ?count ?idx () =
 
 let run () =
   sha256 ();
+  sha1 ();
   empty_batch ();
   far_stop ();
   action_free ();

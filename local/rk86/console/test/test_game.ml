@@ -328,3 +328,93 @@ let%expect_test "keys_dropped_for_want_of_a_poll_end_the_launch" =
     @160001303 accepted C at fe6a
       [releasing, 0 queued, sent none, deadline 164001303]
     |}]
+
+(* the clocks of two qualifying reads of A after [c], and the state at each *)
+let read_twice s c =
+  List.iter
+    (fun c ->
+      at s ~events:[ down (c - 1) (key "A") ] c;
+      state s)
+    [ c; c + 100 ]
+
+let%expect_test "a_press_again_before_the_first_read_keeps_the_key_down" =
+  let s = game () in
+  at s ~requests:[ press "A" ] 100;
+  at s ~requests:[ release_key "A" ] 200;
+  at s ~requests:[ press "A" ] 300;
+  Printf.printf "bound from the new press: +%d ms\n"
+    ((Option.get (next_deadline s.inj) - 300) / Inject.ms 1);
+  read_twice s 400;
+  at s ~requests:[ release_key "A" ] 600;
+  state s;
+  (* the three at one boundary *)
+  at s ~requests:[ press "A"; release_key "A"; press "A" ] 700;
+  read_twice s 800;
+  (* a repeat of a held key changes nothing *)
+  at s ~requests:[ press "A" ] 1000;
+  state s;
+  [%expect
+    {|
+    @100 keys A
+    bound from the new press: +100 ms
+      [game, 0 queued, sent A, deadline -]
+      [game, 0 queued, sent A, deadline -]
+    @600 keys none
+      [game, 0 queued, sent none, deadline -]
+    @700 keys A
+      [game, 0 queued, sent A, deadline -]
+      [game, 0 queued, sent A, deadline -]
+      [game, 0 queued, sent A, deadline -]
+    |}]
+
+(* US Shift+2 of a host keyboard: two keys to the game, the character "@" to the monitor *)
+let shift_down = Inject.Down { physical = key "shift"; monitor = None }
+let at_down = Inject.Down { physical = key "2"; monitor = Some (key "@") }
+
+let%expect_test "a_down_after_a_change_to_the_game_policy_is_held" =
+  let s = boot () in
+  at s ~requests:[ Inject.Policy Game; Down { physical = key "A"; monitor = Some (key "A") } ] 2000;
+  at s ~events:[ down 2100 (key "A") ] 2101;
+  at s (2101 + (2 * hold));
+  state s;
+  at s ~requests:[ Inject.Up (key "A") ] (2102 + (2 * hold));
+  state s;
+  [%expect
+    {|
+    @2000 keys A
+      [game, 0 queued, sent A, deadline -]
+    @2242102 keys none
+      [game, 0 queued, sent none, deadline -]
+    |}]
+
+let%expect_test "a_chord_takes_the_mapping_of_the_policy_at_its_boundary" =
+  let two_read = [ down 2100 (key "2"); read ~port:2 2101 ~pa:0 ~data:0xdf ] in
+  let s = boot () in
+  at s ~requests:[ Inject.Policy Game; shift_down; at_down ] 2000;
+  at s ~events:two_read 2102;
+  at s ~requests:[ Inject.Up (key "shift") ] 2200;
+  state s;
+  at s ~requests:[ Inject.Up (key "2") ] 2300;
+  state s;
+  print_endline "to the monitor";
+  let s = game () in
+  let chord = [ shift_down; at_down; Inject.Up (key "shift"); Up (key "2") ] in
+  at s ~requests:(Inject.Policy Monitor :: chord) 100;
+  state s;
+  at s ~events:[ fetch 1100 getc ] 1101;
+  at s ~events:[ fetch 1200 taken ] 1201;
+  state s;
+  [%expect
+    {|
+    @2000 keys 2+shift
+    @2200 keys 2
+      [game, 0 queued, sent 2, deadline -]
+    @2300 keys none
+      [game, 0 queued, sent none, deadline -]
+    to the monitor
+      [idle, 1 queued, sent none, deadline 80000100]
+    @1101 keys @
+    @1201 keys none
+    @1201 accepted @ at fe6a
+      [releasing, 0 queued, sent none, deadline 4001201]
+    |}]

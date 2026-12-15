@@ -20,13 +20,21 @@ type policy =
           (design 7.3). A release is of no use to it. *)
   | Game
       (** Presses and releases pass through, several keys at a time. A release that comes before
-          the key's first qualifying read waits for it; a [Tap] is held for a window after that
-          read, a repeated one extends it; a key never read is released after a bound. *)
+          the key's first qualifying read waits for it, and a new press before that read cancels it;
+          a [Tap] is held for a window after that read, a repeated one extends it; a key never read
+          is released after a bound. *)
+
+type wait = Down | Up
 
 type request =
   | Tap of key  (** A key typed with no release of its own: legacy input. *)
   | Press of key
   | Release of key
+  | Down of { physical : key; monitor : key option }
+      (** A key of a host keyboard going down, with what it means to each policy, chosen by the
+          policy at the boundary: in [Game] a [Press] of [physical], in [Monitor] a [Tap] of
+          [monitor], if any. *)
+  | Up of key  (** In [Game] a [Release]; nothing in [Monitor]. *)
   | Reset
   | Load of { sha256 : string; entry : int }
   | Launch of key list
@@ -53,8 +61,6 @@ val ms : int -> int
 (** Emulated milliseconds, in master clocks. *)
 
 val default : config
-
-type wait = Down | Up
 
 type what =
   | Accepted of { key : string; by : int }  (** The guest took the key; [by] is the address. *)

@@ -40,6 +40,16 @@ A session of a reset, recorded, and run as logged on the same and on another pat
   $ test "$a" = "$b" && echo same
   same
 
+A tar archive of the bundle replays as its directory does, and a cut one is refused:
+
+  $ tar --format=ustar -cf reset.tar -C out/rk86/private/sessions/reset session.log images
+  $ test "$a" = "$($console replay --bundle reset.tar)" && echo same
+  same
+  $ head -c 700 reset.tar > short.tar
+  $ $console replay --bundle short.tar
+  rk86_console: truncated archive
+  [2]
+
 A missing image is an error that names the digest, before anything runs:
 
   $ $console replay --session reset.log

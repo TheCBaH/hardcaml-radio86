@@ -17,7 +17,13 @@
 (executable
  (name engine_check_native)
  (modules engine_check_native)
- (libraries rk86_engine_check rk86_engine_batched unix))
+ (libraries
+  rk86
+  rk86_engine
+  rk86_engine_check
+  rk86_engine_batched
+  rk86_engine_fixture
+  unix))
 
 (executable
  (name engine_check_cyclesim)

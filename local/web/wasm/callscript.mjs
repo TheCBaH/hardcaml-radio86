@@ -1,6 +1,6 @@
 // The Node driver of the call scripts (local/rk86/engine/callscript), over the WebAssembly build of
 // the engine. It prints what rk86_callscript replay prints for the native build.
-// usage: node callscript.mjs [--time] [--dump <line> <directory>] [--corrupt-read|--corrupt-hits] <rk86.mjs> <script>
+// usage: node callscript.mjs [--time] [--dump <line> <directory>] [--corrupt-read|rom|shadow|hits] <rk86.mjs> <script>
 import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
@@ -12,12 +12,16 @@ let time = false;
 let dump = null;
 let corruptRead = false;
 let corruptHits = false;
+let corruptRom = false;
+let corruptShadow = false;
 while (args[0]?.startsWith('--')) {
     const flag = args.shift();
     if (flag === '--time') time = true;
     else if (flag === '--dump') dump = { line: Number(args.shift()), dir: args.shift() };
     else if (flag === '--corrupt-read') corruptRead = true;
     else if (flag === '--corrupt-hits') corruptHits = true;
+    else if (flag === '--corrupt-rom') corruptRom = true;
+    else if (flag === '--corrupt-shadow') corruptShadow = true;
     else throw new Error(`unknown flag ${flag}`);
 }
 const [modulePath, scriptPath] = args;
@@ -80,11 +84,28 @@ const image = (file) => {
 let engine = 0;
 let runClocks = 0;
 let runNs = 0n;
-let corrupted = false;
+const corrupted = {};
 let corruptedHits = false;
+let corruptedShadow = false;
 const live = () => {
     if (!engine) throw new Error('there is no engine');
     return engine;
+};
+
+// the bytes from addr up to len or the first the engine refuses; a corrupted run has its first byte wrong
+const read = (name, get, addr, len, corrupt) => {
+    const out = [];
+    for (let i = 0; i < Number(len); i++) {
+        const v = get(Number(addr) + i);
+        if (v < 0) break;
+        out.push(v);
+    }
+    const bytes = Uint8Array.from(out);
+    if (corrupt && !corrupted[name] && bytes.length > 0) {
+        bytes[0] ^= 1;
+        corrupted[name] = true;
+    }
+    return [`${name} ${bytes.length} ${sha256(bytes)}`, bytes];
 };
 
 const operations = {
@@ -128,19 +149,18 @@ const operations = {
         return [`break ${M._rk86_break(live(), Number(addr), Number(on))}`];
     },
     ram(addr, len) {
-        const h = live();
-        const out = [];
-        for (let i = 0; i < Number(len); i++) {
-            const v = M._rk86_ram(h, Number(addr) + i);
-            if (v < 0) break;
-            out.push(v);
+        return read('ram', (a) => M._rk86_ram(live(), a), addr, len, corruptRead);
+    },
+    rom(addr, len) {
+        return read('rom', (a) => M._rk86_rom(live(), a), addr, len, corruptRom);
+    },
+    shadowed() {
+        let flag = M._rk86_shadowed(live());
+        if (corruptShadow && !corruptedShadow) {
+            flag ^= 1;
+            corruptedShadow = true;
         }
-        const bytes = Uint8Array.from(out);
-        if (corruptRead && !corrupted && bytes.length > 0) {
-            bytes[0] ^= 1;
-            corrupted = true;
-        }
-        return [`ram ${bytes.length} ${sha256(bytes)}`, bytes];
+        return [`shadowed ${flag}`];
     },
     seed(cycle) {
         const h = live();

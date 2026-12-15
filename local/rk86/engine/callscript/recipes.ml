@@ -14,6 +14,7 @@ type session = {
 
 type t = {
   name : string;
+  uses : string list;  (** The memory accessors the script reads: [ram], [rom], [shadow]. *)
   cyclesim : bool;  (** Short enough for the Cyclesim engine, which is far slower. *)
   run : session -> unit;
 }
@@ -30,6 +31,8 @@ let create ?(tier = Samples.Console) ?(watch = Watch.monitor) ?image s =
 let run ?(stop = 0) s clocks = s.exec (Run { clocks; stop })
 let times n f = List.iter (fun _ -> f ()) (List.init n Fun.id)
 let break s addr on = s.exec (Break { addr; on })
+let rom s addr len = s.exec (Rom { addr; len })
+let shadowed s = s.exec Shadowed
 let ram s addr len = s.exec (Ram { addr; len })
 let action ?(b = 0L) s kind a = s.exec (Action { cycle = s.cycle (); kind; a; b })
 let keys ?(modifiers = 0) s keys = action s 0 keys ~b:(Int64.of_int modifiers)
@@ -271,6 +274,50 @@ let fetch_phase s =
   run ~stop:accepted s 1_000;
   s.exec Close
 
+(* the memory of the machine from the cold boot, past the first read of the ROM that ends the shadow, a
+   RESET that restores it and a load; then the same runs again with no read in between, whose batches
+   must be those of the first *)
+let memory s =
+  let f, _ = List.nth (probe s 20_000) 2 in
+  let accepted = Clock.to_int f.accepted in
+  let runs ~reads =
+    let read f = if reads then f () else () in
+    create ~tier:Full s;
+    stage s Fixture.program;
+    read (fun () ->
+        shadowed s;
+        rom s 0 0x800;
+        ram s 0 64);
+    until s 100;
+    read (fun () -> shadowed s);
+    until s (accepted + 1);
+    read (fun () ->
+        shadowed s;
+        rom s 0x90 1;
+        rom s 0 0x800;
+        rom s 0x7f0 0x20;
+        rom s 0x800 1;
+        ram s 0 64);
+    reset s;
+    read (fun () -> shadowed s);
+    run s 40;
+    read (fun () -> shadowed s);
+    until s (accepted + 200);
+    load s 0;
+    read (fun () ->
+        shadowed s;
+        ram s 0 64);
+    run s 40_000;
+    read (fun () ->
+        shadowed s;
+        ram s 0 64;
+        rom s 0x90 1);
+    run s 1_000;
+    s.exec Close
+  in
+  runs ~reads:true;
+  runs ~reads:false
+
 (* the end of a field *)
 let field s =
   create s;
@@ -286,20 +333,21 @@ let bench s =
 
 let all =
   List.map
-    (fun (name, cyclesim, run) -> { name; cyclesim; run })
+    (fun (name, uses, cyclesim, run) -> { name; uses; cyclesim; run })
     [
-      ("boot", false, boot);
-      ("boot_full", false, boot_full);
-      ("stops", false, stops);
-      ("loads", false, loads);
-      ("resets", false, resets);
-      ("chord", false, chord);
-      ("one_clock", false, one_clock);
-      ("oversized", false, oversized);
-      ("seed31", false, seeded 0x8000_0000L);
-      ("seed32", false, seeded 0x1_0000_0000L);
-      ("hits", true, hits);
-      ("fetch_phase", true, fetch_phase);
-      ("field", false, field);
-      ("bench", false, bench);
+      ("boot", [ "ram" ], false, boot);
+      ("boot_full", [ "ram" ], false, boot_full);
+      ("stops", [], false, stops);
+      ("loads", [ "ram" ], false, loads);
+      ("resets", [ "ram" ], false, resets);
+      ("chord", [ "ram" ], false, chord);
+      ("one_clock", [], false, one_clock);
+      ("oversized", [ "ram" ], false, oversized);
+      ("seed31", [ "ram" ], false, seeded 0x8000_0000L);
+      ("seed32", [ "ram" ], false, seeded 0x1_0000_0000L);
+      ("hits", [], true, hits);
+      ("fetch_phase", [], true, fetch_phase);
+      ("memory", [ "ram"; "rom"; "shadow" ], true, memory);
+      ("field", [], false, field);
+      ("bench", [], false, bench);
     ]

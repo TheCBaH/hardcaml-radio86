@@ -11,5 +11,10 @@ val command : string
 
 val verilog : unit -> string
 
+val rom_header : unit -> string
+(** The monitor of {!Rk86.Roms} as the C array [rk86_rom_bytes], which the stub includes as
+    [rk86_rom.h]. Raises [Failure] when its SHA-1 is not the expected one. *)
+
 val generate : dir:string -> verilog:string -> unit
-(** Writes [verilog] and the stub to the directory [dir] and verilates them into [dir/obj]. *)
+(** Writes [verilog], the stub and the monitor's header to the directory [dir] and verilates them into
+    [dir/obj]. *)

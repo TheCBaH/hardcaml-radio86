@@ -21,6 +21,8 @@ module Abi : sig
     batch : unit ptr -> char ptr;
     cycle : unit ptr -> int64;
     ram : unit ptr -> int -> int;
+    rom : unit ptr -> int -> int;
+    shadowed : unit ptr -> int;
     close : unit ptr -> unit;
     set_cycle : (unit ptr -> int64 -> int) option;  (** of a test build *)
   }

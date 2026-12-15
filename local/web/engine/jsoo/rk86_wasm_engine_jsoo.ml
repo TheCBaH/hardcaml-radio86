@@ -23,6 +23,8 @@ module Shim = struct
   let set_break h ~addr ~on = call "setBreak" [| arg h; arg addr; arg on |]
   let cycle h = call "cycle" [| arg h |]
   let ram h address = call "ram" [| arg h; arg address |]
+  let rom h address = call "rom" [| arg h; arg address |]
+  let shadowed h = call "shadowed" [| arg h |]
   let seed h ~cycle = call "seed" [| arg h; arg cycle |]
   let close h = call "close" [| arg h |]
 end

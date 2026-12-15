@@ -54,6 +54,8 @@ module Native = struct
   let hits h = (lib ()).stop_hits h
   let break h ~addr ~on = (lib ()).break h addr (Bool.to_int on)
   let ram h address = (lib ()).ram h address
+  let rom h address = (lib ()).rom h address
+  let shadowed h = (lib ()).shadowed h
   let seed h ~cycle = ignore (Option.get (lib ()).set_cycle h (Clock.to_int64 cycle))
   let close h = (lib ()).close h
 end
@@ -79,7 +81,23 @@ let record (recipe : Recipes.t) dir =
   in
   let exec op = ignore (exec_bytes op) in
   recipe.run { Recipes.exec; exec_bytes; cycle = (fun () -> Runner.cycle t); image };
-  write (Filename.concat dir (recipe.name ^ ".calls")) (Runner.script t)
+  let script = Runner.script t in
+  let used =
+    match Callscript.parse script with
+    | Ok ops ->
+        List.sort_uniq compare
+          (List.filter_map
+             (function
+               | Callscript.Ram _ -> Some "ram"
+               | Rom _ -> Some "rom"
+               | Shadowed -> Some "shadow"
+               | _ -> None)
+             ops)
+    | Error m -> failwith m
+  in
+  if used <> List.sort compare recipe.uses then
+    failwith (Printf.sprintf "%s: it reads %s" recipe.name (String.concat "," used));
+  write (Filename.concat dir (recipe.name ^ ".calls")) script
 
 (* [dump]: the line whose bytes to write, and the directory *)
 let replay ~dump script =

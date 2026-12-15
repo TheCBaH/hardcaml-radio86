@@ -47,7 +47,9 @@ let build ~cache ~test =
   let commands = build_commands ~ram_member:Rk86_model.ram_member ~test in
   let verilog = Rk86_model.verilog () in
   let key =
-    let inputs = verilog :: Rk86_model.stub :: Rk86_model.command :: commands in
+    let inputs =
+      verilog :: Rk86_model.stub :: Rk86_model.rom_header () :: Rk86_model.command :: commands
+    in
     Digest.to_hex (Digest.string (String.concat "\000" inputs))
   in
   let library = Filename.concat cache_dir (key ^ ".so") in
@@ -76,6 +78,8 @@ module Abi = struct
     batch : unit ptr -> char ptr;
     cycle : unit ptr -> int64;
     ram : unit ptr -> int -> int;
+    rom : unit ptr -> int -> int;
+    shadowed : unit ptr -> int;
     close : unit ptr -> unit;
     set_cycle : (unit ptr -> int64 -> int) option;  (** of a test build *)
   }
@@ -97,6 +101,8 @@ module Abi = struct
       batch = f "rk86_batch" (ptr void @-> returning (ptr char));
       cycle = f "rk86_cycle" (ptr void @-> returning int64_t);
       ram = f "rk86_ram" (ptr void @-> int @-> returning int);
+      rom = f "rk86_rom" (ptr void @-> int @-> returning int);
+      shadowed = f "rk86_shadowed" (ptr void @-> returning int);
       close = f "rk86_close" (ptr void @-> returning void);
       set_cycle =
         (if test then Some (f "rk86_test_set_cycle" (ptr void @-> int64_t @-> returning int))
@@ -218,6 +224,13 @@ struct
     Some
       (fun address ->
         match t.lib.ram t.h address with -1 -> invalid_arg "Rk86_engine.ram" | v -> v)
+
+  let rom t =
+    Some
+      (fun address ->
+        match t.lib.rom t.h address with -1 -> invalid_arg "Rk86_engine.rom" | v -> v)
+
+  let shadowed t = Some (t.lib.shadowed t.h <> 0)
 
   let close t =
     if not t.closed then begin

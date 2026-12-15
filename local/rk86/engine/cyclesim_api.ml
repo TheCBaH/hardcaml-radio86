@@ -151,5 +151,7 @@ module Make (B : Backend) = struct
           | Some words -> Cyclesim.Memory.to_int words ~address
           | None -> invalid_arg "Rk86_engine.ram")
 
+  let rom _ = None
+  let shadowed _ = None
   let close _ = ()
 end

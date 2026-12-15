@@ -18,6 +18,8 @@ module type Shim = sig
   val set_break : handle -> addr:int -> on:int -> int
   val cycle : handle -> float
   val ram : handle -> int -> int
+  val rom : handle -> int -> int
+  val shadowed : handle -> int
   val seed : handle -> cycle:float -> int
   val close : handle -> unit
 end
@@ -105,6 +107,12 @@ module Make (S : Shim) : S = struct
   let ram t =
     Some
       (fun address -> match S.ram t.h address with -1 -> invalid_arg "Rk86_engine.ram" | v -> v)
+
+  let rom t =
+    Some
+      (fun address -> match S.rom t.h address with -1 -> invalid_arg "Rk86_engine.rom" | v -> v)
+
+  let shadowed t = Some (S.shadowed t.h <> 0)
 
   let close t =
     if not t.closed then begin

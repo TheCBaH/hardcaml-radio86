@@ -118,6 +118,22 @@ test('the stops of a run are reported as the module has them, and a break is ran
     rk86.close(h);
 });
 
+test('the monitor is read byte by byte, and the shadow flag follows the first read of it', async () => {
+    const { M, rk86 } = await load();
+    const h = console_(rk86);
+    assert.equal(rk86.rom(h, 0x90), M._rk86_rom(h, 0x90));
+    assert.equal(rk86.rom(h, 0x90), 0xf0);
+    assert.equal(rk86.rom(h, 0x7ff), M._rk86_rom(h, 0x7ff));
+    assert.equal(rk86.rom(h, 0x800), -1);
+    assert.equal(rk86.shadowed(h), 1);
+    rk86.run(h, 4000, 0);
+    assert.equal(rk86.shadowed(h), 0);
+    rk86.reset(h, 4000);
+    rk86.run(h, 2, 0);
+    assert.equal(rk86.shadowed(h), 1);
+    rk86.close(h);
+});
+
 test('the clock of a test build moves forward', async () => {
     const rk86 = rk86Engine(await createTestRk86());
     const h = console_(rk86);

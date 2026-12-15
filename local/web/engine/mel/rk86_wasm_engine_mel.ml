@@ -17,6 +17,8 @@ module Shim = struct
   external set_break : shim -> handle -> int -> int -> int = "setBreak" [@@mel.send]
   external cycle : shim -> handle -> float = "cycle" [@@mel.send]
   external ram : shim -> handle -> int -> int = "ram" [@@mel.send]
+  external rom : shim -> handle -> int -> int = "rom" [@@mel.send]
+  external shadowed : shim -> handle -> int = "shadowed" [@@mel.send]
   external seed : shim -> handle -> float -> int = "seed" [@@mel.send]
   external close : shim -> handle -> unit = "close" [@@mel.send]
 
@@ -31,6 +33,8 @@ module Shim = struct
   let set_break h ~addr ~on = set_break shim h addr on
   let cycle h = cycle shim h
   let ram h address = ram shim h address
+  let rom h address = rom shim h address
+  let shadowed h = shadowed shim h
   let seed h ~cycle = seed shim h cycle
   let close h = close shim h
 end

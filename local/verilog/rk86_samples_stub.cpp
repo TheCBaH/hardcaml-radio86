@@ -21,6 +21,9 @@
 #include "Vrk86_top___024root.h"
 #include "verilated.h"
 
+// rk86_rom_bytes: the monitor, generated at build time from Rk86.Roms.monitor
+#include "rk86_rom.h"
+
 #define RK86_JOIN_(a, b) a##b
 #define RK86_JOIN(a, b) RK86_JOIN_(a, b)
 
@@ -74,6 +77,8 @@ const std::string role_list = [] {
 
 constexpr unsigned reset_clocks = 4;
 constexpr unsigned ram_words = 0x8000;
+constexpr unsigned rom_words = 0x800;
+static_assert(sizeof rk86_rom_bytes == rom_words, "the monitor is 2 KiB");
 
 // the tags of Rk86_observe.Samples
 enum Tag : unsigned { scan_tag = 1, frame_tag = 2, underrun_tag = 4, fill_tag = 8, ppi_tag = 16,
@@ -465,6 +470,12 @@ int rk86_ram(void* h, unsigned address) {
     auto* e = static_cast<Engine*>(h);
     return address < ram_words ? e->top.rootp->RK86_JOIN(rk86_top__DOT__, RK86_RAM)[address] : -1;
 }
+
+// a byte of the monitor, or -1 past its 2 KiB
+int rk86_rom(void*, unsigned address) { return address < rom_words ? rk86_rom_bytes[address] : -1; }
+
+// 1 while the low window still maps the ROM, which RESET restores
+int rk86_shadowed(void* h) { return static_cast<Engine*>(h)->top.obs_shadow; }
 
 void rk86_close(void* h) {
     auto* e = static_cast<Engine*>(h);

@@ -104,6 +104,14 @@ export function rk86Engine(M) {
         ram(h, address) {
             return M._rk86_ram(h, address);
         },
+        // a byte of the monitor, or -1 past its 2 KiB
+        rom(h, address) {
+            return M._rk86_rom(h, address);
+        },
+        // 1 while the low window maps the ROM
+        shadowed(h) {
+            return M._rk86_shadowed(h);
+        },
         close(h) {
             M._rk86_close(h);
         },

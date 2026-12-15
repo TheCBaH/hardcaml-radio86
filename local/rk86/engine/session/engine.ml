@@ -47,6 +47,14 @@ module type S = sig
   val ram : t -> (int -> int) option
   (** The byte at an address, where the engine can read the RAM. *)
 
+  val rom : t -> (int -> int) option
+  (** The byte of the monitor ROM at a physical address (0 to 0x7ff, [F800] on the bus), where the
+      engine can read it. *)
+
+  val shadowed : t -> bool option
+  (** Whether the low window of the bus still maps the ROM, which the first read of the ROM's own
+      addresses ends and RESET restores, where the engine can tell. *)
+
   val close : t -> unit
 end
 

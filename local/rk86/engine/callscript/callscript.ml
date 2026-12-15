@@ -8,6 +8,8 @@ type op =
   | Run of { clocks : int; stop : int }
   | Break of { addr : int; on : bool }
   | Ram of { addr : int; len : int }
+  | Rom of { addr : int; len : int }
+  | Shadowed
   | Seed of Clock.t
   | Close
 
@@ -25,6 +27,8 @@ let print = function
   | Run { clocks; stop } -> Printf.sprintf "run %d %d" clocks stop
   | Break { addr; on } -> Printf.sprintf "break %d %d" addr (Bool.to_int on)
   | Ram { addr; len } -> Printf.sprintf "ram %d %d" addr len
+  | Rom { addr; len } -> Printf.sprintf "rom %d %d" addr len
+  | Shadowed -> "shadowed"
   | Seed c -> "seed " ^ Clock.to_string c
   | Close -> "close"
 
@@ -97,6 +101,8 @@ let op_of_words = function
   | [ "run"; clocks; stop ] -> Run { clocks = length clocks; stop = stops stop }
   | [ "break"; addr; on ] -> Break { addr = number addr; on = flag on }
   | [ "ram"; addr; len ] -> Ram { addr = number addr; len = number len }
+  | [ "rom"; addr; len ] -> Rom { addr = number addr; len = number len }
+  | [ "shadowed" ] -> Shadowed
   | [ "seed"; c ] -> Seed (clock c)
   | [ "close" ] -> Close
   | w -> bad "unknown operation %S" (String.concat " " w)
@@ -125,6 +131,8 @@ module type Abi = sig
   val break : engine -> addr:int -> on:bool -> int
   val cycle : engine -> Clock.t
   val ram : engine -> int -> int
+  val rom : engine -> int -> int
+  val shadowed : engine -> int
   val seed : engine -> cycle:Clock.t -> unit
   val close : engine -> unit
 end
@@ -151,6 +159,20 @@ module Make (A : Abi) = struct
   let plain line = { line; bytes = "" }
   let image t file = Rk86_spec.Ram.image (t.images file)
 
+  (* the bytes from [addr] up to [len] or the first the engine refuses *)
+  let read name get ~addr ~len =
+    let b = Buffer.create len in
+    let rec go i =
+      if i < len then
+        let v = get (addr + i) in
+        if v >= 0 then begin
+          Buffer.add_uint8 b v;
+          go (i + 1)
+        end
+    in
+    go 0;
+    digested name (Buffer.length b) (Buffer.contents b) ""
+
   let exec t = function
     | Create { tier; keep; watch; image = file } ->
         let roles = Samples.roles Samples.Full in
@@ -172,19 +194,9 @@ module Make (A : Abi) = struct
         digested "run" (String.length batch) batch
           (Printf.sprintf " %s %d" (Clock.to_string (A.cycle e)) (A.hits e))
     | Break { addr; on } -> plain (Printf.sprintf "break %d" (A.break (engine t) ~addr ~on))
-    | Ram { addr; len } ->
-        let e = engine t in
-        let b = Buffer.create len in
-        let rec go i =
-          if i < len then
-            let v = A.ram e (addr + i) in
-            if v >= 0 then begin
-              Buffer.add_uint8 b v;
-              go (i + 1)
-            end
-        in
-        go 0;
-        digested "ram" (Buffer.length b) (Buffer.contents b) ""
+    | Ram { addr; len } -> read "ram" (A.ram (engine t)) ~addr ~len
+    | Rom { addr; len } -> read "rom" (A.rom (engine t)) ~addr ~len
+    | Shadowed -> plain (Printf.sprintf "shadowed %d" (A.shadowed (engine t)))
     | Seed cycle ->
         let e = engine t in
         A.seed e ~cycle;
@@ -206,19 +218,42 @@ module type Seeded = sig
   val seed : t -> Clock.t -> unit
 end
 
+type caps = { ram : bool; rom : bool; shadow : bool }
+
+let all_caps = { ram = true; rom = true; shadow = true }
+
 module Adapter (E : Seeded) = struct
   module Session = Rk86_session.Session
 
   type t = {
+    caps : caps;
     images : string -> string;
     mutable staged : (string * string) list;  (** digest and image, by stage index *)
     mutable engine : E.t option;
   }
 
-  let create ~images = { images; staged = []; engine = None }
+  let create ?(caps = all_caps) ~images () = { caps; images; staged = []; engine = None }
 
   let engine t =
     match t.engine with Some e -> e | None -> invalid_arg "Callscript: there is no engine"
+
+  (* an accessor the run requires must be there, and one it expects absent must not be *)
+  let accessor name ~required = function
+    | Some a when required -> Some a
+    | None when not required -> None
+    | Some _ ->
+        failwith
+          (Printf.sprintf "Callscript: the engine reads the %s, which was expected absent" name)
+    | None ->
+        failwith
+          (Printf.sprintf "Callscript: the engine does not read the %s, which is required" name)
+
+  let read name get ~required ~addr ~len ~limit =
+    match accessor name ~required get with
+    | None -> { line = name ^ " unavailable"; bytes = "" }
+    | Some read ->
+        let len = max 0 (min len (limit - addr)) in
+        digested name len (String.init len (fun i -> Char.chr (read (addr + i)))) ""
 
   let contents t = function Some f -> t.images f | None -> ""
 
@@ -273,14 +308,13 @@ module Adapter (E : Seeded) = struct
         | () -> { line = "break"; bytes = "" }
         | exception Invalid_argument _ -> { line = "refused"; bytes = "" })
     | Ram { addr; len } ->
-        let read =
-          match E.ram (engine t) with
-          | Some read -> read
-          | None -> failwith "Callscript: the engine reads no RAM"
-        in
-        let len = max 0 (min len (Rk86_spec.Ram.words - addr)) in
-        let bytes = String.init len (fun i -> Char.chr (read (addr + i))) in
-        digested "ram" len bytes ""
+        read "ram" (E.ram (engine t)) ~required:t.caps.ram ~addr ~len ~limit:Rk86_spec.Ram.words
+    | Rom { addr; len } ->
+        read "rom" (E.rom (engine t)) ~required:t.caps.rom ~addr ~len ~limit:0x800
+    | Shadowed -> (
+        match accessor "shadow state" ~required:t.caps.shadow (E.shadowed (engine t)) with
+        | Some flag -> { line = Printf.sprintf "shadowed %d" (Bool.to_int flag); bytes = "" }
+        | None -> { line = "shadowed unavailable"; bytes = "" })
     | Seed cycle ->
         let e = engine t in
         E.seed e cycle;

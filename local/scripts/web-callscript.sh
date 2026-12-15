@@ -64,3 +64,18 @@ if cmp -s "$dir/hits.native" "$dir/hits.corrupt"; then
     echo "web-callscript: a corrupted hit set went unnoticed" >&2
     exit 1
 fi
+
+# a wrong ROM byte or shadow flag must not pass either, and reads between runs change no batch
+for damage in rom shadow; do
+    node "$driver" --corrupt-$damage "$(module_of "$dir/memory.calls")" "$dir/memory.calls" > "$dir/memory.corrupt"
+    if cmp -s "$dir/memory.native" "$dir/memory.corrupt"; then
+        echo "web-callscript: a corrupted $damage read went unnoticed" >&2
+        exit 1
+    fi
+done
+for file in "$dir/memory.native" "$dir/memory.wasm"; do
+    awk '/^close/ { n++; next } /^run/ { r[n] = r[n] $0 "\n" } END { exit !(n == 3 && r[1] == r[2]) }' "$file" || {
+        echo "web-callscript: $file: reads changed a batch or a clock" >&2
+        exit 1
+    }
+done

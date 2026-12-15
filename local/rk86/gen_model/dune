@@ -4,7 +4,7 @@
 (library
  (name rk86_model)
  (modules rk86_model stub_source)
- (libraries rk86 hardcaml))
+ (libraries rk86 rk86_spec hardcaml))
 
 (executable
  (name rk86_gen_model)

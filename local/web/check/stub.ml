@@ -74,6 +74,8 @@ module Engine = struct
   let set_break _ _ _ = ()
   let cycle t = t.cycle
   let ram _ = None
+  let rom _ = None
+  let shadowed _ = None
   let close _ = ()
 end
 

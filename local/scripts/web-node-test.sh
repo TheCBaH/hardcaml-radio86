@@ -36,6 +36,12 @@ run() { # build, module, arguments of the check program
     esac
 }
 
+# the reads between the runs of the second and third sessions of a script leave the third's alone
+interleaved() { # file
+    awk '/^close/ { n++; next } /^run/ { r[n] = r[n] $0 "\n" } END { exit !(n == 3 && r[1] == r[2]) }' "$1" ||
+        { echo "web-node-test: $1: reads changed a batch or a clock" >&2; exit 1; }
+}
+
 same() { # what, expected, actual
     cmp -s "$2" "$3" && return 0
     echo "web-node-test: $1 differ:" >&2
@@ -51,18 +57,33 @@ for recipe in $("$tool" recipes); do
     if grep -q '^seed ' "$dir/$recipe.calls"; then module=rk86-test; fi
     run native $module adapter "$dir/$recipe.calls" > "$dir/$recipe.native"
     # the calls whose results both levels print
-    grep -E '^(run|ram|close)' "$dir/$recipe.raw" > "$dir/$recipe.raw.both"
-    grep -E '^(run|ram|close)' "$dir/$recipe.native" > "$dir/$recipe.native.both"
+    grep -E '^(run|ram|rom|shadowed|close)' "$dir/$recipe.raw" > "$dir/$recipe.raw.both"
+    grep -E '^(run|ram|rom|shadowed|close)' "$dir/$recipe.native" > "$dir/$recipe.native.both"
     same "$recipe: the C ABI and the native adapter" "$dir/$recipe.raw.both" "$dir/$recipe.native.both"
     # the recipes that are short enough for Cyclesim, the reference of every stop
     kinds="jsoo mel"
     if "$tool" recipes --cyclesim | grep -qx "$recipe"; then kinds="cyclesim $kinds"; fi
     for kind in $kinds; do
         run $kind $module adapter "$dir/$recipe.calls" > "$dir/$recipe.$kind"
-        same "$recipe: the native and $kind adapters" "$dir/$recipe.native" "$dir/$recipe.$kind"
+        if [ "$kind" = cyclesim ]; then
+            # it reads no ROM and no shadow flag: those lines say so, one for each of the native ones
+            for k in native cyclesim; do
+                grep -E '^(rom|shadowed)' "$dir/$recipe.$k" > "$dir/$recipe.$k.memory" || true
+                grep -vE '^(rom|shadowed)' "$dir/$recipe.$k" > "$dir/$recipe.$k.rest"
+            done
+            sed -E 's/^(rom|shadowed) .*/\1 unavailable/' "$dir/$recipe.native.memory" > "$dir/$recipe.expected.memory"
+            same "$recipe: what Cyclesim cannot read" "$dir/$recipe.expected.memory" "$dir/$recipe.cyclesim.memory"
+            same "$recipe: the native and cyclesim adapters" "$dir/$recipe.native.rest" "$dir/$recipe.cyclesim.rest"
+        else
+            same "$recipe: the native and $kind adapters" "$dir/$recipe.native" "$dir/$recipe.$kind"
+        fi
+        [ "$recipe" != memory ] || interleaved "$dir/$recipe.$kind"
     done
     echo "web-node-test: $recipe: $(wc -l < "$dir/$recipe.native") calls, identical"
 done
+
+# the ROM and the shadow flag of the native engine against the build's monitor and the decoder
+run native rk86 memory
 
 # a wrong byte read from RAM or a wrong hit bit must not pass, though every batch agrees
 for kind in jsoo mel; do
@@ -79,6 +100,38 @@ for kind in cyclesim jsoo mel; do
         exit 1
     fi
 done
+for kind in native jsoo mel; do
+    for damage in rom shadow; do
+        run $kind rk86 adapter --corrupt-$damage "$dir/memory.calls" > "$dir/memory.$kind.corrupt"
+        if cmp -s "$dir/memory.native" "$dir/memory.$kind.corrupt"; then
+            echo "web-node-test: $kind: a corrupted $damage read went unnoticed" >&2
+            exit 1
+        fi
+    done
+done
+
+# an accessor that a run requires and the engine lacks fails the run, and so does one it expects absent
+refused() { # what, kind, arguments of the adapter
+    what=$1
+    kind=$2
+    shift 2
+    if run "$kind" rk86 adapter "$@" "$dir/memory.calls" > /dev/null 2>&1; then
+        echo "web-node-test: $kind: $what went unnoticed" >&2
+        exit 1
+    fi
+}
+for kind in native jsoo mel cyclesim; do
+    refused "a missing RAM" $kind --without ram
+done
+for kind in native jsoo mel; do
+    refused "a missing ROM" $kind --without rom
+    refused "a missing shadow flag" $kind --without shadow
+    refused "a ROM that is not expected" $kind --caps ram,shadow
+    refused "a shadow flag that is not expected" $kind --caps ram,rom
+done
+refused "a ROM required of Cyclesim" cyclesim --caps ram,rom
+refused "a shadow flag required of Cyclesim" cyclesim --caps ram,shadow
+refused "RAM that Cyclesim is expected not to have" cyclesim --caps rom
 
 # the console's loop over each adapter against the native one, at several slices: the script's clocks
 # are matched, so the outputs are equal. The runs go in batches of the machine's cores.

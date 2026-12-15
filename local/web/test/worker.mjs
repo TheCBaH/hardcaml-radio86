@@ -2,6 +2,8 @@
 // the worker exports and the frames it posted, for a native replay to compare
 // (rk86_cells_check). What it writes holds screens: a private directory.
 // usage: node worker.mjs <rk86.mjs> <program> <scenario> <directory>
+// A scenario named for a tape loads it, and waits for the screen of the directory's reference.txt, a
+// line of Cells_log from a native run of that tape.
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -14,7 +16,11 @@ const load = (path) => import(pathToFileURL(resolve(path)));
 
 // the files of the site, from where the repository has them
 const emulator = fileURLToPath(new URL('../../../thirdparty/emu80v4/dist/rk86/', import.meta.url));
-const site = { 'roms/sgr.bin': `${emulator}sgr.bin` };
+const site = {
+    'roms/sgr.bin': `${emulator}sgr.bin`,
+    'tapes/TETRIS1.RK': `${emulator}sdcard/GAMES/TETRIS1.RK`,
+    'tapes/XONIX.RK': `${emulator}sdcard/GAMES/XONIX.RK`,
+};
 
 const frames = [];
 const notes = [];
@@ -93,6 +99,23 @@ const scenarios = {
     },
 };
 
+// the codes and attributes of a line of Cells_log, but for the underline, which the cursor blinks
+const shown = (codes, attrs) => `${codes} ${hex(Buffer.from(attrs, 'hex').map((a) => a & ~4))}`;
+
+// a tape from the menu reaches the screen of the native run
+async function game(name) {
+    const [, , , , codes, attrs] = readFileSync(join(directory, 'reference.txt'), 'utf8')
+        .trim()
+        .split(' ');
+    const reference = shown(codes, attrs);
+    await screen('prompt', prompt);
+    request('load', { tape: name });
+    await next(
+        'screen of the game',
+        (m) => m.type === 'frame' && shown(hex(m.codes), hex(m.attrs)) === reference,
+    );
+}
+
 async function exportSession() {
     const bundle = next('bundle', (m) => m.type === 'bundle');
     request('export');
@@ -108,7 +131,7 @@ const ready = next('ready', (m) => m.type === 'ready', 60);
 send({ type: 'hello', version: 'rk86-web/1' });
 const { backend } = await ready;
 send({ type: 'speed', speed: 'max' });
-await scenarios[scenario]();
+await (scenarios[scenario] ?? (() => game(scenario)))();
 if (glyphs?.rows?.length !== 128 * glyphs?.lines) fail('no font glyphs');
 await exportSession();
 console.log(`worker test ${scenario}: ${backend}: ${frames.length} frames, ${notes.length} notes`);

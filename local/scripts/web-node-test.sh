@@ -77,28 +77,28 @@ join() {
     pids=
     running=0
 }
-spawn() { # output, then the arguments of run
+spawn() { # output, then a command
     out=$1
     shift
-    run "$@" > "$out" &
+    "$@" > "$out" &
     pids="$pids $!"
     running=$((running + 1))
     [ $running -lt "$(nproc)" ] || join
 }
 
-spawn "$dir/loop.native" native rk86 loop 160000 fixed
+spawn "$dir/loop.native" run native rk86 loop 160000 fixed
 for boundary in 31 32; do
-    spawn "$dir/loop$boundary.native" native rk86-test loop-seeded $boundary 160000 fixed
+    spawn "$dir/loop$boundary.native" run native rk86-test loop-seeded $boundary 160000 fixed
 done
 for kind in jsoo mel; do
     for slice in 1000 160000 1000000; do
         for mode in fixed adaptive; do
-            spawn "$dir/loop.$kind.$slice.$mode" $kind rk86 loop $slice $mode
+            spawn "$dir/loop.$kind.$slice.$mode" run $kind rk86 loop $slice $mode
         done
     done
     for boundary in 31 32; do
         for mode in fixed adaptive; do
-            spawn "$dir/loop$boundary.$kind.$mode" $kind rk86-test loop-seeded $boundary 160000 $mode
+            spawn "$dir/loop$boundary.$kind.$mode" run $kind rk86-test loop-seeded $boundary 160000 $mode
         done
     done
 done
@@ -122,21 +122,42 @@ for kind in jsoo mel; do
 done
 
 # the worker under each build, driven as the page drives it: the frames it posted against a native
-# replay of the session it exported
+# replay of the session it exported. A tape must also reach the screen of a native run that has it as
+# its image from power on.
 worker=local/web/worker
 opam exec -- dune build ./$worker/rk86_worker_js.bc.js @$worker/mel/melange \
-    local/bin/rk86_cells_check.exe
+    local/bin/rk86_console.exe local/bin/rk86_cells_check.exe
+console=$root/_build/default/local/bin/rk86_console.exe
 check_cells=$root/_build/default/local/bin/rk86_cells_check.exe
+games=thirdparty/emu80v4/dist/rk86/sdcard/GAMES
+
+reference() { # tape
+    rm -rf "${RK86_OUT:?}/rk86/private/sessions/web-$1"
+    "$console" --headless --engine batched --load "$games/$1.RK" --clocks 48000000 \
+        --record "web-$1"
+    "$check_cells" --engine batched --bundle "$RK86_OUT/rk86/private/sessions/web-$1" \
+        > "$dir/worker/$1.reference"
+}
 session() { # scenario, build, program
     out=$dir/worker/$2/$1
     mkdir -p "$out"
+    [ "$1" = boot ] || cp "$dir/worker/$1.reference" "$out/reference.txt"
     node local/web/test/worker.mjs "$root/_build/web/rk86.mjs" "$3" "$1" "$out"
     "$check_cells" --engine batched --bundle "$out/session.tar" --frames "$out/frames.txt"
 }
-for scenario in boot; do
-    session $scenario jsoo "$root/_build/default/$worker/rk86_worker_js.bc.js" &
-    jsoo=$!
-    session $scenario mel "$root/_build/default/$worker/mel/out/$worker/mel/rk86_worker_mel.mjs"
-    wait $jsoo
-    echo "web-node-test: worker: $scenario: jsoo and Melange replayed natively"
+
+mkdir -p "$dir/worker"
+for tape in TETRIS1 XONIX; do
+    spawn "$dir/worker/$tape.console" reference $tape
+done
+join
+for scenario in boot TETRIS1 XONIX; do
+    spawn "$dir/worker/$scenario.jsoo" session $scenario jsoo \
+        "$root/_build/default/$worker/rk86_worker_js.bc.js"
+    spawn "$dir/worker/$scenario.mel" session $scenario mel \
+        "$root/_build/default/$worker/mel/out/$worker/mel/rk86_worker_mel.mjs"
+done
+join
+for scenario in boot TETRIS1 XONIX; do
+    cat "$dir/worker/$scenario.jsoo" "$dir/worker/$scenario.mel"
 done

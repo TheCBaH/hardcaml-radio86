@@ -80,6 +80,15 @@ module Make (E : Rk86_session.Engine.S) (H : Host) = struct
             send (Note ("no font: " ^ m));
             send (Glyphs Glyph_atlas.unicode))
 
+  (* the machine goes on while the file comes *)
+  let load s (tape : Tapes.t) =
+    H.fetch tape.path (fun file ->
+        match Result.bind file (Tapes.read tape) with
+        | Ok t ->
+            ignore (Loop.load s.loop ~image:(Rk86_spec.Tape.image t) ~entry:t.start);
+            send (Note ("loading " ^ tape.name))
+        | Error m -> error ("load " ^ tape.name ^ ": " ^ m))
+
   let export s =
     match Bundle.make (Loop.session s.loop) ~images:(Loop.images s.loop) with
     | Error m -> error ("export: " ^ m)
@@ -114,9 +123,9 @@ module Make (E : Rk86_session.Engine.S) (H : Host) = struct
     | Reset { id } ->
         request Reset;
         ack id
-    | Load { id; tape } ->
+    | Load { id; tape } -> (
         ack id;
-        error ("no tape " ^ tape)
+        match Tapes.find tape with Some tape -> load s tape | None -> error ("no tape " ^ tape))
     | Set_policy p -> request (Policy p)
     | Speed v ->
         let speed : Pacer.speed = match v with `Max -> Max | `Real -> Real in

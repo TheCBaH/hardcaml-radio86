@@ -73,6 +73,11 @@ document.addEventListener('visibilitychange', () => {
 });
 
 // a control gives the keyboard back to the machine
+element('tape').addEventListener('change', (e) => {
+    if (e.target.value) request('load', { tape: e.target.value });
+    e.target.value = '';
+    e.target.blur();
+});
 element('reset').addEventListener('click', (e) => {
     request('reset');
     e.currentTarget.blur();

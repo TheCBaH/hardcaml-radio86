@@ -1,6 +1,11 @@
 (library
  (name rk86_web_core_test)
- (inline_tests)
+ (inline_tests
+  (deps
+   %{project_root}/PROVENANCE.md
+   %{project_root}/local/web/app/index.html
+   (glob_files
+    %{project_root}/thirdparty/emu80v4/dist/rk86/sdcard/GAMES/{TETRIS1,XONIX}.RK)))
  (preprocess
   (pps ppx_expect))
  (libraries

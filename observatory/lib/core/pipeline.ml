@@ -16,6 +16,8 @@ let step t (f : Frame.t) =
   ( { bus; instr; count = Clock.add_int t.count 1; first_t1 },
     List.map (fun o -> Events.Bus o) bouts @ List.map (fun o -> Events.Instr o) iouts )
 
+let snapshot t = Instr.snapshot t.instr
+
 let finish t =
   let bouts = Bus.finish t.bus in
   List.map (fun o -> Events.Bus o) bouts

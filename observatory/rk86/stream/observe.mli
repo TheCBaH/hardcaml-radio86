@@ -35,6 +35,15 @@ type video = {
 }
 (** The roles of the CRTC, of one master clock. *)
 
+type snapshot = {
+  regs : I8080_core.Regs.t;
+      (** The registers and flags at the acceptance, [pc] the fetch address. *)
+  pc : int;  (** The latched fetch address. *)
+  raw_pc : int option;  (** The sampled PC: [pc + 1] for a fetch. *)
+  cycle : Rk86_clock.t;  (** The master clock of the sample that accepted the fetch. *)
+  epoch : int;  (** [+1] at each RESET rise. *)
+}
+
 type state
 
 val init : I8080_core.Snapshot.t -> state
@@ -87,6 +96,10 @@ module Ticks : sig
   (** The master cycle of a T-state added. *)
 end
 
+val state_snapshot : state -> snapshot option
+(** The registers at the last accepted opcode fetch of the {!I8080_core.Snapshot.Fetch_accepted} rule:
+    none before the first, and after any master clock with RESET high until the next one. *)
+
 val last : state -> Rk86_clock.t
 (** The [cycle] of the last {!step}, 0 before any. *)
 
@@ -113,6 +126,9 @@ val decode : decoder -> ?pos:int -> string -> (Events.t list * int, string) resu
 (** The events of the batch at [pos] (a {!Samples.Writer.finish} result) in order, with markers as
     {!Events.Action} at their place, and the position after it. The batch must begin where the
     last ended (at clock 0 for the first). *)
+
+val snapshot : decoder -> snapshot option
+(** {!state_snapshot} of the clocks decoded so far. *)
 
 val close : decoder -> Events.t list
 (** The end of the stream: the events {!finish} gives, stamped from the last clock run (one before

@@ -5,6 +5,15 @@
 
 type t
 
+type snapshot = Rk86_stream.Observe.snapshot = {
+  regs : I8080_core.Regs.t;
+      (** The registers and flags at the acceptance, [pc] the fetch address. *)
+  pc : int;  (** The latched fetch address. *)
+  raw_pc : int option;  (** The sampled PC: [pc + 1] for a fetch. *)
+  cycle : Rk86_clock.t;  (** The master clock of the sample that accepted the fetch. *)
+  epoch : int;  (** [+1] at each RESET rise. *)
+}
+
 type out = {
   events : Rk86_stream.Events.t list;  (** In order, the actions at their places. *)
   records : Rk86_stream.Analysis.record list;
@@ -22,3 +31,8 @@ val close : t -> out
 
 val analysis : t -> Rk86_stream.Analysis.t
 (** The models as the batches so far leave them. *)
+
+val snapshot : t -> snapshot option
+(** The registers at the last accepted opcode fetch of the batches so far, for a stop there. None in the
+    [Console] tier, before the first fetch, and after any clock with RESET high until the next fetch is
+    accepted (a load included). *)

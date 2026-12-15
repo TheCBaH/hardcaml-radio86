@@ -9,5 +9,6 @@ val init : ?count:Rk86_clock.t -> ?idx:Rk86_clock.t -> Snapshot.t -> t
     large numbers. *)
 
 val step : t -> Frame.t -> t * Events.t list
+val snapshot : t -> Instr.snapshot option
 val finish : t -> Events.t list
 val run : Snapshot.t -> Frame.t Seq.t -> Events.t list

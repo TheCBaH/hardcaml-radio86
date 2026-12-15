@@ -1,7 +1,8 @@
 #!/bin/sh
-# The Node tests of the WebAssembly engine (make web-wasm): the shim, and the adapters of
-# local/web/engine as js_of_ocaml and Melange build them against the native batched engine. The
-# call scripts, images and results are in the private tree.
+# The Node tests of the WebAssembly engine (make web-wasm): the shim, the adapters of
+# local/web/engine as js_of_ocaml and Melange build them against the native batched engine, and the
+# console's worker of local/web/worker, whose exports are replayed natively. The call scripts,
+# images, sessions and results are in the private tree.
 # usage: web-node-test.sh   (RK86_OUT as make web-node-test sets it)
 set -eu
 root=$(cd "$(dirname "$0")/../.." && pwd)
@@ -118,4 +119,24 @@ for kind in jsoo mel; do
         done
         echo "web-node-test: loop: $kind identical across 2^$boundary"
     done
+done
+
+# the worker under each build, driven as the page drives it: the frames it posted against a native
+# replay of the session it exported
+worker=local/web/worker
+opam exec -- dune build ./$worker/rk86_worker_js.bc.js @$worker/mel/melange \
+    local/bin/rk86_cells_check.exe
+check_cells=$root/_build/default/local/bin/rk86_cells_check.exe
+session() { # scenario, build, program
+    out=$dir/worker/$2/$1
+    mkdir -p "$out"
+    node local/web/test/worker.mjs "$root/_build/web/rk86.mjs" "$3" "$1" "$out"
+    "$check_cells" --engine batched --bundle "$out/session.tar" --frames "$out/frames.txt"
+}
+for scenario in boot; do
+    session $scenario jsoo "$root/_build/default/$worker/rk86_worker_js.bc.js" &
+    jsoo=$!
+    session $scenario mel "$root/_build/default/$worker/mel/out/$worker/mel/rk86_worker_mel.mjs"
+    wait $jsoo
+    echo "web-node-test: worker: $scenario: jsoo and Melange replayed natively"
 done

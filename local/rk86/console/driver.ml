@@ -395,7 +395,7 @@ module Make (E : Rk86_engine.Engine.S) = struct
             }
         else None)
 
-  let replay ~tier bundle =
+  let replay ?(on_record = ignore) ~tier bundle =
     let session = Bundle.session bundle in
     let image = Bundle.resolve bundle ~sha256:session.header.image in
     let watch = Rk86_observe.Observe.Watch.monitor in
@@ -404,7 +404,11 @@ module Make (E : Rk86_engine.Engine.S) = struct
     let failure = ref None in
     let on_batch data =
       if !failure = None then
-        match Decode.batch d data with Ok o -> feed o.events | Error m -> failure := Some m
+        match Decode.batch d data with
+        | Ok o ->
+            feed o.events;
+            List.iter on_record o.records
+        | Error m -> failure := Some m
     in
     match Rk86_engine.Replay.run (module E) ~tier ~watch bundle ~on_batch with
     | Error m -> Error m
@@ -412,7 +416,9 @@ module Make (E : Rk86_engine.Engine.S) = struct
         match !failure with
         | Some m -> Error ("decode: " ^ m)
         | None ->
-            feed (Decode.close d).events;
+            let last = Decode.close d in
+            feed last.events;
+            List.iter on_record last.records;
             let n, digest = finish () in
             Ok (end_, n, digest))
 end

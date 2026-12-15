@@ -3,6 +3,8 @@ module Samples = Rk86_stream.Samples
 module Tape = Rk86_spec.Tape
 module Session = Rk86_session.Session
 module Bundle = Rk86_session.Bundle
+module Inject = Rk86_console_core.Inject
+module Web_keys = Rk86_web_core.Web_keys
 
 let ok = function Ok x -> x | Error m -> failwith m
 let check what b = if not b then failwith what
@@ -40,8 +42,48 @@ let clocks () =
     (Clock.capped top past32 ~cap:1000)
     Clock.O.(past31 < past32)
 
+(* the two Shift keys over a shifted digit *)
+let keys () =
+  let down t code key =
+    let physical, monitor = Option.get (Web_keys.map ~code ~key ~ctrl:false) in
+    Web_keys.down t ~code ~physical ~monitor
+  in
+  let t, a = down Web_keys.empty "ShiftLeft" "Shift" in
+  let t, b = down t "Digit2" "@" in
+  let t, c = down t "ShiftRight" "Shift" in
+  let t, d = Web_keys.up t ~code:"ShiftLeft" in
+  List.iter
+    (function
+      | Inject.Down { physical; monitor } ->
+          Printf.printf "down %s %s\n" (Inject.name physical)
+            (Option.fold monitor ~none:"-" ~some:Inject.name)
+      | Up k -> print_endline ("up " ^ Inject.name k)
+      | _ -> ())
+    (a @ b @ c @ d @ snd (Web_keys.blur t))
+
+(* a status past 2^32 and a frame, to their wire values and back *)
+let messages ~clock cells =
+  let module Protocol = Rk86_web_core.Protocol in
+  List.iter
+    (fun m ->
+      let w = Protocol.from_worker_wire m in
+      print_endline (Rk86_web_core.Wire.show w);
+      check "the message read back" (Protocol.from_worker_of_wire w = Ok m))
+    [
+      Status
+        {
+          cycle = Option.get (Clock.of_string "9007199254740991");
+          rate = 0.5;
+          tier = Console;
+          policy = Game;
+          state = `Switching 0.25;
+        };
+      Protocol.frame ~clock cells;
+    ]
+
 let run () =
   clocks ();
+  keys ();
   let t = ok (Tape.parse tape) in
   let image = Tape.image t in
   Printf.printf "tape %04x-%04x\n" t.start t.end_;
@@ -55,7 +97,12 @@ let run () =
   let sha256 = Loop.load loop ~image ~entry:t.start in
   let batch = Loop.round loop in
   Printf.printf "%d clocks, %d frame\n" batch.clocks (Loop.frames loop);
-  Stub.show (Option.get (Loop.cells loop));
+  let cells = Option.get (Loop.cells loop) in
+  Stub.show cells;
+  let line = Rk86_web_core.Cells_log.line (Loop.cycle loop) cells in
+  print_endline line;
+  check "the frame read back" (Rk86_web_core.Cells_log.parse line = Ok [ (Loop.cycle loop, cells) ]);
+  messages ~clock:(Loop.cycle loop) cells;
   let bundle =
     ok
       (Bundle.make
@@ -66,5 +113,10 @@ let run () =
     (fun (l : Session.line) -> Printf.printf "@%s %s\n" (Clock.to_string l.cycle) (action l.action))
     (Bundle.session bundle).lines;
   check "the bundled image" (Bundle.resolve bundle ~sha256 = image);
+  let archive = Rk86_web_core.Tar.write (Bundle.entries bundle) in
+  Printf.printf "archive of %d bytes, sha256 %s\n" (String.length archive) (Session.digest archive);
+  let files = ok (Rk86_web_core.Tar.read archive) in
+  let again = ok (Bundle.load (fun name -> Ok (List.assoc_opt name files))) in
+  check "the archived image" (Bundle.resolve again ~sha256 = image);
   Loop.close loop;
   Fixtures.run ()

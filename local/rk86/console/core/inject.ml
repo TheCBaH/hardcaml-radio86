@@ -28,10 +28,15 @@ let input k =
 
 type policy = Monitor | Game
 
+(* before [request], whose [Down] and [Up] are the ones meant where no type says which *)
+type wait = Down | Up
+
 type request =
   | Tap of key
   | Press of key
   | Release of key
+  | Down of { physical : key; monitor : key option }
+  | Up of key
   | Reset
   | Load of { sha256 : string; entry : int }
   | Launch of key list
@@ -62,8 +67,6 @@ let default =
     hold = ms 70;
     game_on_launch = true;
   }
-
-type wait = Down | Up
 
 type what =
   | Accepted of { key : string; by : int }
@@ -124,14 +127,14 @@ type slot =
   | Releasing of { key : key; at : Clock.t; clear : int; until : Clock.t }
   | Draining of { key : key; at : Clock.t; clear : int; stall : Clock.t option }
 
-type source = Kitty | Synthetic
+type source = Releasing | Synthetic
 
 type held = {
   key : key;
   source : source;
   at : Clock.t;
   first : Clock.t option;  (** the clock of its first qualifying read *)
-  deferred : bool;  (** a kitty release that came before it *)
+  deferred : bool;  (** a release that came before it *)
   expires : Clock.t option;  (** a synthetic press: the end of its hold window *)
 }
 
@@ -268,7 +271,7 @@ let game_read t e =
   let see h =
     if h.first = None && Clock.O.(cycle >= h.at) && qualifies h e then
       match h.source with
-      | Kitty -> if h.deferred then None else Some { h with first = Some cycle }
+      | Releasing -> if h.deferred then None else Some { h with first = Some cycle }
       | Synthetic ->
           Some { h with first = Some cycle; expires = Some (Clock.add_int cycle t.config.hold) }
     else Some h
@@ -399,11 +402,20 @@ let game_request t ~now = function
   | Press k -> (
       match held_of t k with
       | Some ({ source = Synthetic; _ } as h) ->
-          { t with held = { h with source = Kitty; expires = None } :: without t k }
+          { t with held = { h with source = Releasing; expires = None } :: without t k }
+      | Some ({ deferred = true; _ } as h) ->
+          { t with held = { h with deferred = false; at = now } :: without t k }
       | Some _ -> t
       | None ->
           let h =
-            { key = k; source = Kitty; at = now; first = None; deferred = false; expires = None }
+            {
+              key = k;
+              source = Releasing;
+              at = now;
+              first = None;
+              deferred = false;
+              expires = None;
+            }
           in
           { t with held = h :: t.held })
   | Tap k -> (
@@ -433,18 +445,22 @@ let game_request t ~now = function
       | Some _ -> t)
   | Release k -> (
       match held_of t k with
-      | Some ({ source = Kitty; first = None; _ } as h) ->
+      | Some ({ source = Releasing; first = None; _ } as h) ->
           { t with held = { h with deferred = true } :: without t k }
-      | Some { source = Kitty; _ } -> { t with held = without t k }
+      | Some { source = Releasing; _ } -> { t with held = without t k }
       | _ -> t)
-  | Reset | Load _ | Launch _ | Start _ | Policy _ -> t
+  | Down _ | Up _ | Reset | Load _ | Launch _ | Start _ | Policy _ -> t
 
 let launch t ~now keys =
   let t = List.fold_left (fun t k -> enqueue t ~now k) t keys in
   { t with launching = t.config.game_on_launch && t.queue <> [] }
 
-let request t ~now r =
+let rec request t ~now r =
   match r with
+  | Down { physical; _ } when t.policy = Game -> request t ~now (Press physical)
+  | Down { monitor; _ } -> Option.fold monitor ~none:t ~some:(enqueue t ~now)
+  | Up k when t.policy = Game -> request t ~now (Release k)
+  | Up _ -> t
   | Reset -> begin_window t ~now Session.Reset
   | Load { sha256; entry } -> begin_window t ~now (Session.Load { sha256; entry })
   | Launch keys -> ( match t.emitted with Some (Session.Load _) -> launch t ~now keys | _ -> t)

@@ -16,7 +16,7 @@ let fail fmt =
     fmt
 
 let check what ~sha1 s =
-  let actual = Rk86_sha1.hex s in
+  let actual = Rk86_spec.Sha1.hex s in
   if actual <> sha1 then fail "%s: SHA-1 %s, expected %s" what actual sha1
 
 let read path ~size =

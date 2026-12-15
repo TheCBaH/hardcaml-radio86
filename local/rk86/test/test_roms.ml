@@ -2,7 +2,7 @@
 
 let%expect_test "sha1" =
   List.iter
-    (fun s -> print_endline (Rk86_sha1.hex s))
+    (fun s -> print_endline (Rk86_spec.Sha1.hex s))
     [
       ""; "abc"; "abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq"; String.make 1000000 'a';
     ];
@@ -17,7 +17,7 @@ let%expect_test "sha1" =
 let%expect_test "roms_hashes" =
   List.iter
     (fun (name, rom, declared) ->
-      let sha1 = Rk86_sha1.hex rom in
+      let sha1 = Rk86_spec.Sha1.hex rom in
       Printf.printf "%s: %d bytes, SHA-1 %s, declared %b\n" name (String.length rom) sha1
         (declared = sha1))
     Rk86.Roms.[ ("monitor", monitor, monitor_sha1); ("font", font, font_sha1) ];

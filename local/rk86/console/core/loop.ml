@@ -28,7 +28,8 @@ module Make (E : Rk86_session.Engine.S) = struct
     mutable scripted : (Clock.t * item) list;  (** by clock *)
     mutable lines : Session.line list;  (** newest first *)
     mutable notes : Inject.note list;  (** newest first *)
-    mutable cells : Cells.t option;
+    mutable untaken : Inject.note list;  (** newest first *)
+    mutable cells : (Clock.t * Cells.t) option;  (** with the end clock of its field *)
     mutable fresh : bool;
     mutable frames : int;
     mutable still : int;
@@ -60,6 +61,7 @@ module Make (E : Rk86_session.Engine.S) = struct
       scripted = [];
       lines = [];
       notes = [];
+      untaken = [];
       cells = None;
       fresh = false;
       frames = 0;
@@ -107,6 +109,7 @@ module Make (E : Rk86_session.Engine.S) = struct
     let inj, o = Inject.step ~final t.inj ~now ~events ~requests:(if final then [] else requests) in
     t.inj <- inj;
     t.notes <- List.rev_append o.notes t.notes;
+    t.untaken <- List.rev_append o.notes t.untaken;
     List.iter (apply t ~now) o.actions
 
   let bound t ~stop_at =
@@ -128,7 +131,7 @@ module Make (E : Rk86_session.Engine.S) = struct
         | Analysis.Field f -> (
             match Cells.of_frame f with
             | Some c ->
-                t.cells <- Some c;
+                t.cells <- Some (f.cycle, c);
                 t.fresh <- true;
                 t.frames <- t.frames + 1
             | None -> ())
@@ -175,17 +178,24 @@ module Make (E : Rk86_session.Engine.S) = struct
       { events = out.events; records = out.records; clocks; ms }
     end
 
-  let cells t = t.cells
+  let cells t = Option.map snd t.cells
+  let frame_clock t = Option.map fst t.cells
 
   let take_fresh t =
     if t.fresh then begin
       t.fresh <- false;
-      t.cells
+      cells t
     end
     else None
 
   let frames t = t.frames
   let notes t = List.rev t.notes
+
+  let take_notes t =
+    let taken = List.rev t.untaken in
+    t.untaken <- [];
+    taken
+
   let lines t = List.rev t.lines
 
   let stop_clock t =

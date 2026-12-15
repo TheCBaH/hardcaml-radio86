@@ -6,21 +6,15 @@ let directory ~private_tree ~name = Filename.concat (Filename.concat private_tre
 let read file =
   try Ok (In_channel.with_open_bin file In_channel.input_all) with Sys_error m -> Error m
 
-let open_ dir =
-  let* text = read (Filename.concat dir "session.log") in
-  let* session = Session.parse text in
-  let rec images acc = function
-    | [] -> make session ~images:acc
-    | d :: rest ->
-        let file = Filename.concat (Filename.concat dir "images") (d ^ ".bin") in
-        if not (Sys.file_exists file) then Error ("image " ^ d ^ " is missing")
-        else
-          let* image = read file in
-          if Session.digest image <> d then
-            Error (Printf.sprintf "image %s is corrupt: its digest is %s" d (Session.digest image))
-          else images (image :: acc) rest
-  in
-  images [] (Session.digests session)
+let open_ path =
+  if Sys.file_exists path && not (Sys.is_directory path) then
+    let* archive = read path in
+    let* files = Rk86_web_core.Tar.read archive in
+    load (fun name -> Ok (List.assoc_opt name files))
+  else
+    load (fun name ->
+        let file = Filename.concat path name in
+        if Sys.file_exists file then Result.map Option.some (read file) else Ok None)
 
 let of_files ~session ~images =
   let* text = read session in

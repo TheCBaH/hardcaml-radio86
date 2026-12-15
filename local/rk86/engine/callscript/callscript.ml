@@ -6,6 +6,7 @@ type op =
   | Stage of { sha256 : string; image : string }
   | Action of { cycle : Clock.t; kind : int; a : int64; b : int64 }
   | Run of { clocks : int; stop : int }
+  | Break of { addr : int; on : bool }
   | Ram of { addr : int; len : int }
   | Seed of Clock.t
   | Close
@@ -22,6 +23,7 @@ let print = function
   | Action { cycle; kind; a; b } ->
       Printf.sprintf "action %s %d %Ld %Ld" (Clock.to_string cycle) kind a b
   | Run { clocks; stop } -> Printf.sprintf "run %d %d" clocks stop
+  | Break { addr; on } -> Printf.sprintf "break %d %d" addr (Bool.to_int on)
   | Ram { addr; len } -> Printf.sprintf "ram %d %d" addr len
   | Seed c -> "seed " ^ Clock.to_string c
   | Close -> "close"
@@ -55,6 +57,13 @@ let int64 s =
   | Some n -> n
   | None -> bad "not a 64-bit number: %S" s
 
+let stops s =
+  let n = number s in
+  if n > 0x3f then bad "not a stop mask: %S" s;
+  n
+
+let flag s = match s with "0" -> false | "1" -> true | _ -> bad "not 0 or 1: %S" s
+
 (* a file next to the script, never a path *)
 let file s =
   if s = "" || s.[0] = '.' || String.contains s '/' then bad "not a file name: %S" s;
@@ -85,7 +94,8 @@ let op_of_words = function
   | [ "stage"; sha256; image ] -> Stage { sha256; image = file image }
   | [ "action"; cycle; kind; a; b ] ->
       Action { cycle = clock cycle; kind = number kind; a = int64 a; b = int64 b }
-  | [ "run"; clocks; stop ] -> Run { clocks = length clocks; stop = number stop }
+  | [ "run"; clocks; stop ] -> Run { clocks = length clocks; stop = stops stop }
+  | [ "break"; addr; on ] -> Break { addr = number addr; on = flag on }
   | [ "ram"; addr; len ] -> Ram { addr = number addr; len = number len }
   | [ "seed"; c ] -> Seed (clock c)
   | [ "close" ] -> Close
@@ -111,6 +121,8 @@ module type Abi = sig
   val stage : engine -> image:string -> sha256:string -> int
   val action : engine -> cycle:Clock.t -> kind:int -> a:int64 -> b:int64 -> int
   val run : engine -> clocks:int -> stop:int -> string
+  val hits : engine -> int
+  val break : engine -> addr:int -> on:bool -> int
   val cycle : engine -> Clock.t
   val ram : engine -> int -> int
   val seed : engine -> cycle:Clock.t -> unit
@@ -158,7 +170,8 @@ module Make (A : Abi) = struct
         let e = engine t in
         let batch = A.run e ~clocks ~stop in
         digested "run" (String.length batch) batch
-          (Printf.sprintf " %s" (Clock.to_string (A.cycle e)))
+          (Printf.sprintf " %s %d" (Clock.to_string (A.cycle e)) (A.hits e))
+    | Break { addr; on } -> plain (Printf.sprintf "break %d" (A.break (engine t) ~addr ~on))
     | Ram { addr; len } ->
         let e = engine t in
         let b = Buffer.create len in
@@ -248,14 +261,17 @@ module Adapter (E : Seeded) = struct
         | None -> { line = "refused"; bytes = "" })
     | Run { clocks; stop } ->
         let e = engine t in
-        let stop =
-          Rk86_session.Stop.of_list
-            ((if stop land 1 <> 0 then [ Rk86_session.Stop.Watched_fetch ] else [])
-            @ if stop land 2 <> 0 then [ Ppi_read ] else [])
+        let batch =
+          E.run e ~clocks:(min clocks 0x7fff_ffff) ~stop:(Rk86_session.Stop.of_int stop) ()
         in
-        let batch = E.run e ~clocks:(min clocks 0x7fff_ffff) ~stop () in
         digested "run" (String.length batch) batch
-          (Printf.sprintf " %s" (Clock.to_string (E.cycle e)))
+          (Printf.sprintf " %s %d"
+             (Clock.to_string (E.cycle e))
+             (Rk86_session.Stop.to_int (E.hits e)))
+    | Break { addr; on } -> (
+        match E.set_break (engine t) addr on with
+        | () -> { line = "break"; bytes = "" }
+        | exception Invalid_argument _ -> { line = "refused"; bytes = "" })
     | Ram { addr; len } ->
         let read =
           match E.ram (engine t) with

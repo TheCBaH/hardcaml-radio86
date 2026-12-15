@@ -70,6 +70,8 @@ module Engine = struct
     t.cycle <- end_;
     Samples.Writer.finish t.writer ~end_
 
+  let hits _ = Rk86_session.Stop.none
+  let set_break _ _ _ = ()
   let cycle t = t.cycle
   let ram _ = None
   let close _ = ()

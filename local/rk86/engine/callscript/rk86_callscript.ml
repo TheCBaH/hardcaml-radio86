@@ -51,6 +51,8 @@ module Native = struct
     run_clocks := !run_clocks + Clock.diff (cycle h) from;
     string_from_ptr (lib.batch h) ~length
 
+  let hits h = (lib ()).stop_hits h
+  let break h ~addr ~on = (lib ()).break h addr (Bool.to_int on)
   let ram h address = (lib ()).ram h address
   let seed h ~cycle = ignore (Option.get (lib ()).set_cycle h (Clock.to_int64 cycle))
   let close h = (lib ()).close h
@@ -70,8 +72,13 @@ let record (recipe : Recipes.t) dir =
     Hashtbl.replace images name bytes;
     name
   in
-  let exec op = print_endline (Runner.step t op).line in
-  recipe.run { Recipes.exec; cycle = (fun () -> Runner.cycle t); image };
+  let exec_bytes op =
+    let r = Runner.step t op in
+    print_endline r.line;
+    r.bytes
+  in
+  let exec op = ignore (exec_bytes op) in
+  recipe.run { Recipes.exec; exec_bytes; cycle = (fun () -> Runner.cycle t); image };
   write (Filename.concat dir (recipe.name ^ ".calls")) (Runner.script t)
 
 (* [dump]: the line whose bytes to write, and the directory *)
@@ -94,7 +101,7 @@ let replay ~dump script =
 
 let usage () =
   prerr_endline
-    "usage: rk86_callscript recipes\n\
+    "usage: rk86_callscript recipes [--cyclesim]\n\
     \       rk86_callscript record <recipe> <directory>\n\
     \       rk86_callscript replay [--time] [--dump <line> <directory>] <script>";
   exit 2
@@ -102,6 +109,8 @@ let usage () =
 let () =
   match Array.to_list Sys.argv |> List.tl with
   | [ "recipes" ] -> List.iter (fun (r : Recipes.t) -> print_endline r.name) Recipes.all
+  | [ "recipes"; "--cyclesim" ] ->
+      List.iter (fun (r : Recipes.t) -> if r.cyclesim then print_endline r.name) Recipes.all
   | [ "record"; name; dir ] -> (
       match List.find_opt (fun (r : Recipes.t) -> r.name = name) Recipes.all with
       | Some r -> record r dir

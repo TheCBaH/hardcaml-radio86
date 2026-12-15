@@ -4,6 +4,8 @@ _rk86_stage
 _rk86_action
 _rk86_run
 _rk86_batch
+_rk86_stop_hits
+_rk86_break
 _rk86_cycle
 _rk86_ram
 _rk86_close

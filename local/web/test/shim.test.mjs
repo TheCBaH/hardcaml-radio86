@@ -103,6 +103,21 @@ test('what the shim refuses', async () => {
     rk86.close(h);
 });
 
+test('the stops of a run are reported as the module has them, and a break is range checked', async () => {
+    const { M, rk86 } = await load();
+    const h = full(rk86);
+    assert.equal(rk86.hits(h), 0);
+    rk86.run(h, 1000, 0x10);
+    assert.equal(rk86.hits(h), M._rk86_stop_hits(h));
+    assert.equal(rk86.hits(h), 0x10);
+    rk86.run(h, 1, 0);
+    assert.equal(rk86.hits(h), 0);
+    assert.equal(rk86.setBreak(h, 0xffff, 1), 0);
+    assert.equal(rk86.setBreak(h, 0x10000, 1), -1);
+    assert.equal(rk86.setBreak(h, -1, 0), -1);
+    rk86.close(h);
+});
+
 test('the clock of a test build moves forward', async () => {
     const rk86 = rk86Engine(await createTestRk86());
     const h = console_(rk86);

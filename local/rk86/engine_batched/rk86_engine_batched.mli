@@ -16,6 +16,8 @@ module Abi : sig
     stage : unit ptr -> char ptr -> string -> int;
     action : unit ptr -> int64 -> int -> int64 -> int64 -> int;
     run : unit ptr -> int64 -> int -> int64;
+    stop_hits : unit ptr -> int;
+    break : unit ptr -> int -> int -> int;
     batch : unit ptr -> char ptr;
     cycle : unit ptr -> int64;
     ram : unit ptr -> int -> int;

@@ -20,6 +20,11 @@
  (libraries rk86_engine_check rk86_engine_batched unix))
 
 (executable
+ (name engine_check_cyclesim)
+ (modules engine_check_cyclesim)
+ (libraries rk86_engine_check rk86_engine unix))
+
+(executable
  (name engine_check_js)
  (modules engine_check_js)
  (modes js)

@@ -12,7 +12,8 @@ type op =
     }
   | Stage of { sha256 : string; image : string }
   | Action of { cycle : Rk86_clock.t; kind : int; a : int64; b : int64 }
-  | Run of { clocks : int; stop : int }
+  | Run of { clocks : int; stop : int }  (** [stop] is a mask of {!Rk86_session.Stop.bit}. *)
+  | Break of { addr : int; on : bool }
   | Ram of { addr : int; len : int }
   | Seed of Rk86_clock.t  (** Of a test build of the engine. *)
   | Close
@@ -34,6 +35,8 @@ module type Abi = sig
   val stage : engine -> image:string -> sha256:string -> int
   val action : engine -> cycle:Rk86_clock.t -> kind:int -> a:int64 -> b:int64 -> int
   val run : engine -> clocks:int -> stop:int -> string
+  val hits : engine -> int
+  val break : engine -> addr:int -> on:bool -> int
   val cycle : engine -> Rk86_clock.t
   val ram : engine -> int -> int
   val seed : engine -> cycle:Rk86_clock.t -> unit

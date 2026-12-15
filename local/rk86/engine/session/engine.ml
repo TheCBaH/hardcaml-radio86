@@ -32,6 +32,15 @@ module type S = sig
       {!Rk86_stream.Samples.Writer.finish} gives it. A run may end inside a load, and the next one
       goes on with it. *)
 
+  val hits : t -> Stop.t
+  (** The events of the last run's [stop] that fired on the last clock it executed, the final one of
+      a run that used all its clocks included: none when nothing did. Every run resets it. *)
+
+  val set_break : t -> int -> bool -> unit
+  (** Adds an address (0 to 0xffff) to the break set or removes it. The set takes effect at the
+      next run, and an [Accepted_fetch] of an address in it is a [Break]. Raises [Invalid_argument]
+      for an address out of range. *)
+
   val cycle : t -> Rk86_clock.t
   (** The next master clock to run: the exclusive end of the last batch. *)
 

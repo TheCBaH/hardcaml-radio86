@@ -7,11 +7,16 @@ module Watch = Rk86_observe.Observe.Watch
 
 type session = {
   exec : Callscript.op -> unit;
+  exec_bytes : Callscript.op -> string;  (** What the operation digests. *)
   cycle : unit -> Rk86_clock.t;
   image : string -> string;  (** Writes an image next to the script and gives its name. *)
 }
 
-type t = { name : string; run : session -> unit }
+type t = {
+  name : string;
+  cyclesim : bool;  (** Short enough for the Cyclesim engine, which is far slower. *)
+  run : session -> unit;
+}
 
 let keep tier =
   let full = List.map fst (Samples.roles Samples.Full) in
@@ -19,11 +24,12 @@ let keep tier =
     (fun (name, _) -> Option.get (List.find_index (String.equal name) full))
     (Samples.roles tier)
 
-let create ?(tier = Samples.Console) ?image s =
-  s.exec (Create { tier; keep = keep tier; watch = Watch.monitor; image })
+let create ?(tier = Samples.Console) ?(watch = Watch.monitor) ?image s =
+  s.exec (Create { tier; keep = keep tier; watch; image })
 
 let run ?(stop = 0) s clocks = s.exec (Run { clocks; stop })
 let times n f = List.iter (fun _ -> f ()) (List.init n Fun.id)
+let break s addr on = s.exec (Break { addr; on })
 let ram s addr len = s.exec (Ram { addr; len })
 let action ?(b = 0L) s kind a = s.exec (Action { cycle = s.cycle (); kind; a; b })
 let keys ?(modifiers = 0) s keys = action s 0 keys ~b:(Int64.of_int modifiers)
@@ -172,6 +178,106 @@ let seeded boundary s =
   run s 1_000_000;
   s.exec Close
 
+module Stop = Rk86_engine.Stop
+
+let stop_bits kinds = Stop.to_int (Stop.of_list kinds)
+
+(* the clock where the next run begins, as a run from the current one *)
+let until s clock =
+  let n = clock - Clock.to_int (s.cycle ()) in
+  if n > 0 then run s n
+
+(* the opcode fetches of the first [clocks] of a full-tier machine, and for each its first T-state with
+   DBIN high: what the decoder says, from a pass of its own that is part of the script *)
+let probe s clocks =
+  let tier = Samples.Full in
+  create ~tier ~watch:[] s;
+  let batch = s.exec_bytes (Run { clocks; stop = 0 }) in
+  s.exec Close;
+  let header = Samples.header ~tier ~watch:[] in
+  let feed, _ = Fixture.fold_decode (Rk86_engine.Decode.create ~resolve:Fixture.images header) in
+  let fetches = Fixture.fetches (feed batch) in
+  let index name = List.find_index (fun (n, _) -> n = name) (Samples.roles tier) |> Option.get in
+  let tick = index "tick" and dbin = index "dbin" in
+  let seen = ref [] in
+  (match
+     Samples.Reader.batch header batch ~f:(function
+       | Samples.Record r ->
+           if r.values.(tick) <> 0 && r.values.(dbin) <> 0 then
+             seen := Clock.to_int r.cycle :: !seen
+       | Marker _ -> ())
+   with
+  | Ok _ -> ()
+  | Error m -> failwith m);
+  let seen = List.rev !seen in
+  List.map
+    (fun (f : Fixture.fetch) ->
+      let first = Clock.to_int f.first in
+      (f, List.find (fun c -> c > first) seen))
+    fetches
+
+(* the stops a step uses: a T-state, a watched fetch and an accepted one at a break, each on its clock *)
+let hits s =
+  let f, _ = List.nth (probe s 20_000) 2 in
+  let first = Clock.to_int f.first in
+  let tick = stop_bits [ Tick ] in
+  create ~tier:Full ~watch:[ f.addr ] s;
+  break s f.addr true;
+  break s 0x10000 true;
+  until s first;
+  run ~stop:(stop_bits [ Watched_fetch; Tick ]) s 64;
+  (* the next tick is nine clocks on: the last clock of a budget of nine *)
+  run ~stop:tick s 9;
+  run ~stop:tick s 8;
+  (* the accepting tick, with its break, in a run of one clock *)
+  run ~stop:(stop_bits [ Tick; Accepted_fetch; Break ]) s 1;
+  run s 8;
+  run ~stop:tick s 1;
+  break s f.addr false;
+  run ~stop:(stop_bits [ Accepted_fetch; Break ]) s 1_000;
+  run ~stop:(stop_bits [ Ppi_read; Frame ]) s 1;
+  s.exec Close
+
+(* a fetch cut at its SYNC and where DBIN is seen, with the break enabled on resume, and one that RESET or
+   a load abandons after DBIN has been seen *)
+let fetch_phase s =
+  let f, seen = List.nth (probe s 20_000) 2 in
+  let first = Clock.to_int f.first in
+  let accepted = stop_bits [ Accepted_fetch; Break ] in
+  let split () =
+    create ~tier:Full s;
+    until s (first + 1);
+    break s f.addr true;
+    until s seen;
+    until s (seen + 1)
+  in
+  split ();
+  run ~stop:accepted s 1_000;
+  s.exec Close;
+  split ();
+  reset s;
+  run ~stop:(stop_bits [ Accepted_fetch ]) s 3_000;
+  s.exec Close;
+  split ();
+  stage s Fixture.program;
+  load s 0;
+  run ~stop:(stop_bits [ Accepted_fetch ]) s 40_000;
+  s.exec Close;
+  (* the same cut in the console tier, which sends no record for it *)
+  create ~watch:[ f.addr ] s;
+  until s (first + 1);
+  break s f.addr true;
+  until s (seen + 1);
+  run ~stop:accepted s 1_000;
+  s.exec Close
+
+(* the end of a field *)
+let field s =
+  create s;
+  run ~stop:(stop_bits [ Frame ]) s 2_000_000;
+  run ~stop:(stop_bits [ Frame ]) s 2_000_000;
+  s.exec Close
+
 (* what the engine alone is timed on *)
 let bench s =
   create s;
@@ -180,17 +286,20 @@ let bench s =
 
 let all =
   List.map
-    (fun (name, run) -> { name; run })
+    (fun (name, cyclesim, run) -> { name; cyclesim; run })
     [
-      ("boot", boot);
-      ("boot_full", boot_full);
-      ("stops", stops);
-      ("loads", loads);
-      ("resets", resets);
-      ("chord", chord);
-      ("one_clock", one_clock);
-      ("oversized", oversized);
-      ("seed31", seeded 0x8000_0000L);
-      ("seed32", seeded 0x1_0000_0000L);
-      ("bench", bench);
+      ("boot", false, boot);
+      ("boot_full", false, boot_full);
+      ("stops", false, stops);
+      ("loads", false, loads);
+      ("resets", false, resets);
+      ("chord", false, chord);
+      ("one_clock", false, one_clock);
+      ("oversized", false, oversized);
+      ("seed31", false, seeded 0x8000_0000L);
+      ("seed32", false, seeded 0x1_0000_0000L);
+      ("hits", true, hits);
+      ("fetch_phase", true, fetch_phase);
+      ("field", false, field);
+      ("bench", false, bench);
     ]

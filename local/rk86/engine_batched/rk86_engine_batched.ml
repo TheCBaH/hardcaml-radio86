@@ -71,6 +71,8 @@ module Abi = struct
     stage : unit ptr -> char ptr -> string -> int;
     action : unit ptr -> int64 -> int -> int64 -> int64 -> int;
     run : unit ptr -> int64 -> int -> int64;
+    stop_hits : unit ptr -> int;
+    break : unit ptr -> int -> int -> int;
     batch : unit ptr -> char ptr;
     cycle : unit ptr -> int64;
     ram : unit ptr -> int -> int;
@@ -90,6 +92,8 @@ module Abi = struct
       action =
         f "rk86_action" (ptr void @-> int64_t @-> int @-> int64_t @-> int64_t @-> returning int);
       run = f "rk86_run" (ptr void @-> int64_t @-> int @-> returning int64_t);
+      stop_hits = f "rk86_stop_hits" (ptr void @-> returning int);
+      break = f "rk86_break" (ptr void @-> int @-> int @-> returning int);
       batch = f "rk86_batch" (ptr void @-> returning (ptr char));
       cycle = f "rk86_cycle" (ptr void @-> returning int64_t);
       ram = f "rk86_ram" (ptr void @-> int @-> returning int);
@@ -194,12 +198,14 @@ struct
 
   let run t ~clocks ?(stop = Stop.none) () =
     if clocks < 1 then invalid_arg "Rk86_engine.run: clocks must be at least 1";
-    let mask =
-      (if Stop.mem stop Watched_fetch then 1 else 0) lor if Stop.mem stop Ppi_read then 2 else 0
-    in
-    let length = Int64.to_int (t.lib.run t.h (Int64.of_int clocks) mask) in
+    let length = Int64.to_int (t.lib.run t.h (Int64.of_int clocks) (Stop.to_int stop)) in
     t.cycle <- Clock.of_int64 (t.lib.cycle t.h);
     string_from_ptr (t.lib.batch t.h) ~length
+
+  let hits t = Stop.of_int (t.lib.stop_hits t.h)
+
+  let set_break t addr on =
+    if t.lib.break t.h addr (Bool.to_int on) <> 0 then invalid_arg "Rk86_engine.set_break"
 
   let cycle t = t.cycle
 

@@ -57,3 +57,10 @@ if cmp -s "$dir/boot.native" "$dir/boot.corrupt"; then
     echo "web-callscript: a corrupted read went unnoticed" >&2
     exit 1
 fi
+
+# a wrong hit bit must not pass either
+node "$driver" --corrupt-hits "$(module_of "$dir/hits.calls")" "$dir/hits.calls" > "$dir/hits.corrupt"
+if cmp -s "$dir/hits.native" "$dir/hits.corrupt"; then
+    echo "web-callscript: a corrupted hit set went unnoticed" >&2
+    exit 1
+fi

@@ -34,6 +34,7 @@ module Make (B : Backend) = struct
     mutable cycle : Clock.t;
     mutable schedule : Session.Schedule.t;
     mutable window : window option;
+    mutable hits : Stop.t;
   }
 
   let create ~tier ?(watch = Rk86_observe.Observe.Watch.monitor) ?(images = Engine.no_images) ~image
@@ -56,6 +57,7 @@ module Make (B : Backend) = struct
       cycle = Clock.zero;
       schedule = Session.Schedule.initial;
       window = Some { start = Clock.zero; release = Clock.of_int Session.reset_clocks; load = None };
+      hits = Stop.none;
     }
 
   let header t = Producer.header t.producer
@@ -131,8 +133,11 @@ module Make (B : Backend) = struct
       if n > 1 && not (Producer.stopped t.producer stop) then go (n - 1)
     in
     go clocks;
+    t.hits <- Producer.hits t.producer stop;
     Producer.finish t.producer ~end_:t.cycle
 
+  let hits t = t.hits
+  let set_break t addr on = Producer.set_break t.producer addr on
   let cycle t = t.cycle
 
   (* looked up at each read: a backend that copies the memory on lookup would otherwise show the

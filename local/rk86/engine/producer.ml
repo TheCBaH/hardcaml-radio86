@@ -12,6 +12,7 @@ let ix name =
 let i_rst = ix "rst_in"
 let i_tick = ix "tick"
 let i_sync = ix "sync"
+let i_dbin = ix "dbin"
 let i_dout = ix "dout"
 let i_dout_en = ix "dout_en"
 let i_a = ix "a"
@@ -23,6 +24,9 @@ let i_frame = ix "frame"
 let i_underrun = ix "underrun"
 let i_fill = [| ix "fill_buf"; ix "fill_field"; ix "fill_row" |]
 
+(* the opcode fetch in progress, from its SYNC to the clock that accepts it *)
+type phase = Idle | Latched of int | Dbin_seen of int
+
 type t = {
   header : Samples.header;
   writer : Samples.Writer.t;
@@ -31,6 +35,9 @@ type t = {
   mutable started : bool;
   mutable fetched : int option;
   mutable read : bool;
+  mutable phase : phase;
+  breaks : (int, unit) Hashtbl.t;
+  mutable fired : Stop.t;
 }
 
 let create ?start (header : Samples.header) =
@@ -42,13 +49,38 @@ let create ?start (header : Samples.header) =
     started = false;
     fetched = None;
     read = false;
+    phase = Idle;
+    breaks = Hashtbl.create 8;
+    fired = Stop.none;
   }
 
 let header t = t.header
 let header_bytes t = Samples.Writer.header t.writer
 
+let advance t d =
+  let high i = d.(i) <> 0 in
+  if high i_rst then begin
+    t.phase <- Idle;
+    None
+  end
+  else if not (high i_tick) then None
+  else if high i_sync then begin
+    t.phase <- (if high i_dout_en && d.(i_dout) = 0xa2 then Latched d.(i_a) else Idle);
+    None
+  end
+  else
+    match t.phase with
+    | Latched a when high i_dbin ->
+        t.phase <- Dbin_seen a;
+        None
+    | Dbin_seen a when not (high i_dbin) ->
+        t.phase <- Idle;
+        Some a
+    | _ -> None
+
 let observe t ~cycle (d : int array) =
   let high i = d.(i) <> 0 in
+  let accepted = advance t d in
   let differs i = t.started && d.(i) <> t.prev.(i) in
   let fetched =
     if high i_dout_en then
@@ -96,11 +128,27 @@ let observe t ~cycle (d : int array) =
   Array.blit d 0 t.prev 0 (Array.length d);
   t.started <- true;
   t.fetched <- fetched;
-  t.read <- ppi_read
+  t.read <- ppi_read;
+  t.fired <-
+    Stop.of_list
+      (List.filter_map
+         (fun (on, kind) -> if on then Some kind else None)
+         Stop.
+           [
+             (fetched <> None, Watched_fetch);
+             (ppi_read, Ppi_read);
+             (accepted <> None, Accepted_fetch);
+             (Option.fold ~none:false ~some:(Hashtbl.mem t.breaks) accepted, Break);
+             (high i_tick, Tick);
+             (frame, Frame);
+           ])
 
 let marker t ~cycle m = Samples.Writer.marker t.writer ~cycle m
+let hits t stop = Stop.of_int (Stop.to_int t.fired land Stop.to_int stop)
+let stopped t stop = Stop.to_int (hits t stop) <> 0
 
-let stopped t stop =
-  (Stop.mem stop Watched_fetch && t.fetched <> None) || (Stop.mem stop Ppi_read && t.read)
+let set_break t addr on =
+  if addr < 0 || addr > 0xffff then invalid_arg "Rk86_engine.set_break";
+  if on then Hashtbl.replace t.breaks addr () else Hashtbl.remove t.breaks addr
 
 let finish t ~end_ = Samples.Writer.finish t.writer ~end_

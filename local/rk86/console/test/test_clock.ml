@@ -17,6 +17,8 @@ module Idle = struct
     t.cycle <- Rk86_clock.add_int t.cycle clocks;
     Samples.Writer.finish t.writer ~end_:t.cycle
 
+  let hits _ = Rk86_session.Stop.none
+  let set_break _ _ _ = ()
   let cycle t = t.cycle
   let ram _ = None
   let close _ = ()

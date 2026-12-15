@@ -1,6 +1,6 @@
 // The Node driver of the call scripts (local/rk86/engine/callscript), over the WebAssembly build of
 // the engine. It prints what rk86_callscript replay prints for the native build.
-// usage: node callscript.mjs [--time] [--dump <line> <directory>] [--corrupt-read] <rk86.mjs> <script>
+// usage: node callscript.mjs [--time] [--dump <line> <directory>] [--corrupt-read|--corrupt-hits] <rk86.mjs> <script>
 import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
@@ -11,11 +11,13 @@ const args = process.argv.slice(2);
 let time = false;
 let dump = null;
 let corruptRead = false;
+let corruptHits = false;
 while (args[0]?.startsWith('--')) {
     const flag = args.shift();
     if (flag === '--time') time = true;
     else if (flag === '--dump') dump = { line: Number(args.shift()), dir: args.shift() };
     else if (flag === '--corrupt-read') corruptRead = true;
+    else if (flag === '--corrupt-hits') corruptHits = true;
     else throw new Error(`unknown flag ${flag}`);
 }
 const [modulePath, scriptPath] = args;
@@ -79,6 +81,7 @@ let engine = 0;
 let runClocks = 0;
 let runNs = 0n;
 let corrupted = false;
+let corruptedHits = false;
 const live = () => {
     if (!engine) throw new Error('there is no engine');
     return engine;
@@ -114,7 +117,15 @@ const operations = {
         runClocks += Number(cycle - from);
         const p = M._rk86_batch(h);
         const bytes = M.HEAPU8.slice(p, p + length);
-        return [`run ${length} ${sha256(bytes)} ${cycle}`, bytes];
+        let hits = M._rk86_stop_hits(h);
+        if (corruptHits && !corruptedHits) {
+            hits ^= 1;
+            corruptedHits = true;
+        }
+        return [`run ${length} ${sha256(bytes)} ${cycle} ${hits}`, bytes];
+    },
+    break(addr, on) {
+        return [`break ${M._rk86_break(live(), Number(addr), Number(on))}`];
     },
     ram(addr, len) {
         const h = live();

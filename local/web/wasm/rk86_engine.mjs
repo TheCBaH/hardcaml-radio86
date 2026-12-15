@@ -86,6 +86,13 @@ export function rk86Engine(M) {
             const length = Number(M._rk86_run(h, toBigInt(clocks), stop));
             return getString(M._rk86_batch(h), length);
         },
+        // the stops of the last run's mask that fired on its last clock
+        hits(h) {
+            return M._rk86_stop_hits(h);
+        },
+        setBreak(h, address, on) {
+            return M._rk86_break(h, address, on);
+        },
         // of a test build
         seed(h, cycle) {
             if (!M._rk86_test_set_cycle) throw new Error('rk86: not a test build');

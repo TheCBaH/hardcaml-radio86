@@ -19,7 +19,8 @@ RK86_MODULE=$root/_build/web/rk86.mjs RK86_TEST_MODULE=$root/_build/web/rk86-tes
 
 check=local/web/engine/check
 opam exec -- dune build local/rk86/engine/callscript/rk86_callscript.exe \
-    ./$check/engine_check_native.exe ./$check/engine_check_js.bc.js @$check/mel/melange
+    ./$check/engine_check_native.exe ./$check/engine_check_cyclesim.exe ./$check/engine_check_js.bc.js \
+    @$check/mel/melange
 tool=$root/_build/default/local/rk86/engine/callscript/rk86_callscript.exe
 build=$root/_build/default/$check
 
@@ -29,6 +30,7 @@ run() { # build, module, arguments of the check program
     shift 2
     case $kind in
         native) "$build/engine_check_native.exe" "$@" ;;
+        cyclesim) "$build/engine_check_cyclesim.exe" "$@" ;;
         jsoo) node local/web/test/run.mjs "$wasm" "$build/engine_check_js.bc.js" "$@" ;;
         mel) node local/web/test/run.mjs "$wasm" "$build/mel/out/$check/mel/engine_check_mel.mjs" "$@" ;;
     esac
@@ -52,18 +54,28 @@ for recipe in $("$tool" recipes); do
     grep -E '^(run|ram|close)' "$dir/$recipe.raw" > "$dir/$recipe.raw.both"
     grep -E '^(run|ram|close)' "$dir/$recipe.native" > "$dir/$recipe.native.both"
     same "$recipe: the C ABI and the native adapter" "$dir/$recipe.raw.both" "$dir/$recipe.native.both"
-    for kind in jsoo mel; do
+    # the recipes that are short enough for Cyclesim, the reference of every stop
+    kinds="jsoo mel"
+    if "$tool" recipes --cyclesim | grep -qx "$recipe"; then kinds="cyclesim $kinds"; fi
+    for kind in $kinds; do
         run $kind $module adapter "$dir/$recipe.calls" > "$dir/$recipe.$kind"
         same "$recipe: the native and $kind adapters" "$dir/$recipe.native" "$dir/$recipe.$kind"
     done
     echo "web-node-test: $recipe: $(wc -l < "$dir/$recipe.native") calls, identical"
 done
 
-# a wrong byte read from RAM must not pass, though every batch agrees
+# a wrong byte read from RAM or a wrong hit bit must not pass, though every batch agrees
 for kind in jsoo mel; do
     run $kind rk86 adapter --corrupt-read "$dir/boot.calls" > "$dir/boot.$kind.corrupt"
     if cmp -s "$dir/boot.native" "$dir/boot.$kind.corrupt"; then
         echo "web-node-test: $kind: a corrupted read went unnoticed" >&2
+        exit 1
+    fi
+done
+for kind in cyclesim jsoo mel; do
+    run $kind rk86 adapter --corrupt-hits "$dir/hits.calls" > "$dir/hits.$kind.corrupt"
+    if cmp -s "$dir/hits.native" "$dir/hits.$kind.corrupt"; then
+        echo "web-node-test: $kind: a corrupted hit set went unnoticed" >&2
         exit 1
     fi
 done

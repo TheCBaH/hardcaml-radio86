@@ -22,6 +22,18 @@ function host(scope, build, early) {
                 channel.port2.postMessage(null);
             }
         },
+        fetch(name, done) {
+            const read = async () => {
+                const response = await scope.fetch(name);
+                if (!response.ok) throw new Error(`${name}: ${response.status}`);
+                const bytes = new Uint8Array(await response.arrayBuffer());
+                return Array.from(bytes, (b) => String.fromCharCode(b)).join('');
+            };
+            read().then(
+                (s) => done(true, s),
+                (e) => done(false, String(e)),
+            );
+        },
     };
 }
 

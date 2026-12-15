@@ -1,4 +1,5 @@
-(* The frames a browser run recorded, against a native replay of the bundle it exported. *)
+(* The frames a browser run recorded, against a native replay of the bundle it exported; or the last
+   frame of a replay, for a run elsewhere to reach. *)
 open Cmdliner
 module Clock = Rk86_clock
 module Cells = Rk86_console_core.Cells
@@ -32,6 +33,20 @@ let check (module E : Rk86_engine.Engine.S) bundle recorded =
       | Some _ -> Ok (n + 1))
     (Ok 0) recorded
 
+(* the last complete frame of the replay, as a line of [Cells_log] *)
+let last (module E : Rk86_engine.Engine.S) bundle =
+  let module D = Rk86_console_lib.Driver.Make (E) in
+  let frame = ref None in
+  let on_record : Rk86_observe.Analysis.record -> unit = function
+    | Field f -> Option.iter (fun c -> frame := Some (f.cycle, c)) (Cells.of_frame f)
+    | _ -> ()
+  in
+  let* _ = D.replay ~on_record ~tier:Console bundle in
+  match !frame with
+  | Some (cycle, cells) -> Ok (Cells_log.line cycle cells)
+  | None -> Error "the replay has no frame"
+
+(* [frames] is the file to compare with, none for the last frame *)
 let run out engine bundle frames =
   let refuse m =
     prerr_endline ("rk86_cells_check: " ^ m);
@@ -48,24 +63,28 @@ let run out engine bundle frames =
   | None, _ -> refuse "batched engine not built"
   | _, Error m -> refuse m
   | Some engine, Ok () -> (
-      let loaded =
-        let* bundle = Rk86_engine.Bundle.open_ bundle in
-        let* recorded = Cells_log.parse (In_channel.with_open_bin frames In_channel.input_all) in
-        if recorded = [] then Error "no frame is recorded" else Ok (bundle, recorded)
+      let replay f =
+        match f () with
+        | exception Rk86_engine.Private.Failed log ->
+            prerr_endline (Rk86_engine.Private.failure_line log);
+            1
+        | Ok line ->
+            print_endline line;
+            0
+        | Error m ->
+            prerr_endline ("rk86_cells_check: " ^ m);
+            1
       in
-      match loaded with
-      | Error m -> refuse m
-      | Ok (bundle, recorded) -> (
-          match check engine bundle recorded with
-          | exception Rk86_engine.Private.Failed log ->
-              prerr_endline (Rk86_engine.Private.failure_line log);
-              1
-          | Ok n ->
-              Printf.printf "%d frames equal\n" n;
-              0
-          | Error m ->
-              prerr_endline ("rk86_cells_check: " ^ m);
-              1))
+      match (Rk86_engine.Bundle.open_ bundle, frames) with
+      | Error m, _ -> refuse m
+      | Ok bundle, None -> replay (fun () -> last engine bundle)
+      | Ok bundle, Some frames -> (
+          match Cells_log.parse (In_channel.with_open_bin frames In_channel.input_all) with
+          | Error m -> refuse m
+          | Ok [] -> refuse "no frame is recorded"
+          | Ok recorded ->
+              replay (fun () ->
+                  Result.map (Printf.sprintf "%d frames equal") (check engine bundle recorded))))
 
 let out =
   Arg.(
@@ -86,10 +105,12 @@ let bundle =
 
 let frames =
   Arg.(
-    required
+    value
     & opt (some file) None
     & info [ "frames" ] ~docv:"FILE"
-        ~doc:"The recorded frames, a line each as $(b,Cells_log) writes them.")
+        ~doc:
+          "The recorded frames, a line each as $(b,Cells_log) writes them. Without it the last \
+           frame of the replay is printed.")
 
 let () =
   exit

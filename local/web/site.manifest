@@ -1,0 +1,17 @@
+# The files of the published site, and no others (web-site-check.sh). A line is the path, where its
+# digest comes from, and what else it holds: a name of PROVENANCE.md, for a file that holds its bytes.
+index.html        build
+styles.css        build
+about.html        build
+main.mjs          build
+renderer.mjs      build
+download.mjs      build
+worker.mjs        build
+worker_host.mjs   build
+rk86_engine.mjs   build
+rk86_worker.js    build
+rk86.mjs          build
+rk86.wasm         build                             dist/rk86/rk86.rom dist/rk86/sgr.bin
+roms/sgr.bin      provenance:dist/rk86/sgr.bin
+tapes/TETRIS1.RK  provenance:GAMES/TETRIS1.RK
+tapes/XONIX.RK    provenance:GAMES/XONIX.RK

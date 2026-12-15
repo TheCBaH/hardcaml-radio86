@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>About this Radio-86RK</title>
+    <link rel="stylesheet" href="styles.css" />
+    <link rel="icon" href="data:," />
+  </head>
+  <body>
+    <main class="about">
+      <h1>About</h1>
+      <p>
+        An Intel 8080 and the Radio-86RK around it, written in Hardcaml, compiled through Verilator
+        to WebAssembly. <a href="https://github.com/TheCBaH/hardcaml-radio86">Source</a> (MIT), built
+        from commit <code>@COMMIT@</code>. <a href="index.html">Back to the machine</a>.
+      </p>
+      <h2>Files of others</h2>
+      <p>
+        These files hold bytes that are not this project's. All of them come from
+        <a href="https://github.com/vpyk/emu80v4/tree/6b19c0d7c68e93f1225e9546f983af00d7a94051">vpyk/emu80v4</a>
+        at commit <code>6b19c0d7c68e93f1225e9546f983af00d7a94051</code>, under <code>dist/rk86/</code>.
+        Emu80 is GPL-3.0 as an emulator; none of its code is here, and the monitor, the font and the
+        games state no licence of their own.
+      </p>
+      <dl>
+        <dt><code>rk86.wasm</code></dt>
+        <dd>
+          Holds the monitor and the font, which the circuit has as constant ROMs. The monitor is
+          <code>rk86.rom</code> (SHA-1 <code>50c70fe53a10df7fe176056d8d874dbbafb9e9ed</code>) with one
+          byte restored: at address F890, Emu80's <code>E0</code> is the original monitor's
+          <code>F0</code> again (SHA-1 <code>8f3d472203e550e9854dd79e1f44628635581ed0</code>). The font
+          is <code>sgr.bin</code> (SHA-1 <code>8652787603bee9b4da204745e3b2aa07a4783dfc</code>).
+        </dd>
+        <dt><code>roms/sgr.bin</code></dt>
+        <dd>
+          The same font, to draw the screen with. SHA-1
+          <code>8652787603bee9b4da204745e3b2aa07a4783dfc</code>.
+        </dd>
+        <dt><code>tapes/TETRIS1.RK</code></dt>
+        <dd>
+          The game <code>GAMES/TETRIS1.RK</code>. SHA-256
+          <code>ee3273b7e83d57245942fb29f566c383f8893b61115115e4dcd0099a40c5f8f6</code>.
+        </dd>
+        <dt><code>tapes/XONIX.RK</code></dt>
+        <dd>
+          The game <code>GAMES/XONIX.RK</code>. SHA-256
+          <code>b0686edfbd3b2c50245da0e371d80551331c7ee0acbfe72acaa1481713a5cb27</code>.
+        </dd>
+      </dl>
+    </main>
+  </body>
+</html>

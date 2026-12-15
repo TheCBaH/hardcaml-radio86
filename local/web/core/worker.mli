@@ -11,6 +11,9 @@ module type Host = sig
   val defer : float -> (unit -> unit) -> unit
   (** Runs the function once that many milliseconds have passed and the messages that wait have been
       handled; 0 waits for the messages only. *)
+
+  val fetch : string -> ((string, string) result -> unit) -> unit
+  (** The bytes of a file of the site, by its path there, or why there are none. *)
 end
 
 module Make (_ : Rk86_session.Engine.S) (_ : Host) : sig

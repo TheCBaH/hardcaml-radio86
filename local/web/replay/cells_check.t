@@ -14,6 +14,11 @@ archive.
   $ $check --bundle session.tar --frames frames.txt
   2 frames equal
 
+Without recorded frames the last one is printed:
+
+  $ $check --bundle session.tar > last.txt
+  $ tail -n 1 frames.txt | cmp - last.txt
+
 A frame that differs, a clock at which no frame ends, no frame at all and a damaged archive:
 
   $ sed '1s/.$/f/' frames.txt > other.txt

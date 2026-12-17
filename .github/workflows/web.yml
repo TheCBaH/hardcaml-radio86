@@ -1,7 +1,9 @@
 name: web
 # The browser build of the RK86: the batched engine's model under Emscripten, call scripts that
 # compare it with the native engine call by call, and the pure libraries under js_of_ocaml and Melange.
-# Nothing is uploaded: the module and the scripts' outputs hold ROM bytes or screens.
+# The module and the scripts' outputs hold ROM bytes or screens: the only upload is the site, after
+# web-site-check.sh, as the Pages artifact of the preview. It and the deploy job run from devel while the
+# repository variable PAGES_PREVIEW is 'true'.
 on:
   push:
   workflow_dispatch:
@@ -15,6 +17,8 @@ jobs:
   web:
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 60
+    outputs:
+      sha: ${{ steps.head.outputs.sha }}
     steps:
       - name: Free runner disk space
         run: |
@@ -23,8 +27,12 @@ jobs:
           df -h / | tail -1
       - uses: actions/checkout@v7
         with:
+          ref: ${{ github.sha }}
           submodules: true
           persist-credentials: false
+      - name: The commit built
+        id: head
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
       - name: Authenticate image cache
         run: echo '${{ secrets.GITHUB_TOKEN }}' | docker login ghcr.io -u '${{ github.actor }}' --password-stdin
       - name: Development container
@@ -47,3 +55,40 @@ jobs:
         run: ${{ steps.container.outputs.exec }} make web-site web-site-check web-e2e
       - name: Throughput and size of each build
         run: ${{ steps.container.outputs.exec }} make web-bench
+      - name: Site for Pages
+        if: github.ref == 'refs/heads/devel' && vars.PAGES_PREVIEW == 'true'
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: _build/web/site
+  deploy:
+    needs: web
+    if: github.ref == 'refs/heads/devel' && vars.PAGES_PREVIEW == 'true'
+    runs-on: ubuntu-24.04
+    # the gate may wait three hours for the other workflows
+    timeout-minutes: 200
+    permissions:
+      contents: read
+      actions: write
+      pages: write
+      id-token: write
+    concurrency:
+      group: pages-${{ github.ref_name }}
+      cancel-in-progress: false
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.web.outputs.sha }}
+          persist-credentials: false
+      - name: Gate
+        id: gate
+        env:
+          SHA: ${{ needs.web.outputs.sha }}
+          GH_TOKEN: ${{ github.token }}
+        run: local/scripts/pages-gate.sh
+      - name: Deploy
+        id: deployment
+        if: steps.gate.outputs.approved == 'true'
+        uses: actions/deploy-pages@v5

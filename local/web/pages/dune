@@ -1,0 +1,6 @@
+; The gate of the Pages deployment over canned API data, and the job that runs it.
+
+(cram
+ (deps
+  %{project_root}/local/scripts/pages-gate.sh
+  %{project_root}/.github/workflows/web.yml))

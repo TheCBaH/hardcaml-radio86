@@ -1,0 +1,5 @@
+; The Cyclesim bench of the machine in either ROM build, for the tests of the loadable-ROM build.
+
+(library
+ (name rk86_loadable_bench)
+ (libraries rk86 rk86_spec hardcaml))

@@ -50,6 +50,16 @@ module Loaded = struct
   type 'a t = { sys : 'a I.t; load : 'a Memory.Loader.t } [@@deriving hardcaml]
 end
 
+(** The inputs of the loadable-ROM build: those of {!Loaded} and the loader of the monitor and the font,
+    which RESET does not clear. *)
+module Loaded_roms = struct
+  type 'a t = { sys : 'a I.t; load : 'a Memory.Loader.t; roms : 'a Rom.Loader.t }
+  [@@deriving hardcaml]
+end
+
+(** Whether the monitor and the font are constants of the circuit, or memories that [Loaded_roms] fills. *)
+type roms = Constant | Loadable
+
 module Regs = struct
   type 'a t = {
     acc : 'a; [@bits 8]
@@ -110,8 +120,9 @@ let enable ~clock ~rst_in n =
   count ==:. n - 1
 
 (** [rom] stands for the 2 KiB monitor. [loader] and [bench] are the simulation build's; without
-    [frame_interrupt] the CRTC never reports a frame. *)
-let create ?(rom = Roms.monitor) ?loader ?bench ?frame_interrupt (i : t I.t) =
+    [frame_interrupt] the CRTC never reports a frame. [rom_loader] makes the monitor and the font
+    memories, and [rom] is not used. *)
+let create ?(rom = Roms.monitor) ?loader ?rom_loader ?bench ?frame_interrupt (i : t I.t) =
   let bench = match bench with Some b -> b | None -> Bench.idle () in
   let clock = i.clock and rst_in = i.rst_in in
   let tick = enable ~clock ~rst_in cpu_divide in
@@ -139,7 +150,12 @@ let create ?(rom = Roms.monitor) ?loader ?bench ?frame_interrupt (i : t I.t) =
               wdata = r.wdata;
             }
         in
-        let rom = Rom.create ~clock ~contents:rom ~rd:r.mem_read ~addr:r.addr.:[10, 0] in
+        let rom =
+          let rd = r.mem_read and addr = r.addr.:[10, 0] in
+          match rom_loader with
+          | None -> Rom.create ~clock ~contents:rom ~rd ~addr
+          | Some loader -> Rom.create_loadable ~font:false ~clock ~loader ~rd ~addr
+        in
         Crtc.O.Of_signal.assign crtc
           (Crtc.create ?frame_interrupt
              {
@@ -189,7 +205,7 @@ let create ?(rom = Roms.monitor) ?loader ?bench ?frame_interrupt (i : t I.t) =
   di <== bus.cpu_di;
   read_data <== bus.rdata;
   let video =
-    Video.create
+    Video.create ?font_loader:rom_loader
       {
         Video.I.clock;
         rst_in;
@@ -248,6 +264,7 @@ let create_simulation ?rom ?frame_interrupt (i : t Simulation.t) =
   create ?rom ?frame_interrupt ~loader:i.load ~bench:i.bench i.sys
 
 let create_loaded ?rom (i : t Loaded.t) = create ?rom ~loader:i.load i.sys
+let create_loaded_roms (i : t Loaded_roms.t) = create ~loader:i.load ~rom_loader:i.roms i.sys
 
 (** The circuit as Verilog is written from it: the simulation build, or without it the machine alone,
     for synthesis. *)
@@ -259,7 +276,13 @@ let circuit ?rom ~simulation () =
     let module C = Circuit.With_interface (I) (O) in
     C.create_exn ~name (create ?rom)
 
-(** The simulation build with an idle bench, as the batched Verilator engine runs it. *)
-let circuit_loaded ?rom () =
-  let module C = Circuit.With_interface (Loaded) (O) in
-  C.create_exn ~name (create_loaded ?rom)
+(** The simulation build with an idle bench, as the batched Verilator engine runs it. With [Loadable]
+    the monitor and the font come in through the ROM loader and [rom] is not used. *)
+let circuit_loaded ?rom ?(roms = Constant) () =
+  match roms with
+  | Constant ->
+      let module C = Circuit.With_interface (Loaded) (O) in
+      C.create_exn ~name (create_loaded ?rom)
+  | Loadable ->
+      let module C = Circuit.With_interface (Loaded_roms) (O) in
+      C.create_exn ~name create_loaded_roms

@@ -1,0 +1,13 @@
+; The loadable-ROM build of the machine, which is not shipped (design D7): its circuit under Cyclesim
+; against the constant-ROM one. Nothing printed holds ROM bytes.
+
+(library
+ (name rk86_loadable_test)
+ (inline_tests
+  (deps
+   %{project_root}/PROVENANCE.md
+   %{project_root}/thirdparty/emu80v4/dist/rk86/rk86.rom
+   %{project_root}/thirdparty/emu80v4/dist/rk86/sgr.bin))
+ (preprocess
+  (pps ppx_expect))
+ (libraries rk86 rk86_spec rk86_loadable_bench hardcaml))

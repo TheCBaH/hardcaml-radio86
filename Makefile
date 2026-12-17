@@ -6,7 +6,7 @@ RIVET_TOOL = scripts/rivet-tool.sh
 SEEDS ?= 24
 UNITS ?= 150
 
-.PHONY: deps versions build test test-observatory test-vm80a test-local test-workloads test-float53 decode-bench workloads-vm80a fmt fmt-check fetch observe-test rtl-test verilog-test exerciser-test synth-stat lockstep-test rtl-lockstep-test pin-check signals-check stage-uploads rom-scan rk86-test rk86-verilog-test rk86-long-test rk86-bounded-test rk86-ref-test rk86-engine-test rk86-oracle-test web-wasm web-callscript web-node-test web-bench web-check web-site web-site-check web-e2e allowlist-check ci clean
+.PHONY: deps versions build test test-observatory test-vm80a test-local test-workloads test-float53 decode-bench workloads-vm80a fmt fmt-check fetch observe-test rtl-test verilog-test exerciser-test synth-stat lockstep-test rtl-lockstep-test pin-check signals-check stage-uploads rom-scan rk86-test rk86-verilog-test rk86-long-test rk86-bounded-test rk86-ref-test rk86-engine-test rk86-oracle-test rk86-loadable-test web-wasm web-callscript web-node-test web-bench web-check web-site web-site-check web-e2e allowlist-check ci clean
 
 deps:
 	opam install . --deps-only --with-test -y
@@ -122,6 +122,13 @@ rk86-oracle-test: export TMPDIR = $(RK86_ROOT)/rk86/private/tmp
 rk86-oracle-test: build
 	mkdir -p $(TMPDIR)
 	$(DUNE) exec --no-print-directory -- local/rk86/engine/slow/engine_slow.exe --oracle
+
+# The loadable-ROM build of the machine, which is not shipped (design D7): the stub's checks of the ROMs, the
+# call scripts against the shipped build, and the video path's dots through RESET and a tape. A step of
+# rk86.yml.
+rk86-loadable-test: export RK86_OUT = $(RK86_ROOT)
+rk86-loadable-test:
+	local/scripts/rk86-loadable-test.sh
 
 # The batched engine as a WebAssembly module, _build/web/rk86.mjs (emcc and node of the image).
 web-wasm:

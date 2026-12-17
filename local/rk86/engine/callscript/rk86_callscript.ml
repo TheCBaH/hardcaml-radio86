@@ -4,10 +4,18 @@ module Abi = Rk86_engine_batched.Abi
 module Clock = Rk86_clock
 module Private = Rk86_engine.Private
 
+(* the build of the engine: the constant ROMs of the circuit, or the loadable-ROM build (not shipped),
+   which is given the ROMs of Rk86.Roms, or no font *)
+type roms = Constant | Loadable of { zero_font : bool }
+
+let roms = ref Constant
+
 let lib =
   lazy
     (Private.with_captured_output ~log:(Private.log "callscript") (fun () ->
-         Abi.load ~cache:true ~test:true))
+         match !roms with
+         | Constant -> Abi.load ~cache:true ~test:true
+         | Loadable _ -> Abi.load_loadable ~cache:true ~test:true))
 
 let run_clocks = ref 0
 let run_seconds = ref 0.
@@ -33,11 +41,24 @@ module Native = struct
     let lib = lib () in
     let kept = array int keep
     and watched = array uint16_t (List.map Unsigned.UInt16.of_int watch)
-    and image = bytes image in
-    lib.create
-      (match tier with Rk86_observe.Samples.Full -> 0 | Console -> 1)
-      (CArray.start kept) (List.length keep) (CArray.start watched) (List.length watch)
-      (CArray.start image)
+    and image = bytes image
+    and monitor = bytes Rk86.Roms.monitor
+    and font = bytes Rk86.Roms.font in
+    let none = from_voidp char null in
+    let monitor, font =
+      match !roms with
+      | Constant -> (none, none)
+      | Loadable { zero_font } ->
+          (CArray.start monitor, if zero_font then none else CArray.start font)
+    in
+    let h =
+      lib.create
+        (match tier with Rk86_observe.Samples.Full -> 0 | Console -> 1)
+        (CArray.start kept) (List.length keep) (CArray.start watched) (List.length watch)
+        (CArray.start image) monitor font
+    in
+    if is_null h then failwith "the engine refused the ROMs";
+    h
 
   let stage h ~image ~sha256 = (lib ()).stage h (CArray.start (bytes image)) sha256
   let action h ~cycle ~kind ~a ~b = (lib ()).action h (Clock.to_int64 cycle) kind a b
@@ -121,7 +142,8 @@ let usage () =
   prerr_endline
     "usage: rk86_callscript recipes [--cyclesim]\n\
     \       rk86_callscript record <recipe> <directory>\n\
-    \       rk86_callscript replay [--time] [--dump <line> <directory>] <script>";
+    \       rk86_callscript replay [--time] [--roms loadable|zero-font] [--dump <line> \
+     <directory>] <script>";
   exit 2
 
 let () =
@@ -136,6 +158,13 @@ let () =
   | "replay" :: args ->
       let rec options ~time ~dump = function
         | "--time" :: rest -> options ~time:true ~dump rest
+        | "--roms" :: kind :: rest ->
+            (roms :=
+               match kind with
+               | "loadable" -> Loadable { zero_font = false }
+               | "zero-font" -> Loadable { zero_font = true }
+               | _ -> usage ());
+            options ~time ~dump rest
         | "--dump" :: line :: dir :: rest ->
             options ~time ~dump:(Some (int_of_string line, dir)) rest
         | [ script ] ->

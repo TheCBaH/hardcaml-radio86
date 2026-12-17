@@ -15,7 +15,7 @@ rm -rf "$dir"
 mkdir -p "$dir" "$TMPDIR"
 
 RK86_MODULE=$root/_build/web/rk86.mjs RK86_TEST_MODULE=$root/_build/web/rk86-test.mjs \
-    node --test local/web/test/shim.test.mjs local/web/test/renderer.test.mjs local/web/test/download.test.mjs
+    node --test local/web/test/shim.test.mjs local/web/test/renderer.test.mjs local/web/test/download.test.mjs local/web/test/pane.test.mjs
 
 check=local/web/engine/check
 opam exec -- dune build local/rk86/engine/callscript/rk86_callscript.exe \
@@ -197,7 +197,7 @@ check_cells=$root/_build/default/local/bin/rk86_cells_check.exe
 session() { # scenario, build, program
     out=$dir/worker/$2/$1
     mkdir -p "$out"
-    [ "$1" = boot ] || cp "$dir/worker/$1.reference" "$out/reference.txt"
+    case $1 in TETRIS1 | XONIX) cp "$dir/worker/$1.reference" "$out/reference.txt" ;; esac
     node local/web/test/worker.mjs "$root/_build/web/rk86.mjs" "$3" "$1" "$out"
     # one for each export: session.tar with frames.txt, and those with a suffix
     for tar in "$out"/session*.tar; do
@@ -211,13 +211,13 @@ for tape in TETRIS1 XONIX; do
     spawn "$dir/worker/$tape.console" local/scripts/web-reference.sh $tape "$dir/worker/$tape.reference"
 done
 join
-for scenario in boot TETRIS1 XONIX; do
+for scenario in boot debug TETRIS1 XONIX; do
     spawn "$dir/worker/$scenario.jsoo" session $scenario jsoo \
         "$root/_build/default/$worker/rk86_worker_js.bc.js"
     spawn "$dir/worker/$scenario.mel" session $scenario mel \
         "$root/_build/default/$worker/mel/out/$worker/mel/rk86_worker_mel.mjs"
 done
 join
-for scenario in boot TETRIS1 XONIX; do
+for scenario in boot debug TETRIS1 XONIX; do
     cat "$dir/worker/$scenario.jsoo" "$dir/worker/$scenario.mel"
 done

@@ -4,6 +4,7 @@
 // usage: node worker.mjs <rk86.mjs> <program> <scenario> <directory>
 // A scenario named for a tape loads it, and waits for the screen of the directory's reference.txt, a
 // line of Cells_log from a native run of that tape.
+import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -25,8 +26,9 @@ const site = {
 
 const frames = [];
 const notes = [];
+const acks = new Map();
 let glyphs;
-let listener = () => {};
+const waiting = new Set();
 const scope = {
     fetch: async (name) =>
         site[name] ? new Response(readFileSync(site[name])) : new Response(null, { status: 404 }),
@@ -35,7 +37,8 @@ const scope = {
         if (m.type === 'error') fail(`the worker says: ${m.text}`);
         if (m.type === 'frame') frames.push(m);
         if (m.type === 'note') notes.push(m.text);
-        listener(m);
+        if (m.type === 'ack') acks.set(m.id, m.queued);
+        for (const waiter of [...waiting]) waiter(m);
     },
 };
 
@@ -48,17 +51,21 @@ function fail(why) {
 const next = (what, predicate, seconds = 600) =>
     new Promise((done) => {
         const timer = setTimeout(() => fail(`no ${what} in ${seconds} s`), 1000 * seconds);
-        listener = (m) => {
+        const waiter = (m) => {
             if (!predicate(m)) return;
-            listener = () => {};
+            waiting.delete(waiter);
             clearTimeout(timer);
             done(m);
         };
+        waiting.add(waiter);
     });
 
 const send = (message) => scope.onmessage({ data: message });
 let id = 0;
-const request = (type, fields = {}) => send({ type, id: ++id, ...fields });
+const request = (type, fields = {}) => {
+    send({ type, id: ++id, ...fields });
+    return id;
+};
 
 // the codes of printable ASCII are their own; the rest are not looked for
 const rows = (frame) =>
@@ -133,7 +140,135 @@ async function shift2() {
     );
 }
 
+// the messages of the debugger, and the next one of a kind
+const tier = (name, state) =>
+    next(`${state} on ${name}`, (m) => m.type === 'status' && m.tier === name && m.state === state);
+async function memory(addr, len, view) {
+    const reply = next('memory', (m) => m.type === 'mem_data');
+    send({ type: 'mem', addr, len, view });
+    const m = await reply;
+    assert.equal(m.addr, addr);
+    assert.equal(m.view, view);
+    return { bytes: Array.from(m.bytes), tags: Array.from(m.tags) };
+}
+const debugState = (what) => next(what, (m) => m.type === 'debug_state');
+const clean = (m, what) => assert.ok(m.tags.every((t) => t === 0), `${what}: every byte is there`);
+
+// what the memory looks like at the prompt, after the fill of 0000-0003 with A5: the same
+// before and after a tier swap
+async function memoryViews(rom) {
+    const where = (view, addr, len) => memory(addr, len, view);
+    // the CPU reads the low window from the RAM now: A5 where the ROM has other bytes
+    const low = await where('cpu', 0, 0x1000);
+    clean(low, 'the low window');
+    assert.deepEqual(low.bytes.slice(0, 4), [0xa5, 0xa5, 0xa5, 0xa5]);
+    assert.notDeepEqual(low.bytes.slice(0, 0x800), rom.bytes, 'the low window is not the ROM');
+    assert.deepEqual((await where('physical', 0, 0x1000)).bytes, low.bytes);
+    // F000 mirrors F800, and so on up: the ROM every 2 KiB
+    assert.deepEqual(await where('physical', 0xf800, 0x800), rom);
+    assert.deepEqual(await where('cpu', 0xf000, 0x800), rom);
+    assert.deepEqual(await where('cpu', 0xf800, 0x800), rom);
+    // the edge of the RAM: a byte of it, then nothing mapped in the physical view and I/O in the CPU's
+    const physical = await where('physical', 0x7fff, 2);
+    assert.deepEqual(physical.tags, [0, 2]);
+    assert.deepEqual(physical.bytes[1], 0);
+    const cpu = await where('cpu', 0x7fff, 2);
+    assert.deepEqual(cpu.tags, [0, 1]);
+    assert.equal(cpu.bytes[0], physical.bytes[0]);
+    const io = await where('cpu', 0x8000, 0x7000);
+    assert.ok(io.tags.every((t) => t === 1) && io.bytes.every((b) => b === 0), 'I/O is not read');
+    // the ROM's end and the top of the memory
+    assert.deepEqual((await where('physical', 0xfffe, 2)).tags, [0, 0]);
+    assert.deepEqual((await where('physical', 0x8000, 0x7800)).tags.slice(-1), [2]);
+}
+
 const scenarios = {
+    // the pane's views and the keys through two tier switches
+    async debug() {
+        // before the first round: the ROM shadows the low window, so the CPU reads it there
+        const rom = await memory(0xf800, 0x800, 'physical');
+        clean(rom, 'the ROM');
+        assert.equal(rom.bytes[0x90], 0xf0, 'F890');
+        const shadowed = await memory(0, 0x800, 'cpu');
+        assert.deepEqual(shadowed, rom, 'the shadowed low window is the ROM');
+        await screen('prompt', prompt);
+
+        // a switch cancelled as soon as it starts: the machine goes on in the Console tier
+        const started = next('a switch', (m) => m.type === 'status' && m.state === 'switching');
+        send({ type: 'debug', on: true });
+        assert.equal((await started).progress, 0);
+        const cancelled = tier('console', 'running');
+        send({ type: 'debug', on: false });
+        await cancelled;
+        await pass(3);
+        for (const [code, key] of [
+            ['KeyF', 'f'],
+            ['Digit0', '0'],
+            ['Comma', ','],
+            ['Digit3', '3'],
+            ['Comma', ','],
+            ['KeyA', 'a'],
+            ['Digit5', '5'],
+            ['Enter', 'Enter'],
+        ]) {
+            press(code, key);
+        }
+        await screen('the fill', (lines) => lines.some((l) => l.includes('F0,3,A5')) && prompt(lines));
+        const before = await memory(0, 4, 'cpu');
+        assert.deepEqual(before.bytes, [0xa5, 0xa5, 0xa5, 0xa5]);
+        await memoryViews(rom);
+
+        // the switch to Full: keys and a policy change that arrive in it are queued, and delivered at
+        // the clock it keeps
+        const full = tier('full', 'paused');
+        const state = debugState('the state after the switch');
+        send({ type: 'debug', on: true });
+        send({ type: 'policy', policy: 'game' });
+        const shift = ['ShiftLeft', 'Shift', { shift: true }];
+        const two = ['Digit2', '@', { shift: true }];
+        const queued = [down(...shift), down(...two)];
+        for (const n of queued) assert.equal(acks.get(n), true, `key ${n} is queued`);
+        await full;
+        const clock = (await state).clock;
+        await memoryViews(rom);
+        // the reads leave the clock where it was
+        const again = debugState('the state again');
+        send({ type: 'debug', on: true });
+        assert.equal((await again).clock, clock, 'the memory reads did not run the machine');
+
+        // the chord holds both keys in the game policy until they are released
+        const typed = (c) => screen(c, (lines) => last(lines).includes(c));
+        const shown = typed('"');
+        send({ type: 'run' });
+        await shown;
+        up(...shift);
+        await round();
+        up(...two);
+        await round();
+        const held = tier('full', 'paused');
+        send({ type: 'pause' });
+        await held;
+
+        // and back: the monitor's @ is tapped once, with the keys pressed while it switches
+        const live = tier('console', 'running');
+        send({ type: 'debug', on: false });
+        send({ type: 'policy', policy: 'monitor' });
+        const chord = [down(...shift), down(...two), up(...two), up(...shift)];
+        for (const n of chord) assert.equal(acks.get(n), true, `key ${n} is queued`);
+        await live;
+        await typed('@');
+        await pass(5);
+        ends(
+            await exportSession(),
+            '0000000000040000 1',
+            '0000000000040000 0',
+            NONE,
+            '0000000100000000 0',
+            NONE,
+        );
+        await memoryViews(rom);
+    },
+
     // boot to the monitor's prompt, then type a dump command and see its last line
     async boot() {
         await screen('prompt', prompt);

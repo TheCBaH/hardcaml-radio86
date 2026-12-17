@@ -29,13 +29,79 @@ module Worker = Rk86_web_core.Worker.Make (Rk86_engine.Cyclesim_engine) (Host)
 
 let frames = ref 0
 
+(* the debugger's tests say the state and the tier of each status *)
+let detailed = ref false
+
+let kinds stops =
+  String.concat "+"
+    (List.filter_map
+       (fun (k, n) -> if Rk86_session.Stop.mem stops k then Some n else None)
+       [
+         (Rk86_session.Stop.Watched_fetch, "watched");
+         (Ppi_read, "ppi");
+         (Accepted_fetch, "fetch");
+         (Break, "break");
+         (Tick, "tick");
+         (Frame, "frame");
+       ])
+
+let report : Protocol.stop_report -> string = function
+  | Target s -> "target " ^ kinds s
+  | Interrupted { target; by } ->
+      let t =
+        match target with
+        | Some Tstate -> "tstate"
+        | Some Instr -> "instr"
+        | Some Frame -> "frame"
+        | None -> "run"
+      in
+      Printf.sprintf "interrupted %s by %s" t (kinds by)
+  | Exhausted { budget } -> Printf.sprintf "exhausted %d" budget
+  | Paused -> "paused"
+
+let pc_of = ref None
+
 let show : Protocol.from_worker -> unit = function
   | Ready { version; build; backend } -> Printf.printf "ready %s %s %s\n" version build backend
-  | Ack { id; _ } -> Printf.printf "ack %d\n" id
+  | Ack { id; queued } -> Printf.printf "ack %d%s\n" id (if queued then " queued" else "")
   | Frame _ -> incr frames
+  | Status { cycle; policy; state; tier; _ } when !detailed ->
+      let state =
+        match state with
+        | `Running -> "running"
+        | `Paused -> "paused"
+        | `Stepping -> "stepping"
+        | `Switching p -> Printf.sprintf "switching %.2f" p
+      in
+      ignore policy;
+      Printf.printf "status %s %s %s\n" (Clock.to_string cycle) state
+        (match tier with Full -> "full" | Console -> "console")
   | Status { cycle; policy; _ } ->
       Printf.printf "status %s %s\n" (Clock.to_string cycle)
         (match policy with Monitor -> "monitor" | Game -> "game")
+  | Debug_state { snapshot; trail; events; report = r; clock } ->
+      let snap =
+        match snapshot with
+        | None -> "no snapshot"
+        | Some s ->
+            pc_of := Some s.pc;
+            Printf.sprintf "pc %04X raw %s epoch %d at %s" s.pc
+              (match s.raw_pc with Some p -> Printf.sprintf "%04X" p | None -> "-")
+              s.epoch (Clock.to_string s.cycle)
+      in
+      Printf.printf "debug %s: %s; %d in the trail, %d events; %s\n" (Clock.to_string clock) snap
+        (List.length trail) (List.length events)
+        (match r with Some r -> report r | None -> "no report")
+  | Mem_data { addr; view; bytes; tags } ->
+      let cell i =
+        match Bytes.get tags i with
+        | '\000' -> Printf.sprintf "%02X" (Char.code (Bytes.get bytes i))
+        | '\001' -> "IO"
+        | _ -> "--"
+      in
+      Printf.printf "mem %04X %s: %s\n" addr
+        (match view with Physical -> "physical" | Cpu -> "cpu")
+        (String.concat " " (List.init (Bytes.length tags) cell))
   | Glyphs (Font _) -> print_endline "glyphs of the font"
   | Glyphs (Unicode _) -> print_endline "glyphs of Unicode"
   | Note text -> Printf.printf "note %s\n" text
@@ -156,4 +222,137 @@ let%expect_test "a tape" =
     policy monitor
     480000 load 6a9e64f41165020c383fca4782eb132822c7d3f44a44272f36af6b484a8b2690 0
     480001 stop
+    |}]
+
+(* turns until the machine holds still, or [n] have run *)
+let settle ?(n = 200) () =
+  let n = ref n in
+  while !n > 0 && not (Queue.is_empty deferred) do
+    decr n;
+    (Queue.take deferred) ();
+    flush ()
+  done
+
+let%expect_test "the debugger" =
+  site := files;
+  Queue.clear deferred;
+  detailed := true;
+  let w = Worker.create () in
+  send w (Hello { version = Protocol.version });
+  turns 1;
+  send w (Mem { addr = 0x7fff; len = 2; view = Physical });
+  send w (Debug true);
+  send w (Set_policy Game);
+  send w (Blur { id = 1 });
+  settle ();
+  [%expect
+    {|
+    ready rk86-web/1 0123abc test
+    status 0 running console
+    glyphs of the font
+    mem 7FFF physical: 00 --
+    status 160000 switching 0.00 console
+    ack 1 queued
+    status 160000 paused full
+    debug 160000: pc FAE1 raw FAE2 epoch 0 at 159978; 0 in the trail, 0 events; no report
+    |}];
+  send w (Mem { addr = 0x7fff; len = 2; view = Physical });
+  send w (Mem { addr = 0x7fff; len = 2; view = Cpu });
+  send w (Mem { addr = 0xf800; len = 2; view = Physical });
+  send w (Step { kind = Instr; budget = None });
+  settle ();
+  send w (Step { kind = Tstate; budget = None });
+  settle ();
+  send w (Step { kind = Frame; budget = Some 100 });
+  settle ();
+  [%expect
+    {|
+    mem 7FFF physical: 00 --
+    mem 7FFF cpu: 00 IO
+    mem F800 physical: -- --
+    status 160000 stepping full
+    status 160042 paused full
+    debug 160042: pc FAE2 raw FAE3 epoch 0 at 160041; 1 in the trail, 5 events; target fetch
+    status 160042 stepping full
+    status 160051 paused full
+    debug 160051: pc FAE2 raw FAE3 epoch 0 at 160041; 1 in the trail, 5 events; target tick
+    status 160051 stepping full
+    status 160151 paused full
+    debug 160151: pc FAE4 raw FAE5 epoch 0 at 160104; 2 in the trail, 12 events; exhausted 100
+    |}];
+  send w (Step { kind = Instr; budget = None });
+  settle ();
+  let pc = Option.get !pc_of in
+  send w (Break { addr = pc; on = true });
+  send w (Run { budget = Some 100_000 });
+  settle ();
+  send w (Break { addr = pc; on = false });
+  send w (Run { budget = Some 50 });
+  settle ();
+  send w (Run { budget = None });
+  send w Pause;
+  settle ();
+  [%expect
+    {|
+    status 160151 stepping full
+    status 160195 paused full
+    debug 160195: pc FAE1 raw FAE2 epoch 0 at 160194; 3 in the trail, 17 events; target fetch
+    status 160195 running full
+    status 160411 paused full
+    debug 160411: pc FAE1 raw FAE2 epoch 0 at 160410; 6 in the trail, 23 events; interrupted run by break
+    status 160411 running full
+    status 160461 paused full
+    debug 160461: pc FAE1 raw FAE2 epoch 0 at 160410; 6 in the trail, 22 events; exhausted 50
+    status 160461 running full
+    status 160461 paused full
+    debug 160461: pc FAE1 raw FAE2 epoch 0 at 160410; 6 in the trail, 22 events; paused
+    |}];
+  send w (Debug false);
+  send w (Run { budget = None });
+  settle ~n:4 ();
+  detailed := false;
+  [%expect
+    {|
+    status 160461 switching 0.00 full
+    error the tier is being switched
+    status 160461 switching 1.00 full
+    status 160461 running console
+    |}]
+
+(* an engine that cannot tell whether the ROM shadows the low window, with RAM of zeros *)
+module Blind = struct
+  include Rk86_engine.Cyclesim_engine
+
+  let ram _ = Some (fun _ -> 0)
+  let rom _ = Some (fun a -> a land 0xff)
+  let shadowed _ = None
+end
+
+module Blind_worker = Rk86_web_core.Worker.Make (Blind) (Host)
+
+let%expect_test "memory of an engine that cannot say" =
+  Queue.clear deferred;
+  let w = Blind_worker.create () in
+  Blind_worker.receive w (Protocol.to_worker_wire (Hello { version = Protocol.version }));
+  flush ();
+  Queue.clear deferred;
+  let mem addr len view =
+    Blind_worker.receive w (Protocol.to_worker_wire (Mem { addr; len; view }));
+    flush ()
+  in
+  mem 0x0fff 2 Cpu;
+  mem 0x0fff 2 Physical;
+  mem 0x7fff 2 Cpu;
+  mem 0xf7ff 2 Cpu;
+  mem 0xf800 2 Physical;
+  [%expect
+    {|
+    ready rk86-web/1 0123abc test
+    status 0 monitor
+    glyphs of the font
+    mem 0FFF cpu: -- 00
+    mem 0FFF physical: 00 00
+    mem 7FFF cpu: 00 IO
+    mem F7FF cpu: FF 00
+    mem F800 physical: 00 01
     |}]

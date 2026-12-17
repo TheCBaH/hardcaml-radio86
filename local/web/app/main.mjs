@@ -1,6 +1,14 @@
 // The page: the worker's frames on the canvas and its status, and the keyboard and controls as
 // messages to it (rk86-web/1).
 import { download } from './download.mjs';
+import {
+    address,
+    memoryRows,
+    parseAddress,
+    registers,
+    reportText,
+    stateText,
+} from './pane.mjs';
 import { Screen } from './renderer.mjs';
 
 const element = (id) => document.getElementById(id);
@@ -28,6 +36,91 @@ function draw(frame) {
     pending = frame;
 }
 
+// the debugger pane: it follows the worker's tier, and asks for its views
+const pane = {
+    tier: 'console',
+    state: 'running',
+    view: null, // the memory read that is on show
+    breaks: new Set(),
+};
+const commands = ['run', 'pause', 'step-tstate', 'step-instr', 'step-frame'];
+
+function paneButtons() {
+    const full = pane.tier === 'full' && pane.state !== 'switching';
+    for (const name of commands) element(name).disabled = !full;
+    element('run').disabled = !full || pane.state === 'running';
+    element('pause').disabled = !full || pane.state === 'paused';
+    element('mem-read').disabled = !full;
+    element('debug').textContent = pane.state === 'switching' ? 'Cancel' : 'Debug';
+    element('debug').setAttribute('aria-pressed', String(pane.tier === 'full'));
+    element('pane').hidden = pane.tier !== 'full' && pane.state !== 'switching';
+}
+
+function readMemory() {
+    const addr = parseAddress(element('mem-addr').value);
+    const len = Number(element('mem-len').value);
+    if (addr === null || !Number.isInteger(len) || len < 1 || len > 256 || addr + len > 0x10000) {
+        note('memory: an address of 0 to FFFF and 1 to 256 bytes within it', true);
+        return;
+    }
+    send('mem', { addr, len, view: element('mem-view').value });
+}
+
+function showBreaks() {
+    const list = element('breaks');
+    list.replaceChildren();
+    for (const addr of [...pane.breaks].sort((a, b) => a - b)) {
+        const remove = document.createElement('button');
+        remove.type = 'button';
+        remove.textContent = `${address(addr)} \u00d7`;
+        remove.dataset.break = address(addr);
+        remove.addEventListener('click', () => {
+            pane.breaks.delete(addr);
+            send('break', { addr, on: false });
+            showBreaks();
+        });
+        list.append(remove);
+    }
+}
+
+function showState(m) {
+    const rows = registers(m.snapshot);
+    const table = element('regs');
+    table.replaceChildren();
+    for (const [name, text] of rows) {
+        const row = table.insertRow();
+        const head = document.createElement('th');
+        head.textContent = name;
+        row.append(head);
+        row.insertCell().textContent = text;
+    }
+    element('trail').textContent = m.trail.join('\n');
+    element('events').textContent = m.events.join('\n');
+    element('report').textContent = reportText(m.report);
+    if (pane.view) readMemory();
+}
+
+function showMemory(m) {
+    pane.view = m.view;
+    const out = element('mem');
+    out.replaceChildren();
+    for (const [first, cells] of memoryRows(m)) {
+        const row = document.createElement('div');
+        row.className = 'row';
+        const label = document.createElement('span');
+        label.className = 'address';
+        label.textContent = address(first);
+        row.append(label);
+        for (const [addr, text] of cells) {
+            const cell = document.createElement('span');
+            cell.dataset.addr = address(addr);
+            cell.textContent = text;
+            row.append(' ', cell);
+        }
+        out.append(row);
+    }
+}
+
 const receive = {
     ready: (m) => note(`${m.backend} ${m.build}`),
     glyphs: (m) => screen.glyphs(m),
@@ -35,9 +128,15 @@ const receive = {
     status(m) {
         const seconds = (Number(m.cycle) / 16e6).toFixed(1);
         element('status').textContent =
-            `${seconds} s  ${Math.round(100 * m.rate)}%  ${m.state}  keys: ${m.policy}`;
+            `${seconds} s  ${Math.round(100 * m.rate)}%  ${stateText(m)}  tier: ${m.tier}  keys: ${m.policy}`;
         if (document.activeElement !== element('policy')) element('policy').value = m.policy;
+        pane.tier = m.tier;
+        pane.state = m.state;
+        element('pane-state').textContent = stateText(m);
+        paneButtons();
     },
+    debug_state: showState,
+    mem_data: showMemory,
     bundle(m) {
         download(m, document);
         note(`saved ${m.name}`);
@@ -63,7 +162,7 @@ function key(down, e) {
 }
 
 addEventListener('keydown', (e) => {
-    if (browsers(e) || e.target.matches?.('select')) return;
+    if (browsers(e) || e.target.matches?.('select, input')) return;
     e.preventDefault();
     key(true, e);
 });
@@ -91,6 +190,40 @@ element('export').addEventListener('click', (e) => {
     request('export');
     e.currentTarget.blur();
 });
+element('debug').addEventListener('click', (e) => {
+    // the status names the tier the machine is in: a switch goes to the other, and cancelling asks for this
+    const full = pane.tier === 'full';
+    send('debug', { on: pane.state === 'switching' ? full : !full });
+    e.currentTarget.blur();
+});
+const budget = () => {
+    const text = element('budget').value.trim();
+    return text === '' ? null : Number(text);
+};
+const command = (type, fields = {}) => (e) => {
+    send(type, { ...fields, budget: budget() });
+    e.currentTarget.blur();
+};
+element('run').addEventListener('click', command('run'));
+element('pause').addEventListener('click', (e) => {
+    send('pause');
+    e.currentTarget.blur();
+});
+for (const kind of ['tstate', 'instr', 'frame']) {
+    element(`step-${kind}`).addEventListener('click', command('step', { kind }));
+}
+element('break-add').addEventListener('click', () => {
+    const addr = parseAddress(element('break-addr').value);
+    if (addr === null) return note('breakpoint: an address of 0 to FFFF', true);
+    pane.breaks.add(addr);
+    send('break', { addr, on: true });
+    showBreaks();
+});
+element('mem-read').addEventListener('click', (e) => {
+    readMemory();
+    e.currentTarget.blur();
+});
+paneButtons();
 for (const [name, message] of [
     ['policy', 'policy'],
     ['speed', 'speed'],

@@ -32,10 +32,23 @@ type out =
           itself): T-state, [A] pin and the internal [PC]. Evidence only. *)
   | Note of { at : Rk86_clock.t; msg : string }
 
+type snapshot = {
+  regs : Regs.t;
+      (** As [before] of the instruction whose fetch was accepted: [pc] is the fetch address. *)
+  pc : int;  (** The latched fetch address. *)
+  raw_pc : int option;  (** The sampled PC: [pc + 1] for a fetch. *)
+  at : Rk86_clock.t;  (** The T-state that accepted the fetch. *)
+  epoch : int;
+}
+
 type state
 
 val init : ?idx:Rk86_clock.t -> Snapshot.t -> state
 val step : state -> Frame.t -> Bus.out list -> state * out list
+
+val snapshot : state -> snapshot option
+(** The registers at the last accepted fetch (rule [Fetch_accepted]); none before the first one and after
+    a RESET. *)
 
 val finish : state -> Bus.out list -> out list
 (** End of the capture, with what {!Bus.finish} reports. *)

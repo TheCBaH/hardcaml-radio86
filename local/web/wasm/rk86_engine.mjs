@@ -86,6 +86,13 @@ export function rk86Engine(M) {
             const length = Number(M._rk86_run(h, toBigInt(clocks), stop));
             return getString(M._rk86_batch(h), length);
         },
+        // the stops of the last run's mask that fired on its last clock
+        hits(h) {
+            return M._rk86_stop_hits(h);
+        },
+        setBreak(h, address, on) {
+            return M._rk86_break(h, address, on);
+        },
         // of a test build
         seed(h, cycle) {
             if (!M._rk86_test_set_cycle) throw new Error('rk86: not a test build');
@@ -96,6 +103,14 @@ export function rk86Engine(M) {
         },
         ram(h, address) {
             return M._rk86_ram(h, address);
+        },
+        // a byte of the monitor, or -1 past its 2 KiB
+        rom(h, address) {
+            return M._rk86_rom(h, address);
+        },
+        // 1 while the low window maps the ROM
+        shadowed(h) {
+            return M._rk86_shadowed(h);
         },
         close(h) {
             M._rk86_close(h);

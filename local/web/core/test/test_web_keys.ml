@@ -232,8 +232,12 @@ module Silent = struct
     t.cycle <- Clock.add_int t.cycle clocks;
     Samples.Writer.finish t.writer ~end_:t.cycle
 
+  let hits _ = Rk86_session.Stop.none
+  let set_break _ _ _ = ()
   let cycle t = t.cycle
   let ram _ = None
+  let rom _ = None
+  let shadowed _ = None
   let close _ = ()
 end
 

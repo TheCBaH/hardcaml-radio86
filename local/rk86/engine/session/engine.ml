@@ -32,11 +32,28 @@ module type S = sig
       {!Rk86_stream.Samples.Writer.finish} gives it. A run may end inside a load, and the next one
       goes on with it. *)
 
+  val hits : t -> Stop.t
+  (** The events of the last run's [stop] that fired on the last clock it executed, the final one of
+      a run that used all its clocks included: none when nothing did. Every run resets it. *)
+
+  val set_break : t -> int -> bool -> unit
+  (** Adds an address (0 to 0xffff) to the break set or removes it. The set takes effect at the
+      next run, and an [Accepted_fetch] of an address in it is a [Break]. Raises [Invalid_argument]
+      for an address out of range. *)
+
   val cycle : t -> Rk86_clock.t
   (** The next master clock to run: the exclusive end of the last batch. *)
 
   val ram : t -> (int -> int) option
   (** The byte at an address, where the engine can read the RAM. *)
+
+  val rom : t -> (int -> int) option
+  (** The byte of the monitor ROM at a physical address (0 to 0x7ff, [F800] on the bus), where the
+      engine can read it. *)
+
+  val shadowed : t -> bool option
+  (** Whether the low window of the bus still maps the ROM, which the first read of the ROM's own
+      addresses ends and RESET restores, where the engine can tell. *)
 
   val close : t -> unit
 end

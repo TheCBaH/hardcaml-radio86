@@ -19,8 +19,12 @@ module Shim = struct
   let reset h ~cycle = call "reset" [| arg h; arg cycle |]
   let load h ~cycle ~index = call "load" [| arg h; arg cycle; arg index |]
   let run h ~clocks ~stop = Js.to_bytestring (call "run" [| arg h; arg clocks; arg stop |])
+  let hits h = call "hits" [| arg h |]
+  let set_break h ~addr ~on = call "setBreak" [| arg h; arg addr; arg on |]
   let cycle h = call "cycle" [| arg h |]
   let ram h address = call "ram" [| arg h; arg address |]
+  let rom h address = call "rom" [| arg h; arg address |]
+  let shadowed h = call "shadowed" [| arg h |]
   let seed h ~cycle = call "seed" [| arg h; arg cycle |]
   let close h = call "close" [| arg h |]
 end

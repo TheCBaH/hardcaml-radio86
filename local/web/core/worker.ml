@@ -3,6 +3,9 @@ module Bundle = Rk86_session.Bundle
 module Inject = Rk86_console_core.Inject
 module Keymap = Rk86_console_core.Keymap
 module Pacer = Rk86_console_core.Pacer
+module Decode = Rk86_session.Decode
+module Samples = Rk86_stream.Samples
+module Events = Rk86_stream.Events
 
 module type Host = sig
   val backend : string
@@ -14,7 +17,25 @@ module type Host = sig
 end
 
 let status_ms = 250.
+let trail_lines = 16
+let event_lines = 32
 let font = "roms/sgr.bin"
+
+(* the CPU's own events, and those of the bus and the PPI, that the pane lists *)
+let listed : Events.t -> bool = function
+  | Cpu _ | Bus _ | Ppi _ | Action _ -> true
+  | Dma _ | Crtc _ | Fetch _ | Reset_release _ -> false
+
+let rec take n = function x :: rest when n > 0 -> x :: take (n - 1) rest | _ -> []
+
+let trail_line : Events.t -> string option = function
+  | Cpu { ev = Instr (Instruction i); _ } ->
+      let pc = match i.pc with Some a -> Printf.sprintf "%04X" a | None -> "????" in
+      Some
+        (Printf.sprintf "%s  %s  %s" pc
+           (I8080_core.Events.bytes_text i.bytes)
+           (Option.value i.text ~default:"?"))
+  | _ -> None
 
 (* the keys that tap a text, and whether every character has one *)
 let typed text =
@@ -25,10 +46,47 @@ let typed text =
 module Make (E : Rk86_session.Engine.S) (H : Host) = struct
   module Loop = Rk86_console_core.Loop.Make (E)
 
+  (* the round of the command, which the controller does not hand back *)
+  let last : Loop.batch option ref = ref None
+
+  module Controller = Debug.Make (struct
+    type t = Loop.t
+    type batch = Loop.batch
+
+    let also = Loop.also
+    let set_breaks = Loop.set_breaks
+
+    let round ?limit l =
+      let b = Loop.round ?limit l in
+      last := Some b;
+      b
+
+    let hits (b : batch) = b.hits
+    let clocks (b : batch) = b.clocks
+  end)
+
+  type mode =
+    | Live  (** The [Console] tier, running. *)
+    | Held  (** The [Full] tier, with no command under way. *)
+    | Running  (** A [Run] under way. *)
+    | Stepping  (** A [Step] under way. *)
+    | Switching of {
+        retier : Loop.retier;
+        goal : Samples.tier;
+        before : mode;
+            (** What the loop goes on as, if the switch ends in a cancel or a failure. *)
+        progress : float;
+      }
+
   type session = {
     loop : Loop.t;
     pacer : Pacer.t;
     delay : float ref;  (** what the pacer asks before the next round *)
+    debug : Debug.t;
+    mutable mode : mode;
+    mutable scheduled : bool;  (** A turn waits to run. *)
+    mutable trail : string list;  (** Newest first. *)
+    mutable events : Events.t list;  (** Newest first. *)
     mutable keys : Web_keys.t;
     mutable status_due : float;
     mutable shown : Inject.policy;  (** of the last status *)
@@ -44,25 +102,108 @@ module Make (E : Rk86_session.Engine.S) (H : Host) = struct
     s.shown <- Inject.policy (Loop.inject s.loop);
     s.status_due <- H.now_ms () +. status_ms;
     let rate = float_of_int (Pacer.percent s.pacer) /. 100. in
+    let state =
+      match s.mode with
+      | Live | Running -> `Running
+      | Held -> `Paused
+      | Stepping -> `Stepping
+      | Switching { progress; _ } -> `Switching progress
+    in
     send
-      (Status
-         { cycle = Loop.cycle s.loop; rate; tier = Console; policy = s.shown; state = `Running })
+      (Status { cycle = Loop.cycle s.loop; rate; tier = Loop.tier s.loop; policy = s.shown; state })
 
-  let turn s =
-    Loop.set_slice s.loop (Pacer.slice s.pacer);
-    let batch = Loop.round s.loop in
+  let debug_state s report =
+    let snapshot = Decode.snapshot (Loop.decoder s.loop) in
+    let events = List.rev (List.filter_map Events.to_text (take event_lines s.events)) in
+    send
+      (Debug_state { snapshot; trail = List.rev s.trail; events; report; clock = Loop.cycle s.loop })
+
+  (* what the pane lists of a round: its instructions and its events *)
+  let remember s (batch : Loop.batch) =
+    let events = List.filter listed batch.events in
+    s.trail <- take trail_lines (List.rev_append (List.filter_map trail_line events) s.trail);
+    s.events <- take event_lines (List.rev_append events s.events)
+
+  let forget s =
+    s.trail <- [];
+    s.events <- []
+
+  let frames s =
     (match (Loop.take_fresh s.loop, Loop.frame_clock s.loop) with
     | Some cells, Some clock -> send (Protocol.frame ~clock cells)
     | _ -> ());
-    List.iter (fun n -> send (Note (Inject.note_to_string n))) (Loop.take_notes s.loop);
+    List.iter (fun n -> send (Note (Inject.note_to_string n))) (Loop.take_notes s.loop)
+
+  let anchor s = Pacer.set_speed s.pacer ~cycle:(Loop.cycle s.loop) (Pacer.speed s.pacer)
+
+  (* a round of the machine: free, or for the command under way *)
+  let round s =
+    Loop.set_slice s.loop (Pacer.slice s.pacer);
+    last := None;
     s.delay := 0.;
-    Pacer.after_round s.pacer ~cycle:(Loop.cycle s.loop) ~clocks:batch.clocks ~ms:batch.ms;
-    if H.now_ms () >= s.status_due || Inject.policy (Loop.inject s.loop) <> s.shown then status s
+    let stopped =
+      match s.mode with
+      | Live ->
+          last := Some (Loop.round s.loop);
+          None
+      | _ -> ( match Controller.turn s.debug s.loop with `More -> None | `Stopped r -> Some r)
+    in
+    Option.iter
+      (fun (batch : Loop.batch) ->
+        (match s.mode with Live -> () | _ -> remember s batch);
+        Pacer.after_round s.pacer ~cycle:(Loop.cycle s.loop) ~clocks:batch.clocks ~ms:batch.ms)
+      !last;
+    frames s;
+    match stopped with
+    | Some report ->
+        s.mode <- Held;
+        status s;
+        debug_state s (Some report)
+    | None ->
+        if H.now_ms () >= s.status_due || Inject.policy (Loop.inject s.loop) <> s.shown then
+          status s
+
+  let switched s goal =
+    forget s;
+    anchor s;
+    match goal with
+    | Samples.Full ->
+        s.mode <- Held;
+        status s;
+        debug_state s None
+    | Console ->
+        s.mode <- Live;
+        status s
+
+  let step_switch s (r : Loop.retier) goal before =
+    match Loop.retier_step r with
+    | `Progress p ->
+        s.mode <- Switching { retier = r; goal; before; progress = p };
+        s.delay := 0.;
+        status s
+    | `Done -> switched s goal
+    | `Failed m ->
+        s.mode <- before;
+        error ("switching the tier: " ^ m);
+        status s
+
+  let turn s =
+    match s.mode with
+    | Switching { retier; goal; before; _ } -> step_switch s retier goal before
+    | Held -> ()
+    | Live | Running | Stepping -> round s
 
   let rec run s =
+    s.scheduled <- false;
     match turn s with
-    | () -> H.defer !(s.delay) (fun () -> run s)
+    | () -> ( match s.mode with Held -> () | _ -> schedule s !(s.delay))
     | exception e -> error ("the machine stopped: " ^ Printexc.to_string e)
+
+  and schedule s ms =
+    if not s.scheduled then begin
+      s.scheduled <- true;
+      H.defer ms (fun () -> run s)
+    end
 
   let start () =
     let loop = Loop.create ~now_ms:H.now_ms () in
@@ -70,7 +211,58 @@ module Make (E : Rk86_session.Engine.S) (H : Host) = struct
     let pacer =
       Pacer.create ~now:H.now_ms ~sleep:(fun ms -> delay := ms) ~cycle:(Loop.cycle loop) ()
     in
-    { loop; pacer; delay; keys = Web_keys.empty; status_due = 0.; shown = Monitor }
+    {
+      loop;
+      pacer;
+      delay;
+      debug = Debug.create ();
+      mode = Live;
+      scheduled = false;
+      trail = [];
+      events = [];
+      keys = Web_keys.empty;
+      status_due = 0.;
+      shown = Monitor;
+    }
+
+  let start_switch s goal before =
+    let retier = Loop.retier_start s.loop goal in
+    s.mode <- Switching { retier; goal; before; progress = 0. };
+    status s;
+    schedule s 0.
+
+  (* the page wants the debugger on or off; the opposite of a switch in flight cancels it *)
+  let debugger s on =
+    let goal : Samples.tier = if on then Full else Console in
+    match s.mode with
+    | Switching { retier; goal = g; before; _ } when g <> goal ->
+        Loop.retier_cancel retier;
+        s.mode <- before;
+        status s;
+        schedule s 0.
+    | Switching _ -> ()
+    | Live -> if on then start_switch s goal Live
+    | Held when on -> debug_state s None
+    | Running | Stepping | Held ->
+        if on then ()
+        else begin
+          Debug.start s.debug Pause;
+          Loop.also s.loop Rk86_session.Stop.none;
+          start_switch s goal Held
+        end
+
+  let command s (c : Debug.command) =
+    match (s.mode, c) with
+    | Live, _ -> error "the debugger is off"
+    | Switching _, _ -> error "the tier is being switched"
+    | Held, Pause -> ()
+    | (Running | Stepping), Pause -> Debug.start s.debug Pause
+    | (Held | Running | Stepping), (Run _ | Step _) ->
+        (match s.mode with Held -> anchor s | _ -> ());
+        Debug.start s.debug c;
+        s.mode <- (match c with Run _ -> Running | _ -> Stepping);
+        status s;
+        schedule s 0.
 
   let glyphs () =
     H.fetch font (fun file ->
@@ -102,7 +294,7 @@ module Make (E : Rk86_session.Engine.S) (H : Host) = struct
       s.keys <- keys;
       List.iter request rs
     in
-    let ack id = send (Ack { id; queued = false }) in
+    let ack id = send (Ack { id; queued = Loop.frozen s.loop }) in
     match message with
     | Hello _ -> error "already started"
     | Key { id; down; code; key; ctrl; shift = _ } ->
@@ -133,6 +325,13 @@ module Make (E : Rk86_session.Engine.S) (H : Host) = struct
     | Export { id } ->
         ack id;
         export s
+    | Debug on -> debugger s on
+    | Pause -> command s Pause
+    | Run { budget } -> command s (Run budget)
+    | Step { kind; budget } -> command s (Step (kind, budget))
+    | Break { addr; on } -> Debug.set_break s.debug addr on
+    | Mem { addr; len; view } ->
+        send (Protocol.mem_data ~addr ~view (Loop.mem s.loop view ~addr ~len))
 
   let receive t wire =
     match (Protocol.to_worker_of_wire wire, t.session) with
@@ -143,7 +342,7 @@ module Make (E : Rk86_session.Engine.S) (H : Host) = struct
         send (Ready { version; build = H.build; backend = H.backend });
         status s;
         glyphs ();
-        H.defer 0. (fun () -> run s)
+        schedule s 0.
     | Ok (Hello { version }), None -> error ("the page speaks " ^ version)
     | Ok _, None -> error "no hello yet"
     | Ok m, Some s -> handle s m

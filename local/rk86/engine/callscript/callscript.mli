@@ -12,8 +12,11 @@ type op =
     }
   | Stage of { sha256 : string; image : string }
   | Action of { cycle : Rk86_clock.t; kind : int; a : int64; b : int64 }
-  | Run of { clocks : int; stop : int }
+  | Run of { clocks : int; stop : int }  (** [stop] is a mask of {!Rk86_session.Stop.bit}. *)
+  | Break of { addr : int; on : bool }
   | Ram of { addr : int; len : int }
+  | Rom of { addr : int; len : int }  (** Of the monitor, by its physical address. *)
+  | Shadowed
   | Seed of Rk86_clock.t  (** Of a test build of the engine. *)
   | Close
 
@@ -34,8 +37,12 @@ module type Abi = sig
   val stage : engine -> image:string -> sha256:string -> int
   val action : engine -> cycle:Rk86_clock.t -> kind:int -> a:int64 -> b:int64 -> int
   val run : engine -> clocks:int -> stop:int -> string
+  val hits : engine -> int
+  val break : engine -> addr:int -> on:bool -> int
   val cycle : engine -> Rk86_clock.t
   val ram : engine -> int -> int
+  val rom : engine -> int -> int
+  val shadowed : engine -> int
   val seed : engine -> cycle:Rk86_clock.t -> unit
   val close : engine -> unit
 end
@@ -70,13 +77,21 @@ module type Seeded = sig
   (** Moves a test build to a later clock without stepping the machine. *)
 end
 
+type caps = { ram : bool; rom : bool; shadow : bool }
+(** The memory accessors a run requires of an engine: a [true] one that the engine lacks fails the
+    run, and so does a [false] one that it has. *)
+
+val all_caps : caps
+
 module Adapter (E : Seeded) : sig
   type t
 
-  val create : images:(string -> string) -> t
+  val create : ?caps:caps -> images:(string -> string) -> unit -> t
+  (** [caps] is {!all_caps} by default. *)
 
   val step : t -> op -> reply
-  (** Runs one operation. An action must be at the engine's clock; a kind or an image index the
+  (** Runs one operation. A read of memory the run expects absent says so ([ram unavailable]).
+      An action must be at the engine's clock; a kind or an image index the
       engine cannot be asked for is refused without a call, and a run is cut to the longest an
       engine takes. *)
 end

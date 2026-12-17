@@ -21,6 +21,9 @@
 #include "Vrk86_top___024root.h"
 #include "verilated.h"
 
+// rk86_rom_bytes: the monitor, generated at build time from Rk86.Roms.monitor
+#include "rk86_rom.h"
+
 #define RK86_JOIN_(a, b) a##b
 #define RK86_JOIN(a, b) RK86_JOIN_(a, b)
 
@@ -74,6 +77,8 @@ const std::string role_list = [] {
 
 constexpr unsigned reset_clocks = 4;
 constexpr unsigned ram_words = 0x8000;
+constexpr unsigned rom_words = 0x800;
+static_assert(sizeof rk86_rom_bytes == rom_words, "the monitor is 2 KiB");
 
 // the tags of Rk86_observe.Samples
 enum Tag : unsigned { scan_tag = 1, frame_tag = 2, underrun_tag = 4, fill_tag = 8, ppi_tag = 16,
@@ -83,7 +88,12 @@ enum Tag : unsigned { scan_tag = 1, frame_tag = 2, underrun_tag = 4, fill_tag = 
 enum : unsigned { k_record = 0, k_marker = 1, k_end = 2, m_keys = 0, m_reset = 1, m_load_start = 2,
                   m_load_done = 3 };
 
-enum Stop : int { stop_fetch = 1, stop_ppi_read = 2 };
+// the bits of a stop mask and of the hits, Rk86_session.Stop.bit
+enum Stop : int { stop_fetch = 1, stop_ppi_read = 2, stop_accepted = 4, stop_break = 8,
+                  stop_tick = 16, stop_frame = 32 };
+
+// the opcode fetch in progress: from its SYNC to the tick that accepts it
+enum Phase : int { f_idle, f_latched, f_dbin_seen };
 
 struct Action {
     int64_t cycle;
@@ -104,6 +114,7 @@ struct Engine {
     bool console = false;
     std::vector<int> keep;
     std::vector<uint16_t> watch;
+    std::vector<uint8_t> breaks = std::vector<uint8_t>(0x10000);
     std::deque<Action> actions;
     std::vector<std::vector<uint8_t>> images;  // staged, for the loads
     std::vector<std::string> digests;
@@ -116,6 +127,9 @@ struct Engine {
     uint64_t last[roles] = {};
     uint64_t d[roles] = {};
     bool fetched = false, ppi_read = false;
+    Phase fphase = f_idle;
+    uint16_t faddr = 0;
+    int fired = 0, hits = 0;  // the stops of the last clock, and of the last run's mask
     bool dirty = true;  // an input changed since the last eval
 
     void varint(uint64_t n) {
@@ -335,6 +349,27 @@ struct Engine {
         ppi_read = read_;
     }
 
+    // the fetch phase of this clock, on every clock whatever the stops: RESET and a new SYNC abandon a
+    // fetch, and the first tick with DBIN low after DBIN was high accepts it, once
+    int track() {
+        const bool tick = top.obs_tick, dbin = top.dbin;
+        int fired = (fetched ? stop_fetch : 0) | (ppi_read ? stop_ppi_read : 0) |
+                    (tick ? stop_tick : 0) | (top.obs_frame ? stop_frame : 0);
+        if (top.rst_in) {
+            fphase = f_idle;
+        } else if (tick && top.sync) {
+            const bool opcode = top.dout_en && top.dout == 0xa2;
+            fphase = opcode ? f_latched : f_idle;
+            faddr = top.a;
+        } else if (tick && fphase == f_latched && dbin) {
+            fphase = f_dbin_seen;
+        } else if (tick && fphase == f_dbin_seen && !dbin) {
+            fphase = f_idle;
+            fired |= stop_accepted | (breaks[faddr] ? stop_break : 0);
+        }
+        return fired;
+    }
+
     void step() {
         while (!actions.empty() && static_cast<uint64_t>(actions.front().cycle) <= cycle) {
             apply_action(actions.front());
@@ -344,6 +379,7 @@ struct Engine {
         sample_point();
         if (console) observe_console();
         else observe_full();
+        fired = track();
         edge();
         cycle++;
     }
@@ -353,10 +389,12 @@ struct Engine {
         varint(start);
         prev = start;
         recorded = false;
+        fired = 0;
         for (uint64_t n = 0; n < clocks; n++) {
             step();
-            if (((stop & stop_fetch) && fetched) || ((stop & stop_ppi_read) && ppi_read)) break;
+            if (fired & stop) break;
         }
+        hits = fired & stop;
         out.push_back(k_end);
         varint(cycle - prev);
         start = prev = cycle;
@@ -403,6 +441,16 @@ int64_t rk86_run(void* h, int64_t clocks, int stop) {
     return static_cast<Engine*>(h)->run(clocks, stop);
 }
 
+// the stops of the last run's mask that fired on its last clock
+int rk86_stop_hits(void* h) { return static_cast<Engine*>(h)->hits; }
+
+// 0, or -1 for an address out of range
+int rk86_break(void* h, int addr, int on) {
+    if (addr < 0 || addr > 0xffff) return -1;
+    static_cast<Engine*>(h)->breaks[addr] = on != 0;
+    return 0;
+}
+
 const uint8_t* rk86_batch(void* h) { return static_cast<Engine*>(h)->out.data(); }
 
 int64_t rk86_cycle(void* h) { return static_cast<Engine*>(h)->cycle; }
@@ -422,6 +470,12 @@ int rk86_ram(void* h, unsigned address) {
     auto* e = static_cast<Engine*>(h);
     return address < ram_words ? e->top.rootp->RK86_JOIN(rk86_top__DOT__, RK86_RAM)[address] : -1;
 }
+
+// a byte of the monitor, or -1 past its 2 KiB
+int rk86_rom(void*, unsigned address) { return address < rom_words ? rk86_rom_bytes[address] : -1; }
+
+// 1 while the low window still maps the ROM, which RESET restores
+int rk86_shadowed(void* h) { return static_cast<Engine*>(h)->top.obs_shadow; }
 
 void rk86_close(void* h) {
     auto* e = static_cast<Engine*>(h);

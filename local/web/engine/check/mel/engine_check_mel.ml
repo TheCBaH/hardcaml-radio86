@@ -5,6 +5,7 @@ external now_ms : unit -> float = "now" [@@mel.scope "performance"]
 module Env = struct
   let args = Array.to_list args
   let read = read
+  let caps = Callscript.all_caps
   let now_ms = now_ms
 end
 

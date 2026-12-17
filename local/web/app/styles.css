@@ -50,3 +50,56 @@ a {
 #note.error {
     color: #f66;
 }
+
+#pane {
+    max-width: 60rem;
+    width: 100%;
+    font-family: monospace;
+}
+
+#pane[hidden] {
+    display: none;
+}
+
+#pane h2,
+#pane h3 {
+    margin: 0.3rem 0;
+    font-size: 1rem;
+}
+
+#pane .columns {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 1.5rem;
+}
+
+#pane pre {
+    margin: 0;
+    min-height: 1.2em;
+}
+
+#regs th {
+    text-align: left;
+    padding-right: 0.7rem;
+}
+
+#mem .row {
+    white-space: pre;
+}
+
+#mem .address {
+    color: #888;
+}
+
+#mem span[data-addr] {
+    padding: 0 0.15rem;
+}
+
+#breaks button {
+    margin-left: 0.3rem;
+}
+
+#report {
+    min-height: 1.2em;
+    color: #cc9;
+}

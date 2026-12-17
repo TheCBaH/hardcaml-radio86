@@ -34,6 +34,15 @@ val fold_decode :
   Rk86_engine.Decode.t -> (string -> Rk86_observe.Events.t list) * (unit -> Rk86_engine.Decode.out)
 (** The batches fed to the decoder, each giving its events, and, at the end, everything it made. *)
 
+type fetch = {
+  first : Rk86_clock.t;  (** The clock of T1, where SYNC is high. *)
+  accepted : Rk86_clock.t;  (** The clock the decoder accepts the opcode at. *)
+  addr : int;
+}
+
+val fetches : Rk86_observe.Events.t list -> fetch list
+(** The opcode fetches a decode completed, in order. *)
+
 type recorded = {
   session : Rk86_engine.Session.t;  (** The load, the keys typed and the stop. *)
   batches : string list;

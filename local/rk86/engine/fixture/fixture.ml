@@ -79,6 +79,17 @@ let fold_decode d =
       add (Decode.close d);
       { Decode.events = List.rev !events; records = List.rev !records } )
 
+type fetch = { first : Rk86_clock.t; accepted : Rk86_clock.t; addr : int }
+
+let fetches events =
+  List.filter_map
+    (function
+      | Events.Cpu
+          { first = Some first; cycle; ev = Bus (Done { kind = Fetch; addr = Some addr; _ }) } ->
+          Some { first; accepted = cycle; addr }
+      | _ -> None)
+    events
+
 type recorded = {
   session : Session.t;
   batches : string list;

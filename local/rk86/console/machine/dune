@@ -9,4 +9,5 @@
   rk86_engine
   rk86_engine_fixture
   rk86_console_lib
+  rk86_web_core
   unix))

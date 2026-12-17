@@ -22,6 +22,7 @@
         >
         <button id="reset" type="button">Reset</button>
         <button id="export" type="button">Export</button>
+        <button id="debug" type="button">Debug</button>
         <label
           >Keys
           <select id="policy">
@@ -39,6 +40,51 @@
       </div>
       <div id="status" role="status">starting</div>
       <div id="note"></div>
+      <section id="pane" hidden>
+        <h2>Debugger</h2>
+        <div id="pane-state" role="status"></div>
+        <div id="commands">
+          <button id="run" type="button">Run</button>
+          <button id="pause" type="button">Pause</button>
+          <button id="step-tstate" type="button">Step T-state</button>
+          <button id="step-instr" type="button">Step instruction</button>
+          <button id="step-frame" type="button">Step frame</button>
+          <label
+            >Budget (clocks)
+            <input id="budget" type="text" size="9" inputmode="numeric" placeholder="none"
+          /></label>
+        </div>
+        <div id="report"></div>
+        <div id="break-set">
+          <label>Breakpoint <input id="break-addr" type="text" size="5" placeholder="F800" /></label>
+          <button id="break-add" type="button">Add</button>
+          <span id="breaks"></span>
+        </div>
+        <div class="columns">
+          <table id="regs"></table>
+          <div>
+            <h3>Trail</h3>
+            <pre id="trail"></pre>
+          </div>
+          <div>
+            <h3>Events</h3>
+            <pre id="events"></pre>
+          </div>
+        </div>
+        <div id="memory">
+          <label>Address <input id="mem-addr" type="text" size="5" value="0000" /></label>
+          <label>Bytes <input id="mem-len" type="text" size="4" value="64" /></label>
+          <label
+            >View
+            <select id="mem-view">
+              <option value="physical">physical</option>
+              <option value="cpu">CPU</option>
+            </select></label
+          >
+          <button id="mem-read" type="button">Read</button>
+          <div id="mem" role="region" aria-label="Memory"></div>
+        </div>
+      </section>
       <a href="about.html">About these files</a>
     </main>
     <script type="module" src="main.mjs"></script>

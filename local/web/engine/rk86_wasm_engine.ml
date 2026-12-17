@@ -14,8 +14,12 @@ module type Shim = sig
   val reset : handle -> cycle:float -> int
   val load : handle -> cycle:float -> index:int -> int
   val run : handle -> clocks:int -> stop:int -> string
+  val hits : handle -> int
+  val set_break : handle -> addr:int -> on:int -> int
   val cycle : handle -> float
   val ram : handle -> int -> int
+  val rom : handle -> int -> int
+  val shadowed : handle -> int
   val seed : handle -> cycle:float -> int
   val close : handle -> unit
 end
@@ -85,12 +89,14 @@ module Make (S : Shim) : S = struct
 
   let run t ~clocks ?(stop = Stop.none) () =
     if clocks < 1 then invalid_arg "Rk86_engine.run: clocks must be at least 1";
-    let mask =
-      (if Stop.mem stop Watched_fetch then 1 else 0) lor if Stop.mem stop Ppi_read then 2 else 0
-    in
-    let batch = S.run t.h ~clocks ~stop:mask in
+    let batch = S.run t.h ~clocks ~stop:(Stop.to_int stop) in
     t.cycle <- clock (S.cycle t.h);
     batch
+
+  let hits t = Stop.of_int (S.hits t.h)
+
+  let set_break t addr on =
+    if S.set_break t.h ~addr ~on:(Bool.to_int on) <> 0 then invalid_arg "Rk86_wasm_engine.set_break"
 
   let cycle t = t.cycle
 
@@ -101,6 +107,12 @@ module Make (S : Shim) : S = struct
   let ram t =
     Some
       (fun address -> match S.ram t.h address with -1 -> invalid_arg "Rk86_engine.ram" | v -> v)
+
+  let rom t =
+    Some
+      (fun address -> match S.rom t.h address with -1 -> invalid_arg "Rk86_engine.rom" | v -> v)
+
+  let shadowed t = Some (S.shadowed t.h <> 0)
 
   let close t =
     if not t.closed then begin

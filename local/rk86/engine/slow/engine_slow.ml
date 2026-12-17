@@ -21,6 +21,7 @@ let () =
   | [ _; "--oracle" ] -> Oracle.run ()
   | [ _; "--game-keys" ] -> Game_keys.run ()
   | [ _; "--measure" ] -> Console.measure ()
+  | [ _; "--replay" ] -> Console.replay ()
   | [ _; "--console" ] -> Console.run ()
   | [ _; "--console"; only ] -> Console.run ~only ()
   | [ _; "--rom-scan"; rom_scan; "--summary-check"; summary_check; "--checker"; checker ] ->
@@ -38,6 +39,7 @@ let () =
       Actions.launch ();
       Actions.tape_over_nonzero ();
       Console.run ();
+      Console.replay ();
       Game_keys.run ();
       Throughput.run ~out:(Out_root.resolve ()) ~summary_check ~checker
   | _ ->

@@ -56,6 +56,14 @@ let at_cycles ticks ~last (ev : Cpu_events.t) =
   | Instr (Instr.Instruction i) -> span i.first i.last
   | End _ -> Events.Cpu { first = None; cycle = last; ev }
 
+type snapshot = {
+  regs : I8080_core.Regs.t;
+  pc : int;
+  raw_pc : int option;
+  cycle : Clock.t;
+  epoch : int;
+}
+
 type state = {
   commits : Commits.t;
   cpu : Pipeline.t;
@@ -65,6 +73,7 @@ type state = {
   handshake : Events.dma;  (** as of its last change *)
   target : Events.fill;  (** of the CRTC's fill, as of its last change *)
   last : Clock.t;
+  snapshot : snapshot option;
 }
 
 let released =
@@ -214,7 +223,16 @@ let step_with ~watching ~fetched ~cycle ~tick ~time st ((f : Frame.t), (m : mast
   let bouts = bouts @ release @ fetched in
   let reset_seen = st.reset_seen || f.reset = Some true in
   let st =
-    { st with commits; reset_seen; in_reset = f.reset = Some true; handshake; target; last = cycle }
+    {
+      st with
+      commits;
+      reset_seen;
+      in_reset = f.reset = Some true;
+      handshake;
+      target;
+      last = cycle;
+      snapshot = (if f.reset = Some true then None else st.snapshot);
+    }
   in
   if not tick then (st, bouts)
   else
@@ -224,7 +242,19 @@ let step_with ~watching ~fetched ~cycle ~tick ~time st ((f : Frame.t), (m : mast
     let ticks = Ticks.add st.ticks cycle in
     let cpu, evs = Pipeline.step st.cpu frame in
     let evs = List.map (fun e -> Event (at_cycles ticks ~last:cycle e)) evs in
-    ({ st with cpu; ticks; reset_seen = false }, bouts @ (Sample (cycle, frame) :: evs))
+    let snapshot =
+      Option.map
+        (fun (s : Instr.snapshot) ->
+          {
+            regs = s.regs;
+            pc = s.pc;
+            raw_pc = s.raw_pc;
+            cycle = Ticks.cycle ticks s.at;
+            epoch = s.epoch;
+          })
+        (Pipeline.snapshot cpu)
+    in
+    ({ st with cpu; ticks; reset_seen = false; snapshot }, bouts @ (Sample (cycle, frame) :: evs))
 
 let step ?watch ~cycle ~tick ~time st (((f : Frame.t), _, _) as input) =
   let fetched =
@@ -251,7 +281,10 @@ let init snapshot =
     handshake = released;
     target = no_fill;
     last = Clock.zero;
+    snapshot = None;
   }
+
+let state_snapshot st = st.snapshot
 
 (* the frame and the roles of a record; a role the tier does not send takes the value of an idle
    machine, so it reports nothing *)
@@ -429,6 +462,8 @@ let decode d ?pos batch =
   | Ok b ->
       d.next <- b.end_;
       Ok (List.rev !out, b.next)
+
+let snapshot d = state_snapshot d.state
 
 let close d =
   let last = if Clock.equal d.next Clock.zero then Clock.zero else Clock.add_int d.next (-1) in

@@ -8,6 +8,14 @@ type t = {
   mutable analysis : Analysis.t;
 }
 
+type snapshot = Observe.snapshot = {
+  regs : I8080_core.Regs.t;
+  pc : int;
+  raw_pc : int option;
+  cycle : Rk86_clock.t;
+  epoch : int;
+}
+
 type out = { events : Events.t list; records : Analysis.record list }
 
 let create ?(image = "") ~resolve header =
@@ -46,3 +54,4 @@ let close t =
   { out with records = out.records @ records }
 
 let analysis t = t.analysis
+let snapshot t = Observe.snapshot t.decoder

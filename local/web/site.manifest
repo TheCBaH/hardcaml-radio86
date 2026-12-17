@@ -6,6 +6,7 @@ about.html        build
 main.mjs          build
 renderer.mjs      build
 download.mjs      build
+pane.mjs          build
 worker.mjs        build
 worker_host.mjs   build
 rk86_engine.mjs   build

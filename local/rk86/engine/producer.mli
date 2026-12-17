@@ -23,8 +23,17 @@ val observe : t -> cycle:Rk86_clock.t -> int array -> unit
 
 val marker : t -> cycle:Rk86_clock.t -> Rk86_observe.Samples.marker -> unit
 
+val hits : t -> Stop.t -> Stop.t
+(** The events of the set that the last clock observed carries. [Accepted_fetch] and [Break] come from
+    the fetch phase, which is followed on every clock whatever the set: the first CPU tick with DBIN
+    low after DBIN has been high in a fetch whose SYNC had the status [a2], consumed once. RESET and a
+    new SYNC abandon a fetch. *)
+
 val stopped : t -> Stop.t -> bool
-(** Whether the last clock observed carries an event of the set. *)
+(** Whether {!hits} is not empty. *)
+
+val set_break : t -> int -> bool -> unit
+(** Adds an address to the break set or removes it. *)
 
 val finish : t -> end_:Rk86_clock.t -> string
 (** The batch of what was observed and marked since the last, ending before the clock [end_]. *)

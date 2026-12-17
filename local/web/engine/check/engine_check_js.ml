@@ -6,6 +6,7 @@ module Env = struct
     |> Js.to_array |> Array.map Js.to_string |> Array.to_list
 
   let read file = In_channel.with_open_bin file In_channel.input_all
+  let caps = Callscript.all_caps
   let now_ms () = Js.Unsafe.meth_call (Js.Unsafe.get Js.Unsafe.global "performance") "now" [||]
 end
 

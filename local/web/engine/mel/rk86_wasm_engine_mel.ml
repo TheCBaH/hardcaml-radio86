@@ -13,8 +13,12 @@ module Shim = struct
   external reset : shim -> handle -> float -> int = "reset" [@@mel.send]
   external load : shim -> handle -> float -> int -> int = "load" [@@mel.send]
   external run : shim -> handle -> int -> int -> string = "run" [@@mel.send]
+  external hits : shim -> handle -> int = "hits" [@@mel.send]
+  external set_break : shim -> handle -> int -> int -> int = "setBreak" [@@mel.send]
   external cycle : shim -> handle -> float = "cycle" [@@mel.send]
   external ram : shim -> handle -> int -> int = "ram" [@@mel.send]
+  external rom : shim -> handle -> int -> int = "rom" [@@mel.send]
+  external shadowed : shim -> handle -> int = "shadowed" [@@mel.send]
   external seed : shim -> handle -> float -> int = "seed" [@@mel.send]
   external close : shim -> handle -> unit = "close" [@@mel.send]
 
@@ -25,8 +29,12 @@ module Shim = struct
   let reset h ~cycle = reset shim h cycle
   let load h ~cycle ~index = load shim h cycle index
   let run h ~clocks ~stop = run shim h clocks stop
+  let hits h = hits shim h
+  let set_break h ~addr ~on = set_break shim h addr on
   let cycle h = cycle shim h
   let ram h address = ram shim h address
+  let rom h address = rom shim h address
+  let shadowed h = shadowed shim h
   let seed h ~cycle = seed shim h cycle
   let close h = close shim h
 end

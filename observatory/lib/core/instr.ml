@@ -22,6 +22,8 @@ type out =
   | Halt_evidence of { first : Clock.t; samples : (Clock.t * int option * int option) list }
   | Note of { at : Clock.t; msg : string }
 
+type snapshot = { regs : Regs.t; pc : int; raw_pc : int option; at : Clock.t; epoch : int }
+
 type open_instr = {
   o_pc : int option;
   o_epoch : int;
@@ -48,10 +50,13 @@ type state = {
       (** The previous instruction, closed when the next fetch's registers are read, with its index. *)
   halt : halt_window option;
   recent : (Clock.t * int option * int option) list;  (** The last few samples, newest first. *)
+  snap : snapshot option;
 }
 
 let init ?(idx = Clock.zero) rule =
-  { rule; idx; cur = None; pending = None; halt = None; recent = [] }
+  { rule; idx; cur = None; pending = None; halt = None; recent = []; snap = None }
+
+let snapshot st = st.snap
 
 let describe bytes ~origin =
   match bytes with
@@ -103,6 +108,7 @@ let step st (f : Frame.t) (outs : Bus.out list) =
   let res = ref [] in
   let emit o = res := o :: !res in
   let cur = ref st.cur and idx = ref st.idx and halt = ref st.halt and pending = ref st.pending in
+  let snap = ref st.snap in
   let now = regs_of f in
   let flush_halt () =
     Option.iter
@@ -153,6 +159,7 @@ let step st (f : Frame.t) (outs : Bus.out list) =
     (fun (o : Bus.out) ->
       match o with
       | Bus.Reset _ ->
+          snap := None;
           flush_halt ();
           close_pending ~after:None ~why:"reset before the next fetch";
           finish_cur ~after:None ~complete:false ~why:"reset"
@@ -218,9 +225,14 @@ let step st (f : Frame.t) (outs : Bus.out list) =
                   | None -> o.o_bad <- "the opcode byte is unknown");
                   if not o.o_snapped then begin
                     o.o_snapped <- true;
-                    let snap = snapshot ~addr:c.addr ~advanced:(c.kind = Bus.Fetch) in
-                    o.o_before <- snap;
-                    close_pending ~after:snap ~why:""
+                    let before = snapshot ~addr:c.addr ~advanced:(c.kind = Bus.Fetch) in
+                    o.o_before <- before;
+                    (snap :=
+                       match (before, c.addr, now) with
+                       | Some regs, Some pc, Some r ->
+                           Some { regs; pc; raw_pc = r.pc; at = c.last; epoch = c.epoch }
+                       | _ -> None);
+                    close_pending ~after:before ~why:""
                   end
               | Bus.Mem_read | Bus.Other -> (
                   match (o.o_len, c.data) with
@@ -244,7 +256,8 @@ let step st (f : Frame.t) (outs : Bus.out list) =
   | Some h when List.length h.h_samples < 12 -> h.h_samples <- sample :: h.h_samples
   | _ -> ());
   let recent = sample :: List.filteri (fun i _ -> i < 5) st.recent in
-  ({ st with idx = !idx; cur = !cur; pending = !pending; halt = !halt; recent }, List.rev !res)
+  ( { st with idx = !idx; cur = !cur; pending = !pending; halt = !halt; recent; snap = !snap },
+    List.rev !res )
 
 let finish st (outs : Bus.out list) =
   let res = ref [] in

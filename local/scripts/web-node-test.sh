@@ -15,11 +15,12 @@ rm -rf "$dir"
 mkdir -p "$dir" "$TMPDIR"
 
 RK86_MODULE=$root/_build/web/rk86.mjs RK86_TEST_MODULE=$root/_build/web/rk86-test.mjs \
-    node --test local/web/test/shim.test.mjs local/web/test/renderer.test.mjs local/web/test/download.test.mjs
+    node --test local/web/test/shim.test.mjs local/web/test/renderer.test.mjs local/web/test/download.test.mjs local/web/test/pane.test.mjs
 
 check=local/web/engine/check
 opam exec -- dune build local/rk86/engine/callscript/rk86_callscript.exe \
-    ./$check/engine_check_native.exe ./$check/engine_check_js.bc.js @$check/mel/melange
+    ./$check/engine_check_native.exe ./$check/engine_check_cyclesim.exe ./$check/engine_check_js.bc.js \
+    @$check/mel/melange
 tool=$root/_build/default/local/rk86/engine/callscript/rk86_callscript.exe
 build=$root/_build/default/$check
 
@@ -29,9 +30,16 @@ run() { # build, module, arguments of the check program
     shift 2
     case $kind in
         native) "$build/engine_check_native.exe" "$@" ;;
+        cyclesim) "$build/engine_check_cyclesim.exe" "$@" ;;
         jsoo) node local/web/test/run.mjs "$wasm" "$build/engine_check_js.bc.js" "$@" ;;
         mel) node local/web/test/run.mjs "$wasm" "$build/mel/out/$check/mel/engine_check_mel.mjs" "$@" ;;
     esac
+}
+
+# the reads between the runs of the second and third sessions of a script leave the third's alone
+interleaved() { # file
+    awk '/^close/ { n++; next } /^run/ { r[n] = r[n] $0 "\n" } END { exit !(n == 3 && r[1] == r[2]) }' "$1" ||
+        { echo "web-node-test: $1: reads changed a batch or a clock" >&2; exit 1; }
 }
 
 same() { # what, expected, actual
@@ -49,17 +57,35 @@ for recipe in $("$tool" recipes); do
     if grep -q '^seed ' "$dir/$recipe.calls"; then module=rk86-test; fi
     run native $module adapter "$dir/$recipe.calls" > "$dir/$recipe.native"
     # the calls whose results both levels print
-    grep -E '^(run|ram|close)' "$dir/$recipe.raw" > "$dir/$recipe.raw.both"
-    grep -E '^(run|ram|close)' "$dir/$recipe.native" > "$dir/$recipe.native.both"
+    grep -E '^(run|ram|rom|shadowed|close)' "$dir/$recipe.raw" > "$dir/$recipe.raw.both"
+    grep -E '^(run|ram|rom|shadowed|close)' "$dir/$recipe.native" > "$dir/$recipe.native.both"
     same "$recipe: the C ABI and the native adapter" "$dir/$recipe.raw.both" "$dir/$recipe.native.both"
-    for kind in jsoo mel; do
+    # the recipes that are short enough for Cyclesim, the reference of every stop
+    kinds="jsoo mel"
+    if "$tool" recipes --cyclesim | grep -qx "$recipe"; then kinds="cyclesim $kinds"; fi
+    for kind in $kinds; do
         run $kind $module adapter "$dir/$recipe.calls" > "$dir/$recipe.$kind"
-        same "$recipe: the native and $kind adapters" "$dir/$recipe.native" "$dir/$recipe.$kind"
+        if [ "$kind" = cyclesim ]; then
+            # it reads no ROM and no shadow flag: those lines say so, one for each of the native ones
+            for k in native cyclesim; do
+                grep -E '^(rom|shadowed)' "$dir/$recipe.$k" > "$dir/$recipe.$k.memory" || true
+                grep -vE '^(rom|shadowed)' "$dir/$recipe.$k" > "$dir/$recipe.$k.rest"
+            done
+            sed -E 's/^(rom|shadowed) .*/\1 unavailable/' "$dir/$recipe.native.memory" > "$dir/$recipe.expected.memory"
+            same "$recipe: what Cyclesim cannot read" "$dir/$recipe.expected.memory" "$dir/$recipe.cyclesim.memory"
+            same "$recipe: the native and cyclesim adapters" "$dir/$recipe.native.rest" "$dir/$recipe.cyclesim.rest"
+        else
+            same "$recipe: the native and $kind adapters" "$dir/$recipe.native" "$dir/$recipe.$kind"
+        fi
+        [ "$recipe" != memory ] || interleaved "$dir/$recipe.$kind"
     done
     echo "web-node-test: $recipe: $(wc -l < "$dir/$recipe.native") calls, identical"
 done
 
-# a wrong byte read from RAM must not pass, though every batch agrees
+# the ROM and the shadow flag of the native engine against the build's monitor and the decoder
+run native rk86 memory
+
+# a wrong byte read from RAM or a wrong hit bit must not pass, though every batch agrees
 for kind in jsoo mel; do
     run $kind rk86 adapter --corrupt-read "$dir/boot.calls" > "$dir/boot.$kind.corrupt"
     if cmp -s "$dir/boot.native" "$dir/boot.$kind.corrupt"; then
@@ -67,6 +93,45 @@ for kind in jsoo mel; do
         exit 1
     fi
 done
+for kind in cyclesim jsoo mel; do
+    run $kind rk86 adapter --corrupt-hits "$dir/hits.calls" > "$dir/hits.$kind.corrupt"
+    if cmp -s "$dir/hits.native" "$dir/hits.$kind.corrupt"; then
+        echo "web-node-test: $kind: a corrupted hit set went unnoticed" >&2
+        exit 1
+    fi
+done
+for kind in native jsoo mel; do
+    for damage in rom shadow; do
+        run $kind rk86 adapter --corrupt-$damage "$dir/memory.calls" > "$dir/memory.$kind.corrupt"
+        if cmp -s "$dir/memory.native" "$dir/memory.$kind.corrupt"; then
+            echo "web-node-test: $kind: a corrupted $damage read went unnoticed" >&2
+            exit 1
+        fi
+    done
+done
+
+# an accessor that a run requires and the engine lacks fails the run, and so does one it expects absent
+refused() { # what, kind, arguments of the adapter
+    what=$1
+    kind=$2
+    shift 2
+    if run "$kind" rk86 adapter "$@" "$dir/memory.calls" > /dev/null 2>&1; then
+        echo "web-node-test: $kind: $what went unnoticed" >&2
+        exit 1
+    fi
+}
+for kind in native jsoo mel cyclesim; do
+    refused "a missing RAM" $kind --without ram
+done
+for kind in native jsoo mel; do
+    refused "a missing ROM" $kind --without rom
+    refused "a missing shadow flag" $kind --without shadow
+    refused "a ROM that is not expected" $kind --caps ram,shadow
+    refused "a shadow flag that is not expected" $kind --caps ram,rom
+done
+refused "a ROM required of Cyclesim" cyclesim --caps ram,rom
+refused "a shadow flag required of Cyclesim" cyclesim --caps ram,shadow
+refused "RAM that Cyclesim is expected not to have" cyclesim --caps rom
 
 # the console's loop over each adapter against the native one, at several slices: the script's clocks
 # are matched, so the outputs are equal. The runs go in batches of the machine's cores.
@@ -132,7 +197,7 @@ check_cells=$root/_build/default/local/bin/rk86_cells_check.exe
 session() { # scenario, build, program
     out=$dir/worker/$2/$1
     mkdir -p "$out"
-    [ "$1" = boot ] || cp "$dir/worker/$1.reference" "$out/reference.txt"
+    case $1 in TETRIS1 | XONIX) cp "$dir/worker/$1.reference" "$out/reference.txt" ;; esac
     node local/web/test/worker.mjs "$root/_build/web/rk86.mjs" "$3" "$1" "$out"
     # one for each export: session.tar with frames.txt, and those with a suffix
     for tar in "$out"/session*.tar; do
@@ -146,13 +211,13 @@ for tape in TETRIS1 XONIX; do
     spawn "$dir/worker/$tape.console" local/scripts/web-reference.sh $tape "$dir/worker/$tape.reference"
 done
 join
-for scenario in boot TETRIS1 XONIX; do
+for scenario in boot debug TETRIS1 XONIX; do
     spawn "$dir/worker/$scenario.jsoo" session $scenario jsoo \
         "$root/_build/default/$worker/rk86_worker_js.bc.js"
     spawn "$dir/worker/$scenario.mel" session $scenario mel \
         "$root/_build/default/$worker/mel/out/$worker/mel/rk86_worker_mel.mjs"
 done
 join
-for scenario in boot TETRIS1 XONIX; do
+for scenario in boot debug TETRIS1 XONIX; do
     cat "$dir/worker/$scenario.jsoo" "$dir/worker/$scenario.mel"
 done

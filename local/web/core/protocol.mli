@@ -3,6 +3,15 @@
 
 val version : string
 
+type step_kind = Debug.step_kind = Tstate | Instr | Frame
+type view = Rk86_console_core.Loop.mem_view = Physical | Cpu
+
+type stop_report = Debug.stop_report =
+  | Target of Rk86_session.Stop.t
+  | Interrupted of { target : step_kind option; by : Rk86_session.Stop.t }
+  | Exhausted of { budget : int }
+  | Paused
+
 type to_worker =
   | Hello of { version : string }
   | Key of { id : int; down : bool; code : string; key : string; shift : bool; ctrl : bool }
@@ -14,6 +23,15 @@ type to_worker =
   | Set_policy of Rk86_console_core.Inject.policy
   | Speed of [ `Max | `Real ]
   | Export of { id : int }
+  | Debug of bool
+      (** On: the machine goes to the [Full] tier and stops. Off: it goes back to [Console] and runs. While
+          a switch is in flight, the opposite one cancels it. *)
+  | Pause  (** Ends the command under way. *)
+  | Run of { budget : int option }  (** To a breakpoint, or the end of the budget in clocks. *)
+  | Step of { kind : step_kind; budget : int option }
+  | Break of { addr : int; on : bool }
+  | Mem of { addr : int; len : int; view : view }
+      (** [len] bytes from [addr], within 0 to 0x10000. *)
 
 type from_worker =
   | Ready of { version : string; build : string; backend : string }
@@ -36,6 +54,16 @@ type from_worker =
   | Glyphs of Glyph_atlas.t  (** What to draw a {!Frame}'s codes with, after [hello]. *)
   | Note of string
   | Bundle of { name : string; bytes : Bytes.t }  (** A ustar archive ({!Tar}). *)
+  | Debug_state of {
+      snapshot : Rk86_session.Decode.snapshot option;
+      trail : string list;  (** The last instructions, oldest first. *)
+      events : string list;  (** The last events of the CPU, the bus and the PPI, oldest first. *)
+      report : stop_report option;  (** Why the machine stopped, if a command ended. *)
+      clock : Rk86_clock.t;
+    }
+  | Mem_data of { addr : int; view : view; bytes : Bytes.t; tags : Bytes.t }
+      (** A byte and a tag for each address, from [addr] up: tag 0 for a byte (any value, zero too), 1 for
+          I/O and 2 for unavailable, the byte of which is zero. *)
   | Error of string
 
 val frame : clock:Rk86_clock.t -> Rk86_console_core.Cells.t -> from_worker
@@ -43,3 +71,7 @@ val to_worker_wire : to_worker -> Wire.t
 val to_worker_of_wire : Wire.t -> (to_worker, string) result
 val from_worker_wire : from_worker -> Wire.t
 val from_worker_of_wire : Wire.t -> (from_worker, string) result
+val mem_data : addr:int -> view:view -> Rk86_console_core.Loop.mem_byte array -> from_worker
+
+val mem_bytes : bytes:Bytes.t -> tags:Bytes.t -> Rk86_console_core.Loop.mem_byte array
+(** The addresses of a {!Mem_data}, one for each byte. *)

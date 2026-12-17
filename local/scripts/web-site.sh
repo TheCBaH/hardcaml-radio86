@@ -13,7 +13,7 @@ emulator=thirdparty/emu80v4/dist/rk86
 opam exec -- dune build --profile release --build-dir _build-release "./$worker"
 rm -rf "$out"
 mkdir -p "$out/roms" "$out/tapes"
-for file in index.html styles.css main.mjs renderer.mjs download.mjs worker.mjs worker_host.mjs; do
+for file in index.html styles.css main.mjs renderer.mjs download.mjs pane.mjs worker.mjs worker_host.mjs; do
     cp "local/web/app/$file" "$out/$file"
 done
 cp local/web/wasm/rk86_engine.mjs _build/web/rk86.mjs _build/web/rk86.wasm "$out/"

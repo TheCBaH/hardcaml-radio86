@@ -15,7 +15,7 @@ stand-ins here.
   $ edit() { sed "$1" site/$2 > edited && cat edited > site/$2; }
 
   $ site && $check site
-  web-site-check: 15 files
+  web-site-check: 16 files
 
 A file that is not listed, and one that is not there:
 

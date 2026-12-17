@@ -10,4 +10,4 @@
    %{project_root}/thirdparty/emu80v4/dist/rk86/sgr.bin))
  (preprocess
   (pps ppx_expect))
- (libraries rk86 rk86_spec rk86_loadable_bench hardcaml))
+ (libraries rk86 rk86_spec rk86_web_core rk86_loadable_bench hardcaml))

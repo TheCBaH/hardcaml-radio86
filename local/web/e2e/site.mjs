@@ -16,6 +16,8 @@ const [site, directory] = process.argv.slice(2);
 // in the page: keeps what the worker posts
 function tap() {
     const t = { frames: [], errors: [], status: null, statuses: 0, glyphs: null, exported: 0 };
+    // the progress of each tier switch the worker reported
+    t.switching = [];
     // a screen being waited for, as shown() gives it, and whether a frame has had it
     t.wanted = null;
     t.found = false;
@@ -55,6 +57,7 @@ function tap() {
                 if (m.type === 'error') t.errors.push(m.text);
                 if (m.type === 'bundle') t.exported = t.frames.length;
                 if (m.type === 'status') {
+                    if (m.state === 'switching') t.switching.push(m.progress);
                     t.status = m;
                     t.statuses++;
                 }
@@ -145,6 +148,55 @@ async function run() {
     assert.equal(await page.evaluate(() => window.rk86Test.glyphs.rows.length), 1280);
     assert.equal(await page.evaluate(wrongDots), 0, 'the canvas shows the frame');
     step('booted');
+
+    // the debugger: the switch to the Full tier replays the session and stops the machine there
+    await page.selectOption('#speed', '100');
+    await page.click('#debug');
+    await until(() => window.rk86Test.status.tier === 'full' && window.rk86Test.status.state === 'paused');
+    const progress = await page.evaluate(() => window.rk86Test.switching);
+    assert.ok(progress.length > 0 && progress.every((p) => p >= 0 && p <= 1), 'the switch reported progress');
+    assert.ok(await page.isVisible('#pane'));
+    await page.waitForSelector('#regs tr');
+    assert.match(await page.textContent('#regs tr:last-child td'), /^[0-9A-F]{4}$/);
+    step('switched to the Full tier');
+
+    await page.click('#step-instr');
+    await until(() => document.getElementById('trail').textContent.trim() !== '');
+    assert.match(await page.textContent('#report'), /^stopped: instruction/);
+    await page.click('#run');
+    await until(() => window.rk86Test.status.state === 'running' && window.rk86Test.status.tier === 'full');
+    await page.click('#pause');
+    await until(() => document.getElementById('report').textContent === 'paused');
+    await page.fill('#break-addr', 'F800');
+    await page.click('#break-add');
+    assert.equal(await page.locator('#breaks button[data-break="F800"]').count(), 1);
+    await page.click('#breaks button[data-break="F800"]');
+    assert.equal(await page.locator('#breaks button').count(), 0);
+    step('stepped, ran and paused');
+
+    // RAM ends at 7FFF: the physical view has nothing after it, and the CPU reads I/O there
+    const cell = (addr) => page.textContent(`#mem [data-addr="${addr}"]`);
+    await page.fill('#mem-addr', '7FF8');
+    await page.fill('#mem-len', '16');
+    await page.selectOption('#mem-view', 'physical');
+    await page.click('#mem-read');
+    await page.waitForSelector('#mem [data-addr="8000"]');
+    assert.match(await cell('7FFF'), /^[0-9A-F]{2}$/);
+    assert.equal(await cell('8000'), '--');
+    await page.selectOption('#mem-view', 'cpu');
+    await page.click('#mem-read');
+    await until(() => document.querySelector('#mem [data-addr="8000"]')?.textContent === 'IO');
+    assert.match(await cell('7FFF'), /^[0-9A-F]{2}$/);
+    step('read the memory across 7FFF');
+
+    // and back to the Console tier, with the keyboard the machine's again
+    await page.click('#debug');
+    await until(() => window.rk86Test.status.tier === 'console' && window.rk86Test.status.state === 'running');
+    assert.ok(await page.isHidden('#pane'));
+    await page.evaluate(() => document.activeElement.blur());
+    await page.selectOption('#speed', 'max');
+    await prompt();
+    step('left the Full tier');
 
     for (const key of ['d', '0', ',', '3', 'f', 'f', 'Enter']) await page.keyboard.press(key);
     await until(() => {

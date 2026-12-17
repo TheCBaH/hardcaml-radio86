@@ -1,0 +1,22 @@
+the checked monitor and font are taken: true
+the model's monitor is the one given: true
+the model's font is the one given: true
+the RAM is the image: true
+nothing is read between the monitor and the font: true
+nothing is read past the font: true
+a reset is queued: true
+the ROMs survive RESET: true
+a load is queued: true
+the ROMs survive a load: true
+and the RAM is the tape's: true
+Emu80's monitor file is taken: true
+and restored at 090: true
+a monitor without a font is taken: true
+and its font is zeros: true
+and its monitor is the one given: true
+a monitor with another byte is refused: true
+Emu80's file with another byte is refused: true
+the monitor's restored byte alone is refused: true
+no monitor is refused: true
+a font with another byte is refused: true
+a font of zeros is refused: true

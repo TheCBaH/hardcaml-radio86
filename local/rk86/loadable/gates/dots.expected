@@ -1,0 +1,14 @@
+cold start: 300000 dots, 4130 lit
+cold start, the screen holds the codes: true
+cold start, the dots are the constant build's: true
+after RESET: 300000 dots, 4130 lit
+after RESET, the screen holds the codes: true
+after RESET, the dots are the constant build's: true
+after a tape: 300000 dots, 4130 lit
+after a tape, the screen holds the codes: true
+after a tape, the dots are the constant build's: true
+RESET keeps the screen: true
+a tape moves it: true
+a font of zeros changes the dots: true
+and lights every dot the font does: true
+on the same dot clocks: true

@@ -10,26 +10,38 @@ type options = { cache : bool; test : bool }
 let default = { cache = true; test = false }
 
 (* the commands that build the library, from the directory of the verilated model. A profiled build
-   of the stub's own main runs the boot, and the library is built again from the profile. *)
-let build_commands ~ram_member ~test =
+   of the stub's own main runs the boot, and the library is built again from the profile. A loadable
+   build, which is not shipped, is built once, without a profile. *)
+let build_commands ~ram_member ~test ~(roms : Rk86.Top.roms) =
   let objects =
     "obj/verilated.o obj/verilated_threads.o obj/rk86_samples_stub.o obj/Vrk86_top__ALL.a"
   in
   let make cflags =
     let cflags = if test then "-DRK86_TEST " ^ cflags else cflags in
+    let monitor, font = Rk86_model.rom_members in
+    let cflags =
+      match roms with
+      | Constant -> cflags
+      | Loadable ->
+          Printf.sprintf "-DRK86_LOADABLE -DRK86_MONITOR=%s -DRK86_FONT=%s %s" monitor font cflags
+    in
     Printf.sprintf
       "make -C obj -f Vrk86_top.mk OPT_FAST=-O3 VM_USER_CFLAGS='-fPIC -O3 -DRK86_RAM=%s %s' \
        Vrk86_top__ALL.a verilated.o verilated_threads.o rk86_samples_stub.o"
       ram_member cflags
   in
-  [
-    make "-DRK86_TRAIN -fprofile-generate -fprofile-update=single";
-    "g++ -fprofile-generate -o train " ^ objects ^ " -lpthread";
-    "./train";
-    "rm -f obj/*.o obj/*.a";
-    make "-fprofile-use -fprofile-correction -Wno-missing-profile -Wno-coverage-mismatch";
-    "g++ -O3 -shared -o rk86_batched.so " ^ objects ^ " -lpthread";
-  ]
+  let link = "g++ -O3 -shared -o rk86_batched.so " ^ objects ^ " -lpthread" in
+  match roms with
+  | Loadable -> [ make ""; link ]
+  | Constant ->
+      [
+        make "-DRK86_TRAIN -fprofile-generate -fprofile-update=single";
+        "g++ -fprofile-generate -o train " ^ objects ^ " -lpthread";
+        "./train";
+        "rm -f obj/*.o obj/*.a";
+        make "-fprofile-use -fprofile-correction -Wno-missing-profile -Wno-coverage-mismatch";
+        link;
+      ]
 
 let rec mkdir_p dir =
   if not (Sys.file_exists dir) then begin
@@ -39,23 +51,23 @@ let rec mkdir_p dir =
 
 let remove_tree dir = ignore (Sys.command (Printf.sprintf "rm -rf %s" (Filename.quote dir)))
 
-let build ~cache ~test =
+let build ~cache ~test ~roms =
   let root = Filename.concat (Sys.getenv "TMPDIR") "batched" in
   let builds = Filename.concat root "build" and cache_dir = Filename.concat root "cache" in
   mkdir_p builds;
   mkdir_p cache_dir;
-  let commands = build_commands ~ram_member:Rk86_model.ram_member ~test in
-  let verilog = Rk86_model.verilog () in
+  let commands = build_commands ~ram_member:Rk86_model.ram_member ~test ~roms in
+  let verilog = Rk86_model.verilog ~roms () in
   let key =
     let inputs =
-      verilog :: Rk86_model.stub :: Rk86_model.rom_header () :: Rk86_model.command :: commands
+      verilog :: Rk86_model.stub :: Rk86_model.rom_header ~roms () :: Rk86_model.command :: commands
     in
     Digest.to_hex (Digest.string (String.concat "\000" inputs))
   in
   let library = Filename.concat cache_dir (key ^ ".so") in
   if not (cache && Sys.file_exists library) then begin
     let dir = Filename.temp_dir ~temp_dir:builds "b" "" in
-    Rk86_model.generate ~dir ~verilog;
+    Rk86_model.generate ~roms ~dir ~verilog ();
     List.iter
       (fun command ->
         let full = Printf.sprintf "cd %s && %s" (Filename.quote dir) command in
@@ -69,7 +81,16 @@ let build ~cache ~test =
 module Abi = struct
   type t = {
     roles : unit -> string;
-    create : int -> int ptr -> int -> Unsigned.uint16 ptr -> int -> char ptr -> unit ptr;
+    create :
+      int ->
+      int ptr ->
+      int ->
+      Unsigned.uint16 ptr ->
+      int ->
+      char ptr ->
+      char ptr ->
+      char ptr ->
+      unit ptr;
     stage : unit ptr -> char ptr -> string -> int;
     action : unit ptr -> int64 -> int -> int64 -> int64 -> int;
     run : unit ptr -> int64 -> int -> int64;
@@ -91,7 +112,8 @@ module Abi = struct
       roles = f "rk86_roles" (void @-> returning string);
       create =
         f "rk86_create"
-          (int @-> ptr int @-> int @-> ptr uint16_t @-> int @-> ptr char @-> returning (ptr void));
+          (int @-> ptr int @-> int @-> ptr uint16_t @-> int @-> ptr char @-> ptr char @-> ptr char
+          @-> returning (ptr void));
       stage = f "rk86_stage" (ptr void @-> ptr char @-> string @-> returning int);
       action =
         f "rk86_action" (ptr void @-> int64_t @-> int @-> int64_t @-> int64_t @-> returning int);
@@ -109,7 +131,8 @@ module Abi = struct
          else None);
     }
 
-  let load ~cache ~test = bind ~test (build ~cache ~test)
+  let load ~cache ~test = bind ~test (build ~cache ~test ~roms:Constant)
+  let load_loadable ~cache ~test = bind ~test (build ~cache ~test ~roms:Loadable)
 end
 
 (* a C array of at least one element, so that an empty list still has an address *)
@@ -159,7 +182,8 @@ struct
       lib.create
         (match tier with Samples.Full -> 0 | Console -> 1)
         (CArray.start keep) (List.length header.roles) (CArray.start watch)
-        (List.length header.watch) (CArray.start bytes)
+        (List.length header.watch) (CArray.start bytes) (from_voidp char null)
+        (from_voidp char null)
     in
     let t =
       {

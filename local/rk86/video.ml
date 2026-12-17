@@ -34,10 +34,16 @@ end
 
 let dots = 6
 
-let create (i : t I.t) =
+(** [font_loader] makes the font a memory that it writes, as {!Rom.create_loadable} has it. *)
+let create ?font_loader (i : t I.t) =
   let spec = Reg_spec.create ~clock:i.clock ~clear:i.rst_in () in
   let s = i.scan in
-  let font = Rom.create ~clock:i.clock ~contents:Roms.font ~rd:vdd ~addr:(s.char @: i.lc.:[2, 0]) in
+  let addr = s.char @: i.lc.:[2, 0] in
+  let font =
+    match font_loader with
+    | None -> Rom.create ~clock:i.clock ~contents:Roms.font ~rd:vdd ~addr
+    | Some loader -> Rom.create_loadable ~font:true ~clock:i.clock ~loader ~rd:vdd ~addr
+  in
   let shown = mux2 s.vsp (zero dots) ~:(font.:[dots - 1, 0]) in
   let lined = mux2 s.lten (ones dots) shown in
   let cell = lined ^: repeat s.rvv dots in

@@ -9,12 +9,18 @@ val stub : string
 val command : string
 (** The [verilator --cc] command {!generate} runs. *)
 
-val verilog : unit -> string
+val rom_members : string * string
+(** The names of the monitor and the font in a loadable model, which the stub takes as [-DRK86_MONITOR]
+    and [-DRK86_FONT]. *)
 
-val rom_header : unit -> string
-(** The monitor of {!Rk86.Roms} as the C array [rk86_rom_bytes], which the stub includes as
-    [rk86_rom.h]. Raises [Failure] when its SHA-1 is not the expected one. *)
+val verilog : ?roms:Rk86.Top.roms -> unit -> string
+(** The circuit of {!Rk86.Top.circuit_loaded}. *)
 
-val generate : dir:string -> verilog:string -> unit
+val rom_header : ?roms:Rk86.Top.roms -> unit -> string
+(** What the stub includes as [rk86_rom.h]. For [Constant], the monitor of {!Rk86.Roms} as the C array
+    [rk86_rom_bytes]; it raises [Failure] when its SHA-1 is not the expected one. For [Loadable], the
+    SHA-1 of the monitor (Emu80's file and as restored) and of the font, and no bytes. *)
+
+val generate : ?roms:Rk86.Top.roms -> dir:string -> verilog:string -> unit -> unit
 (** Writes [verilog], the stub and the monitor's header to the directory [dir] and verilates them into
     [dir/obj]. *)

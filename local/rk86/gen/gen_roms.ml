@@ -1,7 +1,7 @@
 (* gen_roms RK86.ROM SGR.BIN: the module Rk86_rom_data on stdout, from Emu80's two files. Anything but
    the expected bytes fails, and the build with it. *)
 
-let monitor_file_sha1 = "50c70fe53a10df7fe176056d8d874dbbafb9e9ed"
+let monitor_file_sha1 = Rk86_spec.Rom_digests.monitor_file_sha1
 let monitor_sha1 = Rk86_spec.Rom_digests.monitor_sha1
 let font_sha1 = Rk86_spec.Rom_digests.font_sha1
 

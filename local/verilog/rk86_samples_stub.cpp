@@ -12,6 +12,7 @@
 // clock the action applies at; a load writes byte k of its image on the clock k after it, and RESET falls
 // 4 clocks after the last), with the keyboard zeroed from its first clock.
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
 #include <deque>
 #include <string>
@@ -21,7 +22,9 @@
 #include "Vrk86_top___024root.h"
 #include "verilated.h"
 
-// rk86_rom_bytes: the monitor, generated at build time from Rk86.Roms.monitor
+// rk86_rom_bytes: the monitor, generated at build time from Rk86.Roms.monitor. A loadable build
+// (RK86_LOADABLE) has none of the ROMs' bytes: the header holds their SHA-1 only, and the monitor and
+// the font come in at rk86_create.
 #include "rk86_rom.h"
 
 #define RK86_JOIN_(a, b) a##b
@@ -29,6 +32,12 @@
 
 #ifndef RK86_RAM
 #error "RK86_RAM: the name of the RAM in the model"
+#endif
+
+#ifdef RK86_LOADABLE
+#if !defined(RK86_MONITOR) || !defined(RK86_FONT)
+#error "RK86_MONITOR, RK86_FONT: the names of the ROMs in the model"
+#endif
 #endif
 
 namespace {
@@ -78,7 +87,62 @@ const std::string role_list = [] {
 constexpr unsigned reset_clocks = 4;
 constexpr unsigned ram_words = 0x8000;
 constexpr unsigned rom_words = 0x800;
+#ifdef RK86_LOADABLE
+constexpr unsigned font_words = 0x400;
+constexpr unsigned font_base = 0x10000;  // where rk86_rom reads the font
+// Emu80's file has E0 at 090 where the monitor has F0 (PROVENANCE.md)
+constexpr unsigned patched = 0x90;
+#else
 static_assert(sizeof rk86_rom_bytes == rom_words, "the monitor is 2 KiB");
+#endif
+
+#ifdef RK86_LOADABLE
+std::string sha1_hex(const uint8_t* data, size_t length) {
+    uint32_t h[5] = {0x67452301, 0xefcdab89, 0x98badcfe, 0x10325476, 0xc3d2e1f0};
+    std::vector<uint8_t> m(data, data + length);
+    m.push_back(0x80);
+    while (m.size() % 64 != 56) m.push_back(0);
+    const uint64_t bits = static_cast<uint64_t>(length) * 8;
+    for (int i = 7; i >= 0; i--) m.push_back(static_cast<uint8_t>(bits >> (8 * i)));
+    const auto rotl = [](uint32_t x, int n) { return (x << n) | (x >> (32 - n)); };
+    for (size_t block = 0; block < m.size(); block += 64) {
+        uint32_t w[80];
+        for (int i = 0; i < 16; i++)
+            w[i] = uint32_t(m[block + 4 * i]) << 24 | uint32_t(m[block + 4 * i + 1]) << 16 |
+                   uint32_t(m[block + 4 * i + 2]) << 8 | m[block + 4 * i + 3];
+        for (int i = 16; i < 80; i++) w[i] = rotl(w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16], 1);
+        uint32_t a = h[0], b = h[1], c = h[2], d = h[3], e = h[4];
+        for (int i = 0; i < 80; i++) {
+            const uint32_t f = i < 20   ? (b & c) | (~b & d)
+                               : i < 40 || i >= 60 ? b ^ c ^ d
+                                                   : (b & c) | (b & d) | (c & d);
+            const uint32_t k =
+                i < 20 ? 0x5a827999 : i < 40 ? 0x6ed9eba1 : i < 60 ? 0x8f1bbcdc : 0xca62c1d6;
+            const uint32_t t = rotl(a, 5) + f + e + k + w[i];
+            e = d;
+            d = c;
+            c = rotl(b, 30);
+            b = a;
+            a = t;
+        }
+        h[0] += a; h[1] += b; h[2] += c; h[3] += d; h[4] += e;
+    }
+    char text[41];
+    for (int i = 0; i < 5; i++) std::snprintf(text + 8 * i, 9, "%08x", h[i]);
+    return text;
+}
+
+// the monitor as the model holds it: Emu80's file with its byte restored, or MAME's, which is that
+bool restored_monitor(std::vector<uint8_t>& monitor) {
+    const std::string digest = sha1_hex(monitor.data(), monitor.size());
+    if (digest == rk86_monitor_file_sha1) {
+        if (monitor[patched] != 0xe0) return false;
+        monitor[patched] = 0xf0;
+        return sha1_hex(monitor.data(), monitor.size()) == rk86_monitor_sha1;
+    }
+    return digest == rk86_monitor_sha1;
+}
+#endif
 
 // the tags of Rk86_observe.Samples
 enum Tag : unsigned { scan_tag = 1, frame_tag = 2, underrun_tag = 4, fill_tag = 8, ppi_tag = 16,
@@ -185,6 +249,29 @@ struct Engine {
         top.load_data = 0;
         dirty = true;
     }
+
+#ifdef RK86_LOADABLE
+    // the monitor and the font through the ROM loader, under RESET and before the RAM: no font is zeros
+    void load_roms(const std::vector<uint8_t>& monitor, const uint8_t* font) {
+        top.rst_in = 1;
+        top.tape_in = 1;
+        top.rom_en = 1;
+        for (unsigned sel = 0; sel < 2; sel++) {
+            top.rom_sel = sel;
+            for (unsigned a = 0; a < (sel ? font_words : rom_words); a++) {
+                top.rom_addr = a;
+                top.rom_data = sel ? (font ? font[a] : 0) : monitor[a];
+                settle();
+                edge();
+            }
+        }
+        top.rom_en = 0;
+        top.rom_sel = 0;
+        top.rom_addr = 0;
+        top.rom_data = 0;
+        dirty = true;
+    }
+#endif
 
     void text(const std::string& s) {
         varint(s.size());
@@ -409,13 +496,27 @@ extern "C" {
 
 const char* rk86_roles() { return role_list.c_str(); }
 
-// tier: 0 full, 1 console; keep: the Full index of each role the tier sends
+// tier: 0 full, 1 console; keep: the Full index of each role the tier sends. A loadable build takes the
+// 2 KiB monitor and the 1 KiB font (none: zeros), and returns null for a monitor or a font that is not
+// one of the checked ones; the constant build has them in its Verilog and ignores both.
 void* rk86_create(int tier, const int* keep, int nkeep, const uint16_t* watch, int nwatch,
-                  const uint8_t* image) {
+                  const uint8_t* image, const uint8_t* monitor, const uint8_t* font) {
+#ifdef RK86_LOADABLE
+    if (!monitor) return nullptr;
+    std::vector<uint8_t> rom(monitor, monitor + rom_words);
+    if (!restored_monitor(rom)) return nullptr;
+    if (font && sha1_hex(font, font_words) != rk86_font_sha1) return nullptr;
+#else
+    (void)monitor;
+    (void)font;
+#endif
     auto* e = new Engine;
     e->console = tier == 1;
     e->keep.assign(keep, keep + nkeep);
     e->watch.assign(watch, watch + nwatch);
+#ifdef RK86_LOADABLE
+    e->load_roms(rom, font);
+#endif
     e->load(image);
     return e;
 }
@@ -471,8 +572,19 @@ int rk86_ram(void* h, unsigned address) {
     return address < ram_words ? e->top.rootp->RK86_JOIN(rk86_top__DOT__, RK86_RAM)[address] : -1;
 }
 
-// a byte of the monitor, or -1 past its 2 KiB
+// a byte of the monitor, or -1 past its 2 KiB. A loadable build reads the model's memory, and 10000-103FF
+// are the bytes of its font: every other address answers as the constant build does.
+#ifdef RK86_LOADABLE
+int rk86_rom(void* h, unsigned address) {
+    auto* e = static_cast<Engine*>(h);
+    if (address < rom_words) return e->top.rootp->RK86_JOIN(rk86_top__DOT__, RK86_MONITOR)[address];
+    if (address >= font_base && address < font_base + font_words)
+        return e->top.rootp->RK86_JOIN(rk86_top__DOT__, RK86_FONT)[address - font_base];
+    return -1;
+}
+#else
 int rk86_rom(void*, unsigned address) { return address < rom_words ? rk86_rom_bytes[address] : -1; }
+#endif
 
 // 1 while the low window still maps the ROM, which RESET restores
 int rk86_shadowed(void* h) { return static_cast<Engine*>(h)->top.obs_shadow; }
@@ -492,7 +604,7 @@ int main() {
     for (int i = 0; i < roles; i++) keep[i] = i;
     const std::vector<uint8_t> image(ram_words);
     for (int tier = 0; tier < 2; tier++) {
-        void* h = rk86_create(tier, keep.data(), roles, nullptr, 0, image.data());
+        void* h = rk86_create(tier, keep.data(), roles, nullptr, 0, image.data(), nullptr, nullptr);
         rk86_run(h, 6000000, 0);
         rk86_close(h);
     }

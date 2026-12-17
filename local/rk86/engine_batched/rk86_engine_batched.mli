@@ -12,7 +12,19 @@ module Abi : sig
 
   type t = {
     roles : unit -> string;
-    create : int -> int ptr -> int -> Unsigned.uint16 ptr -> int -> char ptr -> unit ptr;
+    create :
+      int ->
+      int ptr ->
+      int ->
+      Unsigned.uint16 ptr ->
+      int ->
+      char ptr ->
+      char ptr ->
+      char ptr ->
+      unit ptr;
+        (** Tier, kept roles, watched fetches, the RAM image, then the monitor and the font of a
+            loadable build, which the constant one ignores. A loadable one gives a null pointer for
+            a monitor or a font it does not accept. *)
     stage : unit ptr -> char ptr -> string -> int;
     action : unit ptr -> int64 -> int -> int64 -> int64 -> int;
     run : unit ptr -> int64 -> int -> int64;
@@ -30,6 +42,10 @@ module Abi : sig
   val load : cache:bool -> test:bool -> t
   (** Builds the library, or takes the kept one, and binds it. The compiler's output is on stdout
       and stderr. *)
+
+  val load_loadable : cache:bool -> test:bool -> t
+  (** The same for the loadable-ROM build ({!Rk86.Top.roms}), which is not shipped: built once, without
+      a profile. Its [rom] reads the monitor at 0000-07FF and the font at 10000-103FF. *)
 end
 
 type options = {

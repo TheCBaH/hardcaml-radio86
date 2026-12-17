@@ -1,0 +1,20 @@
+; The gates of the loadable-ROM build that run apart from the unit tests: each builds the machine for a
+; long run. They are an alias of their own, outside runtest: make rk86-loadable-test.
+
+(executable
+ (name stub_check)
+ (modules stub_check)
+ (libraries rk86 rk86_engine rk86_engine_batched ctypes))
+
+(rule
+ (alias rk86_loadable)
+ (deps
+  (universe)
+  %{project_root}/thirdparty/emu80v4/dist/rk86/rk86.rom
+  %{project_root}/thirdparty/emu80v4/dist/rk86/sgr.bin)
+ (action
+  (progn
+   (with-stdout-to
+    stub.actual
+    (run ./stub_check.exe))
+   (diff stub.expected stub.actual))))

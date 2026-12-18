@@ -2,7 +2,7 @@ name: web
 # The browser build of the RK86: the batched engine's model under Emscripten, call scripts that
 # compare it with the native engine call by call, and the pure libraries under js_of_ocaml and Melange.
 # The module and the scripts' outputs hold ROM bytes or screens: the only upload is the site, after
-# web-site-check.sh, as the Pages artifact of the preview. It and the deploy job run from devel while the
+# web-site-check.sh, as the Pages artifact. It and the deploy job run from main while the
 # repository variable PAGES_PREVIEW is 'true'.
 on:
   push:
@@ -56,13 +56,13 @@ jobs:
       - name: Throughput and size of each build
         run: ${{ steps.container.outputs.exec }} make web-bench
       - name: Site for Pages
-        if: github.ref == 'refs/heads/devel' && vars.PAGES_PREVIEW == 'true'
+        if: github.ref == 'refs/heads/main' && vars.PAGES_PREVIEW == 'true'
         uses: actions/upload-pages-artifact@v5
         with:
           path: _build/web/site
   deploy:
     needs: web
-    if: github.ref == 'refs/heads/devel' && vars.PAGES_PREVIEW == 'true'
+    if: github.ref == 'refs/heads/main' && vars.PAGES_PREVIEW == 'true'
     runs-on: ubuntu-24.04
     # the gate may wait three hours for the other workflows
     timeout-minutes: 200

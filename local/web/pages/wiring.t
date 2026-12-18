@@ -1,5 +1,5 @@
 How web.yml wires the deployment. The web job says which commit it built and uploads the site alone,
-only while the repository asks for the preview:
+only while the repository asks for the publication:
 
   $ yml=../../../.github/workflows/web.yml
   $ job() { awk -v job="  $1:" '$0 == job { on = 1; print; next } on && /^  [^ ]/ { exit } on' $yml; }
@@ -20,7 +20,7 @@ only while the repository asks for the preview:
           run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
   $ step web 'Site for Pages'
         - name: Site for Pages
-          if: github.ref == 'refs/heads/devel' && vars.PAGES_PREVIEW == 'true'
+          if: github.ref == 'refs/heads/main' && vars.PAGES_PREVIEW == 'true'
           uses: actions/upload-pages-artifact@v5
           with:
             path: _build/web/site
@@ -34,7 +34,7 @@ approves:
   $ job deploy
     deploy:
       needs: web
-      if: github.ref == 'refs/heads/devel' && vars.PAGES_PREVIEW == 'true'
+      if: github.ref == 'refs/heads/main' && vars.PAGES_PREVIEW == 'true'
       runs-on: ubuntu-24.04
       # the gate may wait three hours for the other workflows
       timeout-minutes: 200

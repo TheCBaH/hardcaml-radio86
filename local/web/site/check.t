@@ -38,12 +38,6 @@ A hosted file that is not the recorded one:
   web-site-check: tapes/TETRIS1.RK: not the file of PROVENANCE.md
   [1]
 
-No preview notice:
-
-  $ site && edit '/id="preview"/d' index.html && $check site
-  web-site-check: index.html: no preview notice
-  [1]
-
 No attribution, a digest of it or the restored byte:
 
   $ site && rm site/about.html && $check site

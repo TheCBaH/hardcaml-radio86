@@ -1,7 +1,7 @@
 #!/bin/sh
 # What may be published of the site: exactly the files of local/web/site.manifest, each hosted file with the
-# digest PROVENANCE.md records, the ROM bytes of the others attributed in about.html and the preview notice
-# on index.html. A file that the manifest does not mark as holding ROM bytes must pass rom-scan.
+# digest PROVENANCE.md records and the ROM bytes of the others attributed in about.html. A file that the
+# manifest does not mark as holding ROM bytes must pass rom-scan.
 # usage: web-site-check.sh [site directory]
 set -eu
 export LC_ALL=C
@@ -73,6 +73,5 @@ while read -r path source holds; do
     fi
 done < "$work/manifest"
 
-grep -q '<p id="preview">Preview' "$site/index.html" || fail "index.html: no preview notice"
 "$root/local/scripts/rom-scan.sh" "$@" > /dev/null || fail "ROM bytes in a file that may not hold them"
 echo "web-site-check: $(wc -l < "$work/listed") files"

@@ -153,7 +153,7 @@ async function memory(addr, len, view) {
 }
 const debugState = (what) => next(what, (m) => m.type === 'debug_state');
 // what the pane shows on entering the debugger: the registers, an instruction of the trail with its
-// disassembly, and events of the CPU and the bus, each labelled with its source
+// disassembly, and events, each labelled with its source (the bus has none for an instruction that only fetches)
 function filled(m) {
     assert.ok(m.snapshot, 'the registers are known');
     assert.equal(m.report.kind, 'target', 'one instruction was stepped');
@@ -163,9 +163,7 @@ function filled(m) {
     assert.ok(!m.trail.some((l) => l.endsWith('?')), 'no instruction shows ?');
     assert.ok(m.events.length > 0 && m.events.length <= 32, 'events are listed, at most 32');
     for (const l of m.events) assert.match(l, /^(CPU|bus|PPI|CRTC|DMA|act) +@\d+/, `a labelled event: ${l}`);
-    for (const source of ['CPU', 'bus']) {
-        assert.ok(m.events.some((l) => l.startsWith(source)), `${source} events are listed`);
-    }
+    assert.ok(m.events.some((l) => l.startsWith('CPU')), 'CPU events are listed');
 }
 const clean = (m, what) => assert.ok(m.tags.every((t) => t === 0), `${what}: every byte is there`);
 

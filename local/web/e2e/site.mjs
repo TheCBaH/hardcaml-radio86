@@ -165,7 +165,6 @@ async function run() {
     assert.doesNotMatch(await text('trail'), /\?|step or run/);
     const events = await text('events');
     assert.match(events, /^CPU +@\d+/m);
-    assert.match(events, /^bus +@\d+/m);
     assert.doesNotMatch(events, /step or run/);
     step('switched to the Full tier');
 

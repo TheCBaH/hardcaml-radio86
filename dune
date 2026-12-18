@@ -1,0 +1,3 @@
+; .github for the tests of the workflows
+
+(dirs :standard .github)

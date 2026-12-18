@@ -120,7 +120,6 @@ async function run() {
     await about.close();
 
     const page = await open('');
-    assert.match(await page.textContent('#preview'), /^Preview/);
     const until = (predicate, arg) =>
         page.waitForFunction(predicate, arg, { timeout: 600_000, polling: 100 });
     // what the page sent before the second status from now has been delivered

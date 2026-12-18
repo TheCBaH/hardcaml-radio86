@@ -8,6 +8,9 @@ import {
     registers,
     reportText,
     stateText,
+    HINTS,
+    debugButton,
+    listText,
 } from './pane.mjs';
 import { Screen } from './renderer.mjs';
 
@@ -43,6 +46,8 @@ const pane = {
     view: null, // the memory read that is on show
     breaks: new Set(),
 };
+// the page shows no state before the first of the worker's
+const empty = { snapshot: null, trail: [], events: [], report: null };
 const commands = ['run', 'pause', 'step-tstate', 'step-instr', 'step-frame'];
 
 function paneButtons() {
@@ -51,9 +56,10 @@ function paneButtons() {
     element('run').disabled = !full || pane.state === 'running';
     element('pause').disabled = !full || pane.state === 'paused';
     element('mem-read').disabled = !full;
-    element('debug').textContent = pane.state === 'switching' ? 'Cancel' : 'Debug';
-    element('debug').setAttribute('aria-pressed', String(pane.tier === 'full'));
-    element('pane').hidden = pane.tier !== 'full' && pane.state !== 'switching';
+    const { label, open } = debugButton(pane);
+    element('debug').textContent = label;
+    element('debug').setAttribute('aria-expanded', String(open));
+    element('pane').hidden = !open;
 }
 
 function readMemory() {
@@ -87,6 +93,11 @@ function showState(m) {
     const rows = registers(m.snapshot);
     const table = element('regs');
     table.replaceChildren();
+    if (rows.length === 0) {
+        const cell = table.insertRow().insertCell();
+        cell.className = 'hint';
+        cell.textContent = HINTS.registers;
+    }
     for (const [name, text] of rows) {
         const row = table.insertRow();
         const head = document.createElement('th');
@@ -94,10 +105,17 @@ function showState(m) {
         row.append(head);
         row.insertCell().textContent = text;
     }
-    element('trail').textContent = m.trail.join('\n');
-    element('events').textContent = m.events.join('\n');
+    element('trail').textContent = listText(m.trail, HINTS.trail);
+    element('events').textContent = listText(m.events, HINTS.events);
     element('report').textContent = reportText(m.report);
     if (pane.view) readMemory();
+}
+
+// the pane as it is when the debugger opens: nothing shown, and no memory read to follow
+function clearPane() {
+    pane.view = null;
+    element('mem').replaceChildren();
+    showState(empty);
 }
 
 function showMemory(m) {
@@ -130,6 +148,7 @@ const receive = {
         element('status').textContent =
             `${seconds} s  ${Math.round(100 * m.rate)}%  ${stateText(m)}  tier: ${m.tier}  keys: ${m.policy}`;
         if (document.activeElement !== element('policy')) element('policy').value = m.policy;
+        if (m.tier === 'console' && pane.tier === 'full') clearPane();
         pane.tier = m.tier;
         pane.state = m.state;
         element('pane-state').textContent = stateText(m);
@@ -190,6 +209,10 @@ element('export').addEventListener('click', (e) => {
     request('export');
     e.currentTarget.blur();
 });
+element('close').addEventListener('click', (e) => {
+    send('debug', { on: false });
+    e.currentTarget.blur();
+});
 element('debug').addEventListener('click', (e) => {
     // the status names the tier the machine is in: a switch goes to the other, and cancelling asks for this
     const full = pane.tier === 'full';
@@ -224,6 +247,7 @@ element('mem-read').addEventListener('click', (e) => {
     e.currentTarget.blur();
 });
 paneButtons();
+showState(empty);
 for (const [name, message] of [
     ['policy', 'policy'],
     ['speed', 'speed'],

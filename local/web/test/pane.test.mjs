@@ -3,7 +3,10 @@ import test from 'node:test';
 
 import {
     address,
+    debugButton,
     flags,
+    HINTS,
+    listText,
     memoryRows,
     parseAddress,
     registers,
@@ -83,4 +86,20 @@ test('the state line and addresses', () => {
     assert.equal(parseAddress('10000'), null);
     assert.equal(parseAddress(''), null);
     assert.equal(parseAddress('xyz'), null);
+});
+
+test('the Debug button follows the tier and a switch', () => {
+    assert.deepEqual(debugButton({ tier: 'console', state: 'running' }), { label: 'Debug', open: false });
+    assert.deepEqual(debugButton({ tier: 'console', state: 'switching' }), { label: 'Cancel', open: true });
+    assert.deepEqual(debugButton({ tier: 'full', state: 'switching' }), { label: 'Cancel', open: true });
+    for (const state of ['paused', 'running', 'stepping']) {
+        assert.deepEqual(debugButton({ tier: 'full', state }), { label: 'Close debugger', open: true });
+    }
+});
+
+test('an empty view says how to fill it', () => {
+    assert.equal(listText([], HINTS.trail), 'no instructions yet: step or run to fill');
+    assert.equal(listText(['FAE1  21  lxi'], HINTS.trail), 'FAE1  21  lxi');
+    assert.equal(listText(['a', 'b'], HINTS.events), 'a\nb');
+    for (const hint of Object.values(HINTS)) assert.match(hint, /step or run to fill$/);
 });

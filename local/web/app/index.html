@@ -21,7 +21,7 @@
         >
         <button id="reset" type="button">Reset</button>
         <button id="export" type="button">Export</button>
-        <button id="debug" type="button">Debug</button>
+        <button id="debug" type="button" aria-controls="pane" aria-expanded="false">Debug</button>
         <label
           >Keys
           <select id="policy">
@@ -39,8 +39,11 @@
       </div>
       <div id="status" role="status">starting</div>
       <div id="note"></div>
-      <section id="pane" hidden>
-        <h2>Debugger</h2>
+      <section id="pane" hidden aria-label="Debugger">
+        <header>
+          <h2>Debugger</h2>
+          <button id="close" type="button">Close</button>
+        </header>
         <div id="pane-state" role="status"></div>
         <div id="commands">
           <button id="run" type="button">Run</button>

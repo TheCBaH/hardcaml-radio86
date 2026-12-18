@@ -81,3 +81,23 @@ export function parseAddress(text) {
     if (!/^[0-9a-f]{1,4}$/i.test(t)) return null;
     return parseInt(t, 16);
 }
+
+// what an empty view says, until a step or a run fills it
+export const HINTS = {
+    registers: 'no registers yet: step or run to fill',
+    trail: 'no instructions yet: step or run to fill',
+    events: 'no events yet: step or run to fill',
+};
+
+// the lines of a view, or its hint when it has none
+export const listText = (lines, hint) => (lines.length > 0 ? lines.join('\n') : hint);
+
+// the label of the Debug button, and whether the pane is on show: it follows the tier, and a switch in
+// flight is cancelled by the same button
+export function debugButton(status) {
+    const switching = status.state === 'switching';
+    if (switching) return { label: 'Cancel', open: true };
+    return status.tier === 'full'
+        ? { label: 'Close debugger', open: true }
+        : { label: 'Debug', open: false };
+}

@@ -155,12 +155,24 @@ async function run() {
     const progress = await page.evaluate(() => window.rk86Test.switching);
     assert.ok(progress.length > 0 && progress.every((p) => p >= 0 && p <= 1), 'the switch reported progress');
     assert.ok(await page.isVisible('#pane'));
-    await page.waitForSelector('#regs tr');
+    assert.equal(await page.textContent('#debug'), 'Close debugger');
+    // entering the debugger stepped one instruction, so that the views have something in them
+    await page.waitForSelector('#regs th');
     assert.match(await page.textContent('#regs tr:last-child td'), /^[0-9A-F]{4}$/);
+    await until(() => /^stopped: instruction/.test(document.getElementById('report').textContent));
+    const text = (id) => page.textContent(`#${id}`);
+    assert.match(await text('trail'), /^[0-9A-F]{4} {2}[0-9a-f]{2}( [0-9a-f]{2})* {2}[^?\s]/, 'the trail has a disassembled line');
+    assert.doesNotMatch(await text('trail'), /\?|step or run/);
+    const events = await text('events');
+    assert.match(events, /^CPU +@\d+/m);
+    assert.match(events, /^bus +@\d+/m);
+    assert.doesNotMatch(events, /step or run/);
     step('switched to the Full tier');
 
+    const lines = () => page.evaluate(() => document.getElementById('trail').textContent.split('\n').length);
+    const before = await lines();
     await page.click('#step-instr');
-    await until(() => document.getElementById('trail').textContent.trim() !== '');
+    await until((n) => document.getElementById('trail').textContent.split('\n').length > n, before);
     assert.match(await page.textContent('#report'), /^stopped: instruction/);
     await page.click('#run');
     await until(() => window.rk86Test.status.state === 'running' && window.rk86Test.status.tier === 'full');
@@ -188,10 +200,22 @@ async function run() {
     assert.match(await cell('7FFF'), /^[0-9A-F]{2}$/);
     step('read the memory across 7FFF');
 
-    // and back to the Console tier, with the keyboard the machine's again
+    // the Close button turns the debugger off: the pane goes, the label returns, and the machine runs
+    await page.click('#close');
+    await until(() => window.rk86Test.status.tier === 'console' && window.rk86Test.status.state === 'running');
+    assert.ok(await page.isHidden('#pane'));
+    assert.equal(await page.textContent('#debug'), 'Debug');
+    step('closed the debugger');
+
+    // the Debug button opens it again, with the views empty until the step, and closes it
+    await page.click('#debug');
+    await until(() => window.rk86Test.status.tier === 'full' && window.rk86Test.status.state === 'paused');
+    assert.ok(await page.isVisible('#pane'));
+    await until(() => /^[0-9A-F]{4} {2}/.test(document.getElementById('trail').textContent));
     await page.click('#debug');
     await until(() => window.rk86Test.status.tier === 'console' && window.rk86Test.status.state === 'running');
     assert.ok(await page.isHidden('#pane'));
+    assert.equal(await page.textContent('#debug'), 'Debug');
     await page.evaluate(() => document.activeElement.blur());
     await page.selectOption('#speed', 'max');
     await prompt();

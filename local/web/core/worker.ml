@@ -18,13 +18,21 @@ end
 
 let status_ms = 250.
 let trail_lines = 16
-let event_lines = 32
 let font = "roms/sgr.bin"
 
-(* the CPU's own events, and those of the bus and the PPI, that the pane lists *)
-let listed : Events.t -> bool = function
-  | Cpu _ | Bus _ | Ppi _ | Action _ -> true
-  | Dma _ | Crtc _ | Fetch _ | Reset_release _ -> false
+(* The pane's event list keeps the newest few of each source, so that a busy one cannot push the others
+   out: the CPU's events and the bus's, the PPI's, the CRTC's frames and row fills, the DMA's handshake,
+   and the actions of the session. The scan of every character is not listed. *)
+let sources = [| ("CPU", 9); ("bus", 8); ("PPI", 4); ("CRTC", 4); ("DMA", 4); ("act", 3) |]
+
+let source : Events.t -> int option = function
+  | Cpu _ -> Some 0
+  | Bus _ -> Some 1
+  | Ppi _ -> Some 2
+  | Crtc (Frame _ | Fill _ | Underrun _) -> Some 3
+  | Dma _ -> Some 4
+  | Action _ -> Some 5
+  | Crtc (Scan _) | Fetch _ | Reset_release _ -> None
 
 let rec take n = function x :: rest when n > 0 -> x :: take (n - 1) rest | _ -> []
 
@@ -86,7 +94,7 @@ module Make (E : Rk86_session.Engine.S) (H : Host) = struct
     mutable mode : mode;
     mutable scheduled : bool;  (** A turn waits to run. *)
     mutable trail : string list;  (** Newest first. *)
-    mutable events : Events.t list;  (** Newest first. *)
+    events : Events.t list array;  (** Newest first, for each of the {!sources}. *)
     mutable keys : Web_keys.t;
     mutable status_due : float;
     mutable shown : Inject.policy;  (** of the last status *)
@@ -112,21 +120,37 @@ module Make (E : Rk86_session.Engine.S) (H : Host) = struct
     send
       (Status { cycle = Loop.cycle s.loop; rate; tier = Loop.tier s.loop; policy = s.shown; state })
 
+  (* the lines of the events kept, in the order of their clocks and labelled with their source *)
+  let listing s =
+    let labelled i e =
+      Option.map
+        (fun t -> (Events.cycle e, Printf.sprintf "%-4s %s" (fst sources.(i)) t))
+        (Events.to_text e)
+    in
+    let all =
+      List.concat
+        (List.init (Array.length sources) (fun i ->
+             List.filter_map (labelled i) (List.rev s.events.(i))))
+    in
+    List.map snd (List.stable_sort (fun (a, _) (b, _) -> Clock.compare a b) all)
+
   let debug_state s report =
     let snapshot = Decode.snapshot (Loop.decoder s.loop) in
-    let events = List.rev (List.filter_map Events.to_text (take event_lines s.events)) in
+    let events = listing s in
     send
       (Debug_state { snapshot; trail = List.rev s.trail; events; report; clock = Loop.cycle s.loop })
 
   (* what the pane lists of a round: its instructions and its events *)
   let remember s (batch : Loop.batch) =
-    let events = List.filter listed batch.events in
-    s.trail <- take trail_lines (List.rev_append (List.filter_map trail_line events) s.trail);
-    s.events <- take event_lines (List.rev_append events s.events)
+    s.trail <- take trail_lines (List.rev_append (List.filter_map trail_line batch.events) s.trail);
+    List.iter
+      (fun e -> Option.iter (fun i -> s.events.(i) <- e :: s.events.(i)) (source e))
+      batch.events;
+    Array.iteri (fun i l -> s.events.(i) <- take (snd sources.(i)) l) s.events
 
   let forget s =
     s.trail <- [];
-    s.events <- []
+    Array.fill s.events 0 (Array.length s.events) []
 
   let frames s =
     (match (Loop.take_fresh s.loop, Loop.frame_clock s.loop) with
@@ -168,9 +192,10 @@ module Make (E : Rk86_session.Engine.S) (H : Host) = struct
     anchor s;
     match goal with
     | Samples.Full ->
-        s.mode <- Held;
-        status s;
-        debug_state s None
+        (* the replay shows nothing to the pane: one instruction fills the registers, trail and events *)
+        Debug.start s.debug (Step (Instr, None));
+        s.mode <- Stepping;
+        status s
     | Console ->
         s.mode <- Live;
         status s
@@ -219,7 +244,7 @@ module Make (E : Rk86_session.Engine.S) (H : Host) = struct
       mode = Live;
       scheduled = false;
       trail = [];
-      events = [];
+      events = Array.make (Array.length sources) [];
       keys = Web_keys.empty;
       status_due = 0.;
       shown = Monitor;

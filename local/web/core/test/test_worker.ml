@@ -60,6 +60,28 @@ let report : Protocol.stop_report -> string = function
   | Paused -> "paused"
 
 let pc_of = ref None
+let last_debug = ref ([], [])
+
+(* the lines of the pane's last state: the address and the mnemonic of each instruction (a trail line is
+   the address, the bytes and the text, apart by two spaces), and how many events each source has *)
+let pane_lines () =
+  let trail, events = !last_debug in
+  let rec mnemonic gaps = function
+    | "" :: rest -> (
+        match (gaps, rest) with 1, t :: _ -> t | 1, [] -> "?" | _ -> mnemonic (gaps + 1) rest)
+    | _ :: rest -> mnemonic gaps rest
+    | [] -> "?"
+  in
+  List.iter
+    (fun l ->
+      Printf.printf "trail %s %s\n" (String.sub l 0 4) (mnemonic 0 (String.split_on_char ' ' l)))
+    trail;
+  let sources = List.map (fun l -> List.hd (String.split_on_char ' ' l)) events in
+  Printf.printf "events %s\n"
+    (String.concat ", "
+       (List.map
+          (fun s -> Printf.sprintf "%s %d" s (List.length (List.filter (( = ) s) sources)))
+          (List.sort_uniq compare sources)))
 
 let show : Protocol.from_worker -> unit = function
   | Ready { version; build; backend } -> Printf.printf "ready %s %s %s\n" version build backend
@@ -91,7 +113,8 @@ let show : Protocol.from_worker -> unit = function
       in
       Printf.printf "debug %s: %s; %d in the trail, %d events; %s\n" (Clock.to_string clock) snap
         (List.length trail) (List.length events)
-        (match r with Some r -> report r | None -> "no report")
+        (match r with Some r -> report r | None -> "no report");
+      last_debug := (trail, events)
   | Mem_data { addr; view; bytes; tags } ->
       let cell i =
         match Bytes.get tags i with
@@ -245,6 +268,7 @@ let%expect_test "the debugger" =
   send w (Set_policy Game);
   send w (Blur { id = 1 });
   settle ();
+  pane_lines ();
   [%expect
     {|
     ready rk86-web/1 0123abc test
@@ -253,8 +277,11 @@ let%expect_test "the debugger" =
     mem 7FFF physical: 00 --
     status 160000 switching 0.00 console
     ack 1 queued
-    status 160000 paused full
-    debug 160000: pc FAE1 raw FAE2 epoch 0 at 159978; 0 in the trail, 0 events; no report
+    status 160000 stepping full
+    status 160042 paused full
+    debug 160042: pc FAE2 raw FAE3 epoch 0 at 160041; 1 in the trail, 5 events; target fetch
+    trail FAE1 mov
+    events CPU 3, bus 2
     |}];
   send w (Mem { addr = 0x7fff; len = 2; view = Physical });
   send w (Mem { addr = 0x7fff; len = 2; view = Cpu });
@@ -270,15 +297,15 @@ let%expect_test "the debugger" =
     mem 7FFF physical: 00 --
     mem 7FFF cpu: 00 IO
     mem F800 physical: -- --
-    status 160000 stepping full
-    status 160042 paused full
-    debug 160042: pc FAE2 raw FAE3 epoch 0 at 160041; 1 in the trail, 5 events; target fetch
     status 160042 stepping full
-    status 160051 paused full
-    debug 160051: pc FAE2 raw FAE3 epoch 0 at 160041; 1 in the trail, 5 events; target tick
-    status 160051 stepping full
-    status 160151 paused full
-    debug 160151: pc FAE4 raw FAE5 epoch 0 at 160104; 2 in the trail, 12 events; exhausted 100
+    status 160105 paused full
+    debug 160105: pc FAE4 raw FAE5 epoch 0 at 160104; 2 in the trail, 10 events; target fetch
+    status 160105 stepping full
+    status 160114 paused full
+    debug 160114: pc FAE4 raw FAE5 epoch 0 at 160104; 2 in the trail, 10 events; target tick
+    status 160114 stepping full
+    status 160214 paused full
+    debug 160214: pc FAE1 raw FAE2 epoch 0 at 160194; 3 in the trail, 12 events; exhausted 100
     |}];
   send w (Step { kind = Instr; budget = None });
   settle ();
@@ -294,18 +321,45 @@ let%expect_test "the debugger" =
   settle ();
   [%expect
     {|
-    status 160151 stepping full
-    status 160195 paused full
-    debug 160195: pc FAE1 raw FAE2 epoch 0 at 160194; 3 in the trail, 17 events; target fetch
-    status 160195 running full
-    status 160411 paused full
-    debug 160411: pc FAE1 raw FAE2 epoch 0 at 160410; 6 in the trail, 23 events; interrupted run by break
-    status 160411 running full
-    status 160461 paused full
-    debug 160461: pc FAE1 raw FAE2 epoch 0 at 160410; 6 in the trail, 22 events; exhausted 50
-    status 160461 running full
-    status 160461 paused full
-    debug 160461: pc FAE1 raw FAE2 epoch 0 at 160410; 6 in the trail, 22 events; paused
+    status 160214 stepping full
+    status 160258 paused full
+    debug 160258: pc FAE2 raw FAE3 epoch 0 at 160257; 4 in the trail, 14 events; target fetch
+    status 160258 running full
+    status 160474 paused full
+    debug 160474: pc FAE2 raw FAE3 epoch 0 at 160473; 7 in the trail, 14 events; interrupted run by break
+    status 160474 running full
+    status 160524 paused full
+    debug 160524: pc FAE2 raw FAE3 epoch 0 at 160473; 7 in the trail, 13 events; exhausted 50
+    status 160524 running full
+    status 160524 paused full
+    debug 160524: pc FAE2 raw FAE3 epoch 0 at 160473; 7 in the trail, 13 events; paused
+    |}];
+  (* a longer run: the CRTC and the DMA do not push the CPU and the bus out of the 32 lines *)
+  send w (Run { budget = Some 400_000 });
+  settle ();
+  pane_lines ();
+  [%expect
+    {|
+    status 160524 running full
+    status 560524 paused full
+    debug 560524: pc FDAE raw FDAF epoch 0 at 560388; 16 in the trail, 26 events; exhausted 400000
+    trail FDAC dcx
+    trail FDAD mov
+    trail FDAE ora
+    trail FDAF jnz
+    trail FDA9 xra
+    trail FDAA mov
+    trail FDAB dcx
+    trail FDAC dcx
+    trail FDAD mov
+    trail FDAE ora
+    trail FDAF jnz
+    trail FDA9 xra
+    trail FDAA mov
+    trail FDAB dcx
+    trail FDAC dcx
+    trail FDAD mov
+    events CPU 6, CRTC 4, DMA 4, PPI 4, bus 8
     |}];
   send w (Debug false);
   send w (Run { budget = None });
@@ -313,10 +367,12 @@ let%expect_test "the debugger" =
   detailed := false;
   [%expect
     {|
-    status 160461 switching 0.00 full
+    status 560524 switching 0.00 full
     error the tier is being switched
-    status 160461 switching 1.00 full
-    status 160461 running console
+    status 560524 switching 0.29 full
+    status 560524 switching 0.57 full
+    status 560524 switching 0.86 full
+    status 560524 running console
     |}]
 
 (* an engine that cannot tell whether the ROM shadows the low window, with RAM of zeros *)

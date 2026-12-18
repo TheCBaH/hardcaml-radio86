@@ -100,7 +100,7 @@ const browser = await chromium.launch();
 const problems = [];
 
 async function open(name) {
-    const page = await browser.newPage({ acceptDownloads: true });
+    const page = await browser.newPage({ acceptDownloads: true, viewport: { width: 1600, height: 900 } });
     page.on('pageerror', (e) => problems.push(String(e)));
     page.on('console', (m) => m.type() === 'error' && problems.push(m.text()));
     page.on('response', (r) => r.status() >= 400 && problems.push(`${r.status()} ${r.url()}`));
@@ -168,6 +168,15 @@ async function run() {
     assert.match(events, /^bus +@\d+/m);
     assert.doesNotMatch(events, /step or run/);
     step('switched to the Full tier');
+
+    // the pane is beside the screen, and both are on the page at once
+    const canvas = await page.locator('#screen').boundingBox();
+    const pane = await page.locator('#pane').boundingBox();
+    assert.equal(canvas.width, 936);
+    assert.ok(pane.x >= canvas.x + canvas.width, 'the pane is to the right of the screen');
+    assert.ok(pane.x + pane.width <= 1600 && pane.y >= 0 && pane.y + pane.height <= 900, 'the pane is in the viewport');
+    assert.ok(canvas.x >= 0 && canvas.y >= 0 && canvas.y + canvas.height <= 900, 'the screen is in the viewport');
+    step('laid out the pane beside the screen');
 
     const lines = () => page.evaluate(() => document.getElementById('trail').textContent.split('\n').length);
     const before = await lines();

@@ -9,36 +9,39 @@
   </head>
   <body>
     <main>
-      <canvas id="screen" width="936" height="600" aria-label="Radio-86RK screen"></canvas>
-      <div id="controls">
-        <label
-          >Tape
-          <select id="tape">
-            <option value="">choose</option>
-            <option>TETRIS1</option>
-            <option>XONIX</option>
-          </select></label
-        >
-        <button id="reset" type="button">Reset</button>
-        <button id="export" type="button">Export</button>
-        <button id="debug" type="button" aria-controls="pane" aria-expanded="false">Debug</button>
-        <label
-          >Keys
-          <select id="policy">
-            <option value="monitor">monitor</option>
-            <option value="game">game</option>
-          </select></label
-        >
-        <label
-          >Speed
-          <select id="speed">
-            <option value="100">100%</option>
-            <option value="max">max</option>
-          </select></label
-        >
+      <div id="stage">
+        <canvas id="screen" width="936" height="600" aria-label="Radio-86RK screen"></canvas>
+        <div id="controls">
+          <label
+            >Tape
+            <select id="tape">
+              <option value="">choose</option>
+              <option>TETRIS1</option>
+              <option>XONIX</option>
+            </select></label
+          >
+          <button id="reset" type="button">Reset</button>
+          <button id="export" type="button">Export</button>
+          <button id="debug" type="button" aria-controls="pane" aria-expanded="false">Debug</button>
+          <label
+            >Keys
+            <select id="policy">
+              <option value="monitor">monitor</option>
+              <option value="game">game</option>
+            </select></label
+          >
+          <label
+            >Speed
+            <select id="speed">
+              <option value="100">100%</option>
+              <option value="max">max</option>
+            </select></label
+          >
+        </div>
+        <div id="status" role="status">starting</div>
+        <div id="note"></div>
+        <a href="about.html">About these files</a>
       </div>
-      <div id="status" role="status">starting</div>
-      <div id="note"></div>
       <section id="pane" hidden aria-label="Debugger">
         <header>
           <h2>Debugger</h2>
@@ -87,7 +90,6 @@
           <div id="mem" role="region" aria-label="Memory"></div>
         </div>
       </section>
-      <a href="about.html">About these files</a>
     </main>
     <script type="module" src="main.mjs"></script>
   </body>

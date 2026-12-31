@@ -1,6 +1,6 @@
 (** The sample stream of an RK86 producer (an engine, not a waveform): the master clocks where
     something the observer needs happens, the values of the tier's roles there, and the actions of
-    the session, in batches. Format [rk86-samples/1].
+    the session, in batches. Format [rk86-samples/2].
 
     A stream is a header, then batches. A batch covers the clocks [start] to [end_ - 1] ([end_] is
     exclusive, the first clock not yet run) and holds the records and markers in cycle order; a
@@ -8,7 +8,7 @@
     canonical encoding gives the same bytes for the same entries and splits. *)
 
 val format : string
-(** ["rk86-samples/1"] *)
+(** ["rk86-samples/2"] *)
 
 type tier =
   | Full  (** Every role: the CPU pipeline runs. *)
@@ -25,7 +25,7 @@ val roles : tier -> (string * int) list
 
 val header : tier:tier -> watch:int list -> header
 
-type tag = Scan | Frame | Underrun | Fill | Ppi | Reset | Fetch
+type tag = Scan | Frame | Underrun | Fill | Ppi | Reset | Fetch | Unsupported
 
 val tags : tag list -> int
 (** The bit set of [tags]. *)

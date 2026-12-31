@@ -63,5 +63,7 @@ type 'a t = {
   fill_row : 'a; [@bits 7]
   frame : 'a;  (** one master clock: a field ends *)
   underrun : 'a;  (** one master clock: the row of the fill begins without its data *)
+  unsupported : 'a; [@bits 4]
+      (** strobes of accesses that are not modelled: bus, CRTC, PPI, DMA from bit 0 *)
 }
 [@@deriving hardcaml]

@@ -49,6 +49,7 @@ module Make (E : Rk86_session.Engine.S) = struct
     mutable lines : Session.line list;  (** newest first *)
     mutable notes : Inject.note list;  (** newest first *)
     mutable untaken : Inject.note list;  (** newest first *)
+    mutable unmodelled : int;  (** the devices noted since the last RESET *)
     mutable cells : (Clock.t * Cells.t) option;  (** with the end clock of its field *)
     mutable fresh : bool;
     mutable frames : int;
@@ -92,6 +93,7 @@ module Make (E : Rk86_session.Engine.S) = struct
       lines = [];
       notes = [];
       untaken = [];
+      unmodelled = 0;
       cells = None;
       fresh = false;
       frames = 0;
@@ -121,6 +123,27 @@ module Make (E : Rk86_session.Engine.S) = struct
     t.lines <- { Session.cycle = now; action } :: t.lines;
     E.apply t.e action
 
+  let add_notes t notes =
+    t.notes <- List.rev_append notes t.notes;
+    t.untaken <- List.rev_append notes t.untaken
+
+  (* one note for each device, however often its strobe comes *)
+  let note_unmodelled t events =
+    List.iter
+      (function
+        | Events.Reset_release _ -> t.unmodelled <- 0
+        | Events.Unsupported { cycle; devices } ->
+            let fresh = devices land lnot t.unmodelled in
+            if fresh <> 0 then begin
+              t.unmodelled <- t.unmodelled lor fresh;
+              add_notes t
+                (List.map
+                   (fun d -> { Inject.cycle; what = Unmodelled d })
+                   (Events.device_names fresh))
+            end
+        | _ -> ())
+      events
+
   (* the boundary at [now]: scripted items and requests that are due, with the batch's events *)
   let deliver t ~now ~final ~events ~polled =
     let due, later = List.partition (fun (c, _) -> Clock.O.(c <= now)) t.scripted in
@@ -138,8 +161,7 @@ module Make (E : Rk86_session.Engine.S) = struct
       due;
     let inj, o = Inject.step ~final t.inj ~now ~events ~requests:(if final then [] else requests) in
     t.inj <- inj;
-    t.notes <- List.rev_append o.notes t.notes;
-    t.untaken <- List.rev_append o.notes t.untaken;
+    add_notes t o.notes;
     List.iter (apply t ~now) o.actions
 
   let bound t ~stop_at =
@@ -207,6 +229,7 @@ module Make (E : Rk86_session.Engine.S) = struct
       let end_ = cycle t in
       let clocks = Clock.diff end_ now in
       take_records t out.records;
+      note_unmodelled t out.events;
       adapt t ~clocks ~ms;
       let final = Option.fold stop_at ~none:false ~some:(Clock.equal end_) in
       let polled = if final then [] else poll t in

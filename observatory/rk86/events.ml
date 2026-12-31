@@ -103,6 +103,11 @@ let to_json = function
            (J.Obj [ ("ev", J.Str "fetch"); ("cycle", clock f.cycle); ("addr", hex 4 (Some f.addr)) ]))
   | Reset_release r ->
       Some (J.to_string (J.Obj [ ("ev", J.Str "reset_release"); ("cycle", clock r.cycle) ]))
+  | Unsupported u ->
+      let devices = J.List (List.map (fun d -> J.Str d) (device_names u.devices)) in
+      Some
+        (J.to_string
+           (J.Obj [ ("ev", J.Str "unsupported"); ("cycle", clock u.cycle); ("devices", devices) ]))
   | Action _ -> None
   | Cpu { first; cycle; ev } ->
       let at =

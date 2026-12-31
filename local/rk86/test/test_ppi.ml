@@ -151,7 +151,7 @@ let program =
 let%expect_test "ppi_on_the_top" =
   let flagged = ref 0 in
   let t = Rk86.Sim.create ~rom:program () in
-  Rig.ticks t 120 ~each:(fun t -> if get t.o.unsupported = 1 then incr flagged);
+  Rig.ticks t 120 ~each:(fun t -> if get t.o.unsupported <> 0 then incr flagged);
   Printf.printf "pins at the end %02x %02x %02x, flagged %d\n" (get t.o.obs_ppi_pa)
     (get t.o.obs_ppi_pb) (get t.o.obs_ppi_pc) !flagged;
   let capture = Rig.captured ~rom:program (fun t -> Rig.ticks t 120) in
@@ -168,4 +168,20 @@ let%expect_test "ppi_on_the_top" =
     @569 ppi r b d=ff pa=fe pb=ff pc=f0
     @758 ppi w control d=07 pa=fe pb=ff pc=f0
     @866 ppi r c d=f8 pa=fe pb=ff pc=f8
+    |}]
+
+(* mvi a,a4; sta 8003: group B in mode 1. lda a000: the ROM disk. hlt *)
+let unmodelled = Rig.rom "\xc3\x03\xf8\x3e\xa4\x32\x03\x80\x3a\x00\xa0\x76"
+
+let%expect_test "unsupported_in_the_capture" =
+  let capture = Rig.captured ~rom:unmodelled (fun t -> Rig.ticks t 80) in
+  List.iter
+    (fun e ->
+      match Rk86_observe.Events.to_text e with
+      | Some text when List.mem "unsupported" (String.split_on_char ' ' text) -> print_endline text
+      | _ -> ())
+    capture.events;
+  [%expect {|
+    @281 unsupported ppi
+    @389 unsupported bus
     |}]

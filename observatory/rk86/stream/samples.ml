@@ -1,6 +1,6 @@
 module Clock = Rk86_clock
 
-let format = "rk86-samples/1"
+let format = "rk86-samples/2"
 
 type tier = Full | Console
 type header = { tier : tier; roles : (string * int) list; watch : int list }
@@ -66,6 +66,7 @@ let all_roles =
     ("fill_row", 7);
     ("frame", 1);
     ("underrun", 1);
+    ("unsupported", 4);
   ]
 
 (* what the CRTC, PPI 1 and RESET need: the rest of the machine's state is not sent *)
@@ -96,6 +97,7 @@ let console_roles =
     "fill_row";
     "frame";
     "underrun";
+    "unsupported";
   ]
 
 let roles = function
@@ -104,7 +106,7 @@ let roles = function
 
 let header ~tier ~watch = { tier; roles = roles tier; watch }
 
-type tag = Scan | Frame | Underrun | Fill | Ppi | Reset | Fetch
+type tag = Scan | Frame | Underrun | Fill | Ppi | Reset | Fetch | Unsupported
 
 let bit : tag -> int = function
   | Scan -> 1
@@ -114,6 +116,7 @@ let bit : tag -> int = function
   | Ppi -> 16
   | Reset -> 32
   | Fetch -> 64
+  | Unsupported -> 128
 
 let tags l = List.fold_left (fun s t -> s lor bit t) 0 l
 let has set t = set land bit t <> 0
@@ -378,8 +381,16 @@ module Reader = struct
     let c = { s; pos } in
     try
       let id = format ^ "\n" in
-      if pos + String.length id > String.length s || String.sub s pos (String.length id) <> id then
-        bad "not a %s stream" format;
+      if pos + String.length id > String.length s || String.sub s pos (String.length id) <> id then begin
+        (* another version of this format is named as such *)
+        let family = String.sub format 0 (String.index format '/' + 1) in
+        match String.index_from_opt s (min pos (String.length s)) '\n' with
+        | Some stop
+          when stop - pos > String.length family && String.sub s pos (String.length family) = family
+          ->
+            bad "a %s stream: this build reads %s only" (String.sub s pos (stop - pos)) format
+        | _ -> bad "not a %s stream" format
+      end;
       c.pos <- pos + String.length id;
       let tier = match byte c with 0 -> Full | 1 -> Console | n -> bad "unknown tier %d" n in
       let roles =

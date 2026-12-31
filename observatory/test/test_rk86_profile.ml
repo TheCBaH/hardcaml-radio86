@@ -14,7 +14,8 @@ let commits (r : Observe.capture) =
   List.filter_map
     (function
       | Events.Bus o -> Some o
-      | Cpu _ | Ppi _ | Dma _ | Crtc _ | Fetch _ | Reset_release _ | Action _ -> None)
+      | Cpu _ | Ppi _ | Dma _ | Crtc _ | Fetch _ | Reset_release _ | Unsupported _ | Action _ ->
+          None)
     r.events
 
 let fold ?baseline outs =
@@ -74,7 +75,7 @@ let%expect_test "reset_between_ticks" =
       match e with
       | Events.Bus _ -> print e
       | Cpu { ev = I8080_trace.Events.Bus (Reset _ | Abandoned _); _ } -> print e
-      | Cpu _ | Ppi _ | Dma _ | Crtc _ | Fetch _ | Reset_release _ | Action _ -> ())
+      | Cpu _ | Ppi _ | Dma _ | Crtc _ | Fetch _ | Reset_release _ | Unsupported _ | Action _ -> ())
     r.events;
   let m = fold ~baseline:(String.make 0x4000 '\000') (commits r) in
   Printf.printf "image: 2000=%s 2001=%s\n" (byte m 0x2000) (byte m 0x2001);
@@ -224,6 +225,22 @@ let%expect_test "crtc_events" =
     {"ev":"scan","cycle":9,"field":2,"row":29,"line":9,"column":77,"char":"0x41","attr":"0x21","vsp":false,"lten":true,"rvv":true,"hlgt":false,"cursor":true}
     {"ev":"frame","cycle":15,"field":2}
     {"ev":"underrun","cycle":15,"buf":1,"field":3,"row":0}
+    |}]
+
+let%expect_test "unsupported_events" =
+  let rows = F.reset @ F.at 1 (fun r -> { r with F.unsupported = 0b0101 }) (F.tstate F.idle) in
+  let r = observe (F.vcd rows) in
+  List.iter
+    (function
+      | Events.Unsupported _ as e ->
+          print e;
+          Option.iter print_endline (Events.to_json e)
+      | _ -> ())
+    r.events;
+  [%expect
+    {|
+    @5 unsupported bus,ppi
+    {"ev":"unsupported","cycle":5,"devices":["bus","ppi"]}
     |}]
 
 let%expect_test "pending_at_end" =

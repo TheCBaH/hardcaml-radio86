@@ -99,7 +99,8 @@ module Make (E : Rk86_session.Engine.S) : sig
   (** The complete frames so far. *)
 
   val notes : t -> Inject.note list
-  (** In order. *)
+  (** In order. Besides the injector's, one {!Inject.Unmodelled} for each device since the last
+      RESET or Load whose unmodelled features the program used. *)
 
   val take_notes : t -> Inject.note list
   (** The notes since the last call, in order. *)

@@ -143,6 +143,14 @@ let screens (module E : Rk86_engine.Engine.S) ~image ~keys =
   let last = ref None in
   let take (o : Decode.out) =
     List.iter
+      (function
+        | Events.Unsupported { cycle; devices } ->
+            fail "unmodelled %s used at clock %s"
+              (String.concat "," (Events.device_names devices))
+              (Rk86_clock.to_string cycle)
+        | _ -> ())
+      o.events;
+    List.iter
       (function Rk86_observe.Analysis.Field f when f.complete -> last := Some f | _ -> ())
       o.records
   in

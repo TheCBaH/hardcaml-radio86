@@ -39,6 +39,7 @@ type row = {
   ppi : ppi;
   dma : dma;
   crtc : crtc;
+  unsupported : int;
 }
 
 let period = 4
@@ -77,6 +78,7 @@ let idle =
         frame = false;
         underrun = false;
       };
+    unsupported = 0;
   }
 
 let tstate row = List.init period (fun k -> { row with tick = k = period - 1 })
@@ -167,6 +169,7 @@ module O = struct
     obs_fill_row : 'a; [@bits 7]
     obs_frame : 'a;
     obs_underrun : 'a;
+    unsupported : 'a; [@bits 4]
   }
   [@@deriving hardcaml]
 end
@@ -248,6 +251,7 @@ let create rows (i : _ I.t) =
     obs_fill_row = column 7 (fun r -> r.crtc.fill_row);
     obs_frame = bit (fun r -> r.crtc.frame);
     obs_underrun = bit (fun r -> r.crtc.underrun);
+    unsupported = column 4 (fun r -> r.unsupported);
   }
 
 module Sim = Cyclesim.With_interface (I) (O)

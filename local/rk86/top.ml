@@ -105,7 +105,7 @@ module O = struct
     obs_frame : 'a;
     obs_underrun : 'a;
     commit : 'a Bus.Commit.t;
-    unsupported : 'a;
+    unsupported : 'a; [@bits 4]  (** strobes: bus, CRTC, PPI, DMA from bit 0 *)
   }
   [@@deriving hardcaml]
 end
@@ -257,7 +257,7 @@ let create ?(rom = Roms.monitor) ?loader ?rom_loader ?bench ?frame_interrupt (i 
     obs_frame = crtc.frame;
     obs_underrun = crtc.underrun;
     commit = bus.commit;
-    unsupported = bus.unsupported |: crtc.unsupported |: ppi.unsupported |: dma.unsupported;
+    unsupported = concat_lsb [ bus.unsupported; crtc.unsupported; ppi.unsupported; dma.unsupported ];
   }
 
 let create_simulation ?rom ?frame_interrupt (i : t Simulation.t) =

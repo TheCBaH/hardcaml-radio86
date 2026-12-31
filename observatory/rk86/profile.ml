@@ -75,6 +75,7 @@ let[@warning "+9"] cpu_manifest b =
     fill_row = _;
     frame = _;
     underrun = _;
+    unsupported = _;
   } =
     b.paths
   in

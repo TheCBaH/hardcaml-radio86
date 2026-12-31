@@ -178,15 +178,19 @@ let%expect_test "header_mismatch" =
   let text = S.Writer.header (S.Writer.create h) in
   (match S.Reader.header ("x" ^ text) with Ok _ -> () | Error e -> print_endline e);
   (match S.Reader.header (String.sub text 0 20) with Ok _ -> () | Error e -> print_endline e);
+  (match S.Reader.header "rk86-samples/1\n\001" with
+  | Ok _ -> print_endline "accepted"
+  | Error e -> print_endline e);
   [%expect
     {|
     accepted
     role scan_row: width 8, expected 7
     role frame: missing
     role tick: not a role of the tier
-    role underrun: out of order, expected tick
-    not a rk86-samples/1 stream
+    role unsupported: out of order, expected tick
+    not a rk86-samples/2 stream
     truncated at byte 18
+    a rk86-samples/1 stream: this build reads rk86-samples/2 only
     |}]
 
 let%expect_test "empty_batch" =
@@ -216,7 +220,7 @@ let%expect_test "empty_batch" =
     {|
     0 events, batch is 3 bytes
     0 events, batch is 3 bytes
-    1 events, batch is 34 bytes
+    1 events, batch is 35 bytes
     0 events, batch is 5 bytes
     @399 end tstates=0 first_t1=none
     the batch begins at clock 0, expected 400

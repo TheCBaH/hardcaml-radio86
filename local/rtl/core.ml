@@ -126,8 +126,8 @@ let create (i : _ I.t) =
       (mux2 (v from_halt) (c 0x2b) (c 0x23))
       (mux2 (v iack &: (rom_status ==:. 0x82) &: (src ==:. 0)) (c 0x03) rom_status)
   in
-  (* the opcode's operand fields; [&:], [|:] and [==:] share one precedence level, so every mix is
-     bracketed *)
+  (* the opcode's operand fields. [&:], [|:], [==:] and the aliases [&&:], [||:] below share one
+     precedence level and associate to the left, so every mix of and and or is bracketed *)
   let r3 = irv.:[2, 0] and d3 = irv.:[5, 3] and rp = irv.:[5, 4] in
   let odd_d = d3.:[0, 0] in
   let ( &&: ) = ( &: ) and ( ||: ) = ( |: ) in

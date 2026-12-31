@@ -50,6 +50,7 @@ type t =
   | Crtc of crtc
   | Fetch of { cycle : Clock.t; addr : int }
   | Reset_release of { cycle : Clock.t }
+  | Unsupported of { cycle : Clock.t; devices : int }
   | Action of { cycle : Clock.t; marker : Samples.marker }
 
 let crtc_cycle = function Scan s -> s.cycle | Fill f | Underrun f -> f.cycle | Frame f -> f.cycle
@@ -62,7 +63,11 @@ let cycle = function
   | Crtc c -> crtc_cycle c
   | Fetch f -> f.cycle
   | Reset_release r -> r.cycle
+  | Unsupported u -> u.cycle
   | Action a -> a.cycle
+
+let device_names devices =
+  List.filteri (fun k _ -> devices land (1 lsl k) <> 0) [ "bus"; "crtc"; "ppi"; "dma" ]
 
 let port_name = function 0 -> "a" | 1 -> "b" | 2 -> "c" | _ -> "control"
 let hexs w = function None -> "~" | Some v -> Printf.sprintf "%0*x" w v
@@ -125,6 +130,10 @@ let to_text = function
   | Crtc c -> Some (Printf.sprintf "%s %s" (at (crtc_cycle c)) (crtc_text c))
   | Fetch f -> Some (Printf.sprintf "%s fetch %04x" (at f.cycle) f.addr)
   | Reset_release r -> Some (at r.cycle ^ " reset-release")
+  | Unsupported u ->
+      Some
+        (Printf.sprintf "%s unsupported %s" (at u.cycle)
+           (String.concat "," (device_names u.devices)))
   | Action a -> Some (Printf.sprintf "%s action %s" (at a.cycle) (action_text a.marker))
   | Cpu { first; cycle; ev } ->
       Option.map

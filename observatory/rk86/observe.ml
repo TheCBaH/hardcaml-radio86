@@ -54,6 +54,7 @@ let master_signals (b : Profile.binding) tr net clk =
       ("hrq", p.hrq, w.hrq);
       ("dack", p.dack, w.dack);
       ("tc", p.tc, w.tc);
+      ("unsupported", p.unsupported, w.unsupported);
     ]
   in
   Sig.map
@@ -72,6 +73,7 @@ let master_signals (b : Profile.binding) tr net clk =
           hrq;
           dack;
           tc;
+          unsupported;
         ] ->
           {
             commit = bool commit;
@@ -87,6 +89,7 @@ let master_signals (b : Profile.binding) tr net clk =
             hrq = bool hrq;
             dack;
             tc = bool tc;
+            unsupported;
           }
       | _ -> assert false)
     (values tr net clk ~model:"rk86" roles)

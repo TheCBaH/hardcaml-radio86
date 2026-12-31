@@ -80,6 +80,9 @@ type what =
   | Stalled of { key : string }  (** A drain with no watched fetch. *)
   | Refused of string
   | Game_keys  (** A launch's last key was taken: the program has the keys now. *)
+  | Unmodelled of string
+      (** The program used something of a device, one of {!Rk86_stream.Events.device_names}, that
+          is not modelled. The loop gives it, not {!step}. *)
 
 type note = { cycle : Rk86_clock.t; what : what }
 

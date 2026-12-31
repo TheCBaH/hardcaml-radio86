@@ -37,6 +37,8 @@ module Native = struct
     String.iteri (CArray.set a) s;
     a
 
+  let tier_code : Rk86_observe.Samples.tier -> int = function Full -> 0 | Console -> 1
+
   let create ~tier ~keep ~watch ~image =
     let lib = lib () in
     let kept = array int keep
@@ -52,13 +54,14 @@ module Native = struct
           (CArray.start monitor, if zero_font then none else CArray.start font)
     in
     let h =
-      lib.create
-        (match tier with Rk86_observe.Samples.Full -> 0 | Console -> 1)
-        (CArray.start kept) (List.length keep) (CArray.start watched) (List.length watch)
-        (CArray.start image) monitor font
+      lib.create (tier_code tier) (CArray.start kept) (List.length keep) (CArray.start watched)
+        (List.length watch) (CArray.start image) monitor font
     in
     if is_null h then failwith "the engine refused the ROMs";
     h
+
+  let set_tier h ~tier ~keep =
+    (lib ()).set_tier h (tier_code tier) (CArray.start (array int keep)) (List.length keep)
 
   let stage h ~image ~sha256 = (lib ()).stage h (CArray.start (bytes image)) sha256
   let action h ~cycle ~kind ~a ~b = (lib ()).action h (Clock.to_int64 cycle) kind a b

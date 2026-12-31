@@ -22,6 +22,12 @@ val rebase : t -> ram:string -> t
     RAM under RESET, outside the observed bus. The raster, the DMA feed, the keyboard and the bus
     owner carry on, and so does the session clock. *)
 
+val retier : t -> ram:string -> t
+(** [t] going on after a change of tier, which leaves a gap in what was observed: the raster and
+    the keyboard carry on, the video RAM and monitor models start from [ram], the RAM as it is now,
+    and the DMA feed and bus owner are new, so no {!Field_check} is given for a field whose fill
+    began before. *)
+
 val finish : t -> t * record list
 val vram : t -> Vram.t
 val monitor : t -> Monitor.t

@@ -25,6 +25,8 @@ module Abi : sig
         (** Tier, kept roles, watched fetches, the RAM image, then the monitor and the font of a
             loadable build, which the constant one ignores. A loadable one gives a null pointer for
             a monitor or a font it does not accept. *)
+    set_tier : unit ptr -> int -> int ptr -> int -> int;
+        (** Tier and kept roles; -1 for a bad tier or role. *)
     stage : unit ptr -> char ptr -> string -> int;
     action : unit ptr -> int64 -> int -> int64 -> int64 -> int;
     run : unit ptr -> int64 -> int -> int64;

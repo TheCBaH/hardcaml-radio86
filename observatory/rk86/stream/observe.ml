@@ -70,7 +70,7 @@ type state = {
   ticks : Ticks.t;
   reset_seen : bool;  (** since the last T-state *)
   in_reset : bool;  (** as of the last clock *)
-  handshake : Events.dma;  (** as of its last change *)
+  handshake : Events.dma option;  (** as of its last change; none until the next clock says *)
   target : Events.fill;  (** of the CRTC's fill, as of its last change *)
   last : Clock.t;
   snapshot : snapshot option;
@@ -210,8 +210,8 @@ let step_with ~watching ~fetched ~cycle ~tick ~time st ((f : Frame.t), (m : mast
       }
   in
   let now = { Events.cycle; drq = v.drq; hrq = m.hrq; hlda = f.hlda; dack = m.dack; tc = m.tc } in
-  let changed = not (same_dma now st.handshake) in
-  let handshake = if changed then now else st.handshake in
+  let changed = match st.handshake with Some h -> not (same_dma now h) | None -> false in
+  let handshake = if changed || st.handshake = None then Some now else st.handshake in
   let target, crtc = crtc_events ~cycle ~last:st.target v in
   let bouts =
     List.map
@@ -287,7 +287,7 @@ let init snapshot =
     ticks = Ticks.empty;
     reset_seen = false;
     in_reset = false;
-    handshake = released;
+    handshake = Some released;
     target = no_fill;
     last = Clock.zero;
     snapshot = None;
@@ -431,6 +431,7 @@ let of_record (h : Samples.header) =
     (f, m, v, tick r <> 0)
 
 type decoder = {
+  rule : I8080_core.Snapshot.t;
   header : Samples.header;
   decode : Samples.record -> Frame.t * master * video * bool;
   on_frame : cycle:Clock.t -> Frame.t -> unit;
@@ -439,7 +440,33 @@ type decoder = {
 }
 
 let of_samples ?(on_frame = fun ~cycle:_ _ -> ()) ~snapshot header =
-  { header; decode = of_record header; on_frame; state = init snapshot; next = Clock.zero }
+  {
+    rule = snapshot;
+    header;
+    decode = of_record header;
+    on_frame;
+    state = init snapshot;
+    next = Clock.zero;
+  }
+
+let retier d (header : Samples.header) =
+  let st = d.state in
+  let fresh = init d.rule in
+  let state =
+    if Clock.equal d.next Clock.zero then fresh
+    else
+      {
+        fresh with
+        commits = Commits.resume st.commits;
+        cpu = Pipeline.init ~epoch:(Commits.epoch st.commits) ~in_reset:st.in_reset d.rule;
+        in_reset = st.in_reset;
+        (* the console tier sends no handshake: its values there are an idle machine's *)
+        handshake = (match header.tier with Full -> None | Console -> Some released);
+        target = st.target;
+        last = st.last;
+      }
+  in
+  { d with header; decode = of_record header; state }
 
 let events outs d =
   List.filter_map

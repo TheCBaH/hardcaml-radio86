@@ -11,7 +11,6 @@ import {
     parseAddress,
     registers,
     reportText,
-    stateText,
     stopNames,
 } from '../app/pane.mjs';
 
@@ -78,10 +77,7 @@ test('memory: bytes, I/O and what cannot be read', () => {
     ]);
 });
 
-test('the state line and addresses', () => {
-    assert.equal(stateText({ state: 'switching', progress: 0.256 }), 'switching tier 26%');
-    assert.equal(stateText({ state: 'paused' }), 'paused');
-    assert.equal(stateText({ state: 'failed' }), 'failed');
+test('addresses', () => {
     assert.equal(parseAddress(' 7fff '), 0x7fff);
     assert.equal(parseAddress('0xF800'), 0xf800);
     assert.equal(parseAddress('10000'), null);
@@ -89,10 +85,8 @@ test('the state line and addresses', () => {
     assert.equal(parseAddress('xyz'), null);
 });
 
-test('the Debug button follows the tier and a switch', () => {
+test('the Debug button follows the tier', () => {
     assert.deepEqual(debugButton({ tier: 'console', state: 'running' }), { label: 'Debug', open: false });
-    assert.deepEqual(debugButton({ tier: 'console', state: 'switching' }), { label: 'Cancel', open: true });
-    assert.deepEqual(debugButton({ tier: 'full', state: 'switching' }), { label: 'Cancel', open: true });
     for (const state of ['paused', 'running', 'stepping']) {
         assert.deepEqual(debugButton({ tier: 'full', state }), { label: 'Close debugger', open: true });
     }

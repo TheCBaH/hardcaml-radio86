@@ -119,6 +119,14 @@ const operations = {
         const bytes = header(tier, keep, watch);
         return [`create ${sha256(bytes)} ${readCString(M._rk86_roles())}`, bytes];
     },
+    tier(tier, keepWord) {
+        const h = live();
+        const keep = list(keepWord);
+        const rc = withMemory([words(Int32Array, keep)], (k) =>
+            M._rk86_set_tier(h, tier === 'full' ? 0 : 1, k, keep.length),
+        );
+        return [`tier ${rc}`];
+    },
     stage(digest, file) {
         const h = live();
         const index = withMemory([image(file), cString(digest)], (i, d) => M._rk86_stage(h, i, d));

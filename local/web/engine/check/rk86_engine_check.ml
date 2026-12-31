@@ -10,8 +10,12 @@ module type Env = sig
   (** The memory this engine reads. *)
 end
 
+module Tier_check = Rk86_tier_check
+
 module Make (E : Callscript.Seeded) (Env : Env) = struct
   module Loop_check = Rk86_loop_check.Make (E) (Env)
+  module Tiers = Tier_check.Make (E)
+  module Retier = Rk86_retier_check.Make (E) (Env)
 
   type damage = No | Read | Rom | Shadow | Hits
 
@@ -96,6 +100,9 @@ module Make (E : Callscript.Seeded) (Env : Env) = struct
 
   let main () =
     match Env.args with
+    | [ "tiers" ] -> Tiers.main ()
+    | [ "retier" ] -> Retier.main ()
+    | "retier-time" :: minutes -> Retier.time (List.map int_of_string minutes)
     | "adapter" :: rest -> options ~caps:Env.caps ~damage:No ~without:None rest
     | [ "loop"; slice; mode ] ->
         Loop_check.session ~slice:(int_of_string slice) ~adaptive:(adaptive mode)
@@ -110,5 +117,6 @@ module Make (E : Callscript.Seeded) (Env : Env) = struct
     | _ ->
         failwith
           "usage: adapter [--caps <list>] [--without <accessor>] [--corrupt-read|rom|shadow|hits] \
-           <script> | loop[-seeded <31|32>] <slice> <mode>"
+           <script> | tiers | retier | retier-time <minutes>... | loop[-seeded <31|32>] <slice> \
+           <mode>"
 end

@@ -188,6 +188,7 @@ struct Engine {
     uint64_t cycle = 0;
     uint64_t start = 0, prev = 0;
     bool recorded = false, started = false;
+    bool force = false;  // send the next clock whatever the tier's rules
     uint64_t last[roles] = {};
     uint64_t d[roles] = {};
     bool fetched = false, ppi_read = false;
@@ -407,7 +408,8 @@ struct Engine {
         const bool reset = started && rst != last[r_rst_in];
         const bool fill = started && (fb != last[r_fill_buf] || ff != last[r_fill_field] ||
                                       fr != last[r_fill_row]);
-        if (!started || reset || scan || frame || underrun || ppi || fetch || fill || unsupported)
+        if (force || !started || reset || scan || frame || underrun || ppi || fetch || fill ||
+            unsupported)
             record(scan, frame, underrun, fill, ppi, reset, fetch, unsupported,
                    [&](int i) { return value(i); });
         last[r_rst_in] = rst;
@@ -430,8 +432,8 @@ struct Engine {
         const bool unsupported = high(r_unsupported);
         const bool reset = differs(r_rst_in);
         const bool fill = differs(r_fill_buf) || differs(r_fill_field) || differs(r_fill_row);
-        bool send = !started || reset || scan || frame || underrun || ppi || fetch || fill ||
-                    unsupported || high(r_bus_commit);
+        bool send = force || !started || reset || scan || frame || underrun || ppi || fetch ||
+                    fill || unsupported || high(r_bus_commit);
         for (int i = 0; !send && i < roles; i++) send = differs(i);
         if (send)
             record(scan, frame, underrun, fill, ppi, reset, fetch, unsupported,
@@ -472,6 +474,7 @@ struct Engine {
         sample_point();
         if (console) observe_console();
         else observe_full();
+        force = false;
         fired = track();
         edge();
         cycle++;
@@ -525,6 +528,20 @@ void* rk86_create(int tier, const int* keep, int nkeep, const uint16_t* watch, i
 #endif
     e->load(image);
     return e;
+}
+
+// The tier from the next clock on, which is recorded. 0, or -1 for a bad tier or role index, which
+// changes nothing.
+int rk86_set_tier(void* h, int tier, const int* keep, int nkeep) {
+    if (tier < 0 || tier > 1 || nkeep < 0) return -1;
+    for (int i = 0; i < nkeep; i++)
+        if (keep[i] < 0 || keep[i] >= roles) return -1;
+    auto* e = static_cast<Engine*>(h);
+    if (e->console == (tier == 1)) return 0;
+    e->console = tier == 1;
+    e->keep.assign(keep, keep + nkeep);
+    e->force = true;
+    return 0;
 }
 
 // the index of a copy of a 32 KiB image and its digest, for a Load

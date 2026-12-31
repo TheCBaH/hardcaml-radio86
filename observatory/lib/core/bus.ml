@@ -75,9 +75,16 @@ type open_cycle = {
   mutable waits : int;
 }
 
-type t = { epoch : int; seq : int; prev : Frame.t option; cur : open_cycle option; in_reset : bool }
+type t = {
+  epoch : int;
+  seq : int;
+  started : bool;  (** a later RESET rise starts a new epoch *)
+  cur : open_cycle option;
+  in_reset : bool;
+}
 
-let init = { epoch = 0; seq = 0; prev = None; cur = None; in_reset = false }
+let init = { epoch = 0; seq = 0; started = false; cur = None; in_reset = false }
+let resume ~epoch ~in_reset = { init with epoch; started = true; in_reset }
 let snapshot o ~last ~data = { o.c with data; last; waits = o.waits }
 
 let finish_open o why =
@@ -97,7 +104,7 @@ let step t (f : Frame.t) =
   | None -> note "RESET is unknown (X or Z)"
   | Some true ->
       if not !in_reset then begin
-        if t.prev <> None then incr epoch;
+        if t.started then incr epoch;
         emit (Reset { epoch = !epoch; at = f.n });
         Option.iter (fun o -> List.iter emit (finish_open o "reset")) !cur;
         cur := None;
@@ -194,6 +201,6 @@ let step t (f : Frame.t) =
                 end
             end)
     end;
-  ({ epoch = !epoch; seq = !seq; prev = Some f; cur = !cur; in_reset = !in_reset }, List.rev !outs)
+  ({ epoch = !epoch; seq = !seq; started = true; cur = !cur; in_reset = !in_reset }, List.rev !outs)
 
 let finish t = match t.cur with None -> [] | Some o -> finish_open o "end of the capture"

@@ -3,6 +3,7 @@ module Samples = Rk86_stream.Samples
 
 type op =
   | Create of { tier : Samples.tier; keep : int list; watch : int list; image : string option }
+  | Tier of { tier : Samples.tier; keep : int list }
   | Stage of { sha256 : string; image : string }
   | Action of { cycle : Clock.t; kind : int; a : int64; b : int64 }
   | Run of { clocks : int; stop : int }
@@ -14,13 +15,14 @@ type op =
   | Close
 
 let numbers l = String.concat "," (List.map string_of_int l)
+let tier_name = function Samples.Full -> "full" | Console -> "console"
 
 let print = function
   | Create { tier; keep; watch; image } ->
-      Printf.sprintf "create %s keep=%s watch=%s image=%s"
-        (match tier with Samples.Full -> "full" | Console -> "console")
-        (numbers keep) (numbers watch)
+      Printf.sprintf "create %s keep=%s watch=%s image=%s" (tier_name tier) (numbers keep)
+        (numbers watch)
         (Option.value image ~default:"zero")
+  | Tier { tier; keep } -> Printf.sprintf "tier %s keep=%s" (tier_name tier) (numbers keep)
   | Stage { sha256; image } -> Printf.sprintf "stage %s %s" sha256 image
   | Action { cycle; kind; a; b } ->
       Printf.sprintf "action %s %d %Ld %Ld" (Clock.to_string cycle) kind a b
@@ -80,14 +82,14 @@ let list name s =
   | "" -> []
   | l -> List.map number (String.split_on_char ',' l)
 
+let tier_of_word : string -> Samples.tier = function
+  | "full" -> Full
+  | "console" -> Console
+  | t -> bad "unknown tier %S" t
+
 let op_of_words = function
   | [ "create"; tier; keep; watch; image ] ->
-      let tier =
-        match tier with
-        | "full" -> Samples.Full
-        | "console" -> Console
-        | t -> bad "unknown tier %S" t
-      in
+      let tier = tier_of_word tier in
       let image =
         match String.split_on_char '=' image with
         | [ "image"; "zero" ] -> None
@@ -95,6 +97,7 @@ let op_of_words = function
         | _ -> bad "expected image=..."
       in
       Create { tier; keep = list "keep" keep; watch = list "watch" watch; image }
+  | [ "tier"; tier; keep ] -> Tier { tier = tier_of_word tier; keep = list "keep" keep }
   | [ "stage"; sha256; image ] -> Stage { sha256; image = file image }
   | [ "action"; cycle; kind; a; b ] ->
       Action { cycle = clock cycle; kind = number kind; a = int64 a; b = int64 b }
@@ -124,6 +127,7 @@ module type Abi = sig
 
   val roles : unit -> string
   val create : tier:Samples.tier -> keep:int list -> watch:int list -> image:string -> engine
+  val set_tier : engine -> tier:Samples.tier -> keep:int list -> int
   val stage : engine -> image:string -> sha256:string -> int
   val action : engine -> cycle:Clock.t -> kind:int -> a:int64 -> b:int64 -> int
   val run : engine -> clocks:int -> stop:int -> string
@@ -184,6 +188,7 @@ module Make (A : Abi) = struct
           line = Printf.sprintf "create %s %s" (I8080_core.Sha256.hex header) (A.roles ());
           bytes = header;
         }
+    | Tier { tier; keep } -> plain (Printf.sprintf "tier %d" (A.set_tier (engine t) ~tier ~keep))
     | Stage { sha256; image = file } ->
         plain (Printf.sprintf "stage %d" (A.stage (engine t) ~image:(image t file) ~sha256))
     | Action { cycle; kind; a; b } ->
@@ -268,10 +273,13 @@ module Adapter (E : Seeded) = struct
           (List.nth_opt t.staged (Int64.to_int a))
     | _ -> None
 
+  let keeps tier keep =
+    let roles = List.map fst (Samples.roles Samples.Full) in
+    List.map (List.nth_opt roles) keep = List.map (fun (n, _) -> Some n) (Samples.roles tier)
+
   let step t = function
     | Create { tier; keep; watch; image } ->
-        let roles = List.map fst (Samples.roles Samples.Full) in
-        if List.map (List.nth roles) keep <> List.map fst (Samples.roles tier) then
+        if not (keeps tier keep) then
           invalid_arg "Callscript: an engine sends the roles of its tier";
         let images ~sha256 = List.assoc sha256 t.staged in
         let e = E.create ~tier ~watch ~images ~image:(contents t image) () in
@@ -279,6 +287,14 @@ module Adapter (E : Seeded) = struct
         t.staged <- [];
         let header = E.header_bytes e in
         { line = "create " ^ I8080_core.Sha256.hex header; bytes = header }
+    | Tier { tier; keep } ->
+        let e = engine t in
+        if keeps tier keep then begin
+          E.set_tier e tier;
+          let header = E.header_bytes e in
+          { line = "tier " ^ I8080_core.Sha256.hex header; bytes = header }
+        end
+        else { line = "refused"; bytes = "" }
     | Stage { sha256; image } ->
         t.staged <- t.staged @ [ (sha256, t.images image) ];
         { line = "stage"; bytes = "" }

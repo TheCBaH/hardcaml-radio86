@@ -18,6 +18,13 @@ module type S = sig
   val header_bytes : t -> string
   (** The encoded header, to write once before the first batch. *)
 
+  val set_tier : t -> Rk86_stream.Samples.tier -> unit
+  (** Changes what is sent from the next clock to run; the machine, its queued actions and its
+      breakpoints stay. That clock always gives a record, tagged as it would have been anyway, and
+      after it the records are those of an engine that had the new tier from boot. The same tier
+      changes nothing. Only between runs: {!header} and {!header_bytes} are the new tier's at once,
+      so a recorder of the stream cannot span the call. *)
+
   val apply : t -> Session.action -> unit
   (** Schedules [action] from the next clock to run, {!cycle}, and marks it in the stream. The
       machine does not step. A [Reset] or [Load] zeroes the keyboard from its first clock, which

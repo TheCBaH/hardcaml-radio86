@@ -15,3 +15,7 @@ let%expect_test "cancel" =
 let%expect_test "failure" =
   S.failure ();
   [%expect {| a failed switch: the loop goes on in its tier, with what was asked meanwhile |}]
+
+let%expect_test "refusals" =
+  S.refusals ();
+  [%expect {| a switch in place that cannot be made: the loop goes on in its tier |}]

@@ -303,6 +303,23 @@ module Make (E : Rk86_session.Engine.S) = struct
     in
     Array.init len (fun i -> byte (addr + i))
 
+  (* nothing is changed until nothing is left that can fail *)
+  let set_tier t tier =
+    if t.frozen then Error "a retier is in flight"
+    else if tier = t.tier then Ok ()
+    else
+      try
+        match E.ram t.e with
+        | None -> Error "the engine cannot read its RAM"
+        | Some byte ->
+            let ram = String.init Rk86_spec.Ram.words (fun a -> Char.chr (byte a)) in
+            let d = Decode.retier t.d (Samples.header ~tier ~watch:t.watch) ~ram in
+            E.set_tier t.e tier;
+            t.d <- d;
+            t.tier <- tier;
+            Ok ()
+      with ex -> Error (Printexc.to_string ex)
+
   type retier = {
     loop : t;
     target : Samples.tier;

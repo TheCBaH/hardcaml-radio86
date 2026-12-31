@@ -59,6 +59,10 @@ module Writer : sig
   val header : t -> string
   (** The encoded header, to write once before the first batch. *)
 
+  val set_header : t -> header -> unit
+  (** The header of the batches from the next {!finish} on. Only between batches: no record may be
+      waiting, markers may. *)
+
   val record : t -> record -> unit
   val marker : t -> cycle:Rk86_clock.t -> marker -> unit
 

@@ -9,6 +9,7 @@ module type Shim = sig
 
   val roles : unit -> string
   val create : tier:int -> keep:int array -> watch:int array -> image:string -> handle
+  val set_tier : handle -> tier:int -> keep:int array -> int
   val stage : handle -> image:string -> sha256:string -> int
   val keys : handle -> cycle:float -> low:int -> high:int -> modifiers:int -> int
   val reset : handle -> cycle:float -> int
@@ -37,10 +38,18 @@ module type S = sig
   val seed : t -> Clock.t -> unit
 end
 
+let tier_code : Samples.tier -> int = function Full -> 0 | Console -> 1
+
+(* the Full index of each role the tier sends *)
+let keep (header : Samples.header) =
+  let full = List.map fst (Samples.roles Samples.Full) in
+  Array.of_list
+    (List.map (fun (name, _) -> Option.get (List.find_index (String.equal name) full)) header.roles)
+
 module Make (S : Shim) : S = struct
   type t = {
     h : S.handle;
-    header : Samples.header;
+    mutable header : Samples.header;
     images : sha256:string -> string;
     mutable schedule : Session.Schedule.t;
     mutable cycle : Clock.t;
@@ -52,20 +61,23 @@ module Make (S : Shim) : S = struct
     if S.roles () <> roles_text (Samples.roles Samples.Full) then
       failwith "the stub's roles differ from the sample stream's";
     let header = Samples.header ~tier ~watch in
-    let full = List.map fst (Samples.roles Samples.Full) in
-    let keep =
-      List.map (fun (name, _) -> Option.get (List.find_index (String.equal name) full)) header.roles
-    in
     let h =
-      S.create
-        ~tier:(match tier with Samples.Full -> 0 | Console -> 1)
-        ~keep:(Array.of_list keep) ~watch:(Array.of_list header.watch)
+      S.create ~tier:(tier_code tier) ~keep:(keep header) ~watch:(Array.of_list header.watch)
         ~image:(Rk86_spec.Ram.image image)
     in
     { h; header; images; schedule = Session.Schedule.initial; cycle = Clock.zero; closed = false }
 
   let header t = t.header
   let header_bytes t = Samples.Writer.header (Samples.Writer.create t.header)
+
+  let set_tier t tier =
+    if tier <> t.header.tier then begin
+      let header = Samples.header ~tier ~watch:t.header.watch in
+      if S.set_tier t.h ~tier:(tier_code tier) ~keep:(keep header) <> 0 then
+        invalid_arg "Rk86_wasm_engine.set_tier";
+      t.header <- header
+    end
+
   let queued rc = if rc <> 0 then invalid_arg "Rk86_wasm_engine.apply"
 
   let apply t (action : Session.action) =

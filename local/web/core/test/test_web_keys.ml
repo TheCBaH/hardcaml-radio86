@@ -286,7 +286,7 @@ let%expect_test "two_codes_of_a_modifier" =
 
 (* a machine whose guest does nothing *)
 module Silent = struct
-  type t = { header : Samples.header; writer : Samples.Writer.t; mutable cycle : Clock.t }
+  type t = { mutable header : Samples.header; writer : Samples.Writer.t; mutable cycle : Clock.t }
 
   let create ~tier ?(watch = []) ?images:_ ~image:_ () =
     let header = Samples.header ~tier ~watch in
@@ -295,6 +295,10 @@ module Silent = struct
   let header t = t.header
   let header_bytes t = Samples.Writer.header t.writer
   let apply _ _ = ()
+
+  let set_tier t tier =
+    t.header <- Samples.header ~tier ~watch:t.header.watch;
+    Samples.Writer.set_header t.writer t.header
 
   let run t ~clocks ?stop:_ () =
     t.cycle <- Clock.add_int t.cycle clocks;

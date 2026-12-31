@@ -85,7 +85,7 @@ let pane_lines () =
 
 let show : Protocol.from_worker -> unit = function
   | Ready { version; build; backend } -> Printf.printf "ready %s %s %s\n" version build backend
-  | Ack { id; queued } -> Printf.printf "ack %d%s\n" id (if queued then " queued" else "")
+  | Ack { id } -> Printf.printf "ack %d\n" id
   | Frame _ -> incr frames
   | Status { cycle; policy; state; tier; _ } when !detailed ->
       let state =
@@ -93,7 +93,6 @@ let show : Protocol.from_worker -> unit = function
         | `Running -> "running"
         | `Paused -> "paused"
         | `Stepping -> "stepping"
-        | `Switching p -> Printf.sprintf "switching %.2f" p
         | `Failed -> "failed"
       in
       ignore policy;
@@ -160,7 +159,7 @@ let%expect_test "messages, rounds and an export" =
     error no hello yet
     error no type
     error the page speaks rk86-web/0
-    ready rk86-web/1 0123abc test
+    ready rk86-web/2 0123abc test
     status 0 monitor
     glyphs of the font
     |}];
@@ -213,7 +212,7 @@ let%expect_test "a font that is not there" =
   send (Worker.create ()) (Hello { version = Protocol.version });
   [%expect
     {|
-    ready rk86-web/1 0123abc test
+    ready rk86-web/2 0123abc test
     status 0 monitor
     note no font: 404
     glyphs of Unicode
@@ -231,7 +230,7 @@ let%expect_test "a tape" =
   send w (Export { id = 3 });
   [%expect
     {|
-    ready rk86-web/1 0123abc test
+    ready rk86-web/2 0123abc test
     status 0 monitor
     glyphs of the font
     ack 1
@@ -272,17 +271,16 @@ let%expect_test "the debugger" =
   pane_lines ();
   [%expect
     {|
-    ready rk86-web/1 0123abc test
+    ready rk86-web/2 0123abc test
     status 0 running console
     glyphs of the font
     mem 7FFF physical: 00 --
-    status 160000 switching 0.00 console
-    ack 1 queued
     status 160000 stepping full
-    status 160042 paused full
-    debug 160042: pc FAE2 raw FAE3 epoch 0 at 160041; 1 in the trail, 5 events; target fetch
-    trail FAE1 mov
-    events CPU 3, bus 2
+    ack 1
+    status 160105 paused full
+    debug 160105: pc FAE4 raw FAE5 epoch 0 at 160104; 1 in the trail, 8 events; target fetch
+    trail FAE2 ani
+    events CPU 4, bus 4
     |}];
   send w (Mem { addr = 0x7fff; len = 2; view = Physical });
   send w (Mem { addr = 0x7fff; len = 2; view = Cpu });
@@ -298,15 +296,15 @@ let%expect_test "the debugger" =
     mem 7FFF physical: 00 --
     mem 7FFF cpu: 00 IO
     mem F800 physical: -- --
-    status 160042 stepping full
-    status 160105 paused full
-    debug 160105: pc FAE4 raw FAE5 epoch 0 at 160104; 2 in the trail, 10 events; target fetch
     status 160105 stepping full
-    status 160114 paused full
-    debug 160114: pc FAE4 raw FAE5 epoch 0 at 160104; 2 in the trail, 10 events; target tick
-    status 160114 stepping full
-    status 160214 paused full
-    debug 160214: pc FAE1 raw FAE2 epoch 0 at 160194; 3 in the trail, 12 events; exhausted 100
+    status 160195 paused full
+    debug 160195: pc FAE1 raw FAE2 epoch 0 at 160194; 2 in the trail, 13 events; target fetch
+    status 160195 stepping full
+    status 160204 paused full
+    debug 160204: pc FAE1 raw FAE2 epoch 0 at 160194; 2 in the trail, 13 events; target tick
+    status 160204 stepping full
+    status 160304 paused full
+    debug 160304: pc FAE2 raw FAE3 epoch 0 at 160257; 3 in the trail, 13 events; exhausted 100
     |}];
   send w (Step { kind = Instr; budget = None });
   settle ();
@@ -322,18 +320,18 @@ let%expect_test "the debugger" =
   settle ();
   [%expect
     {|
-    status 160214 stepping full
-    status 160258 paused full
-    debug 160258: pc FAE2 raw FAE3 epoch 0 at 160257; 4 in the trail, 14 events; target fetch
-    status 160258 running full
-    status 160474 paused full
-    debug 160474: pc FAE2 raw FAE3 epoch 0 at 160473; 7 in the trail, 14 events; interrupted run by break
-    status 160474 running full
-    status 160524 paused full
-    debug 160524: pc FAE2 raw FAE3 epoch 0 at 160473; 7 in the trail, 13 events; exhausted 50
-    status 160524 running full
-    status 160524 paused full
-    debug 160524: pc FAE2 raw FAE3 epoch 0 at 160473; 7 in the trail, 13 events; paused
+    status 160304 stepping full
+    status 160321 paused full
+    debug 160321: pc FAE4 raw FAE5 epoch 0 at 160320; 4 in the trail, 14 events; target fetch
+    status 160321 running full
+    status 160537 paused full
+    debug 160537: pc FAE4 raw FAE5 epoch 0 at 160536; 7 in the trail, 14 events; interrupted run by break
+    status 160537 running full
+    status 160587 paused full
+    debug 160587: pc FAE4 raw FAE5 epoch 0 at 160536; 7 in the trail, 13 events; exhausted 50
+    status 160587 running full
+    status 160587 paused full
+    debug 160587: pc FAE4 raw FAE5 epoch 0 at 160536; 7 in the trail, 13 events; paused
     |}];
   (* a longer run: the CRTC and the DMA do not push the CPU and the bus out of the 32 lines *)
   send w (Run { budget = Some 400_000 });
@@ -341,9 +339,9 @@ let%expect_test "the debugger" =
   pane_lines ();
   [%expect
     {|
-    status 160524 running full
-    status 560524 paused full
-    debug 560524: pc FDAE raw FDAF epoch 0 at 560388; 16 in the trail, 26 events; exhausted 400000
+    status 160587 running full
+    status 560587 paused full
+    debug 560587: pc FDAE raw FDAF epoch 0 at 560388; 16 in the trail, 26 events; exhausted 400000
     trail FDAC dcx
     trail FDAD mov
     trail FDAE ora
@@ -362,18 +360,36 @@ let%expect_test "the debugger" =
     trail FDAD mov
     events CPU 6, CRTC 4, DMA 4, PPI 4, bus 8
     |}];
+  (* off and on again, in place: the machine goes on, then stops after one instruction *)
   send w (Debug false);
   send w (Run { budget = None });
-  settle ~n:4 ();
+  send w (Debug true);
+  settle ();
+  pane_lines ();
+  [%expect
+    {|
+    status 560587 running console
+    error the debugger is off
+    status 560587 stepping full
+    status 561100 paused full
+    debug 561100: pc FDA9 raw FDAA epoch 0 at 561099; 1 in the trail, 17 events; target fetch
+    trail FDAF jnz
+    events CPU 5, DMA 4, bus 8
+    |}];
+  (* a breakpoint at the first fetch after the switch ends the step in there *)
+  send w (Debug false);
+  List.iter (fun a -> send w (Break { addr = a; on = true })) [ 0xfda9; 0xfdaa; 0xfdab; 0xfdac ];
+  List.iter (fun a -> send w (Break { addr = a; on = true })) [ 0xfdad; 0xfdae; 0xfdaf ];
+  turns 1;
+  send w (Debug true);
+  settle ();
   detailed := false;
   [%expect
     {|
-    status 560524 switching 0.00 full
-    error the tier is being switched
-    status 560524 switching 0.29 full
-    status 560524 switching 0.57 full
-    status 560524 switching 0.86 full
-    status 560524 running console
+    status 561100 running console
+    status 721100 stepping full
+    status 721138 paused full
+    debug 721138: pc FDA9 raw FDAA epoch 0 at 721137; 0 in the trail, 3 events; target fetch+break
     |}]
 
 (* an engine that cannot tell whether the ROM shadows the low window, with RAM of zeros *)
@@ -404,7 +420,7 @@ let%expect_test "memory of an engine that cannot say" =
   mem 0xf800 2 Physical;
   [%expect
     {|
-    ready rk86-web/1 0123abc test
+    ready rk86-web/2 0123abc test
     status 0 monitor
     glyphs of the font
     mem 0FFF cpu: -- 00
@@ -418,7 +434,7 @@ let%expect_test "memory of an engine that cannot say" =
 module Deaf = struct
   module Samples = Rk86_stream.Samples
 
-  type t = { header : Samples.header; writer : Samples.Writer.t; mutable cycle : Clock.t }
+  type t = { mutable header : Samples.header; writer : Samples.Writer.t; mutable cycle : Clock.t }
 
   let create ~tier ?(watch = []) ?images:_ ~image:_ () =
     let header = Samples.header ~tier ~watch in
@@ -427,6 +443,10 @@ module Deaf = struct
   let header t = t.header
   let header_bytes t = Samples.Writer.header t.writer
   let apply _ _ = ()
+
+  let set_tier t tier =
+    t.header <- Samples.header ~tier ~watch:t.header.watch;
+    Samples.Writer.set_header t.writer t.header
 
   let run t ~clocks ?stop:_ () =
     t.cycle <- Clock.add_int t.cycle clocks;
@@ -475,6 +495,59 @@ let%expect_test "a held key the guest does not read stays down" =
   [%expect {|
     status 160000 game
     160000 keys 0000001000000000 0
+    |}]
+
+(* RAM to read, and never a fetch: a CPU that has halted *)
+module Halted = struct
+  include Deaf
+
+  let ram _ = Some (fun _ -> 0)
+end
+
+module Halted_worker = Rk86_web_core.Worker.Make (Halted) (Host)
+
+let%expect_test "no instruction within the budget" =
+  Queue.clear deferred;
+  detailed := true;
+  let w = Halted_worker.create () in
+  let send m =
+    Halted_worker.receive w (Protocol.to_worker_wire m);
+    flush ()
+  in
+  send (Hello { version = Protocol.version });
+  send (Debug true);
+  settle ();
+  detailed := false;
+  [%expect
+    {|
+    ready rk86-web/2 0123abc test
+    status 0 running console
+    glyphs of the font
+    status 0 stepping full
+    status 16000000 paused full
+    debug 16000000: no snapshot; 0 in the trail, 0 events; exhausted 16000000
+    |}]
+
+let%expect_test "an engine whose tier cannot be switched" =
+  Queue.clear deferred;
+  detailed := true;
+  let w = Deaf_worker.create () in
+  let send m =
+    Deaf_worker.receive w (Protocol.to_worker_wire m);
+    flush ()
+  in
+  send (Hello { version = Protocol.version });
+  turns 1;
+  send (Debug true);
+  turns 1;
+  detailed := false;
+  [%expect
+    {|
+    ready rk86-web/2 0123abc test
+    status 0 running console
+    glyphs of the font
+    error switching the tier: the engine cannot read its RAM
+    status 160000 running console
     |}]
 
 (* an engine that traps on the run after the next [!fuse] *)
@@ -575,22 +648,20 @@ let%expect_test "an engine that fails" =
     bundle of 2 files
     0 turns wait
     -- running
-    status 0 switching 0.00 console
     status 0 stepping full
-    status 40 paused full
-    status 40 running full
+    status 130 paused full
+    status 130 running full
     error the machine stopped: Failure("a trap")
-    status 40 failed full
+    status 130 failed full
     0 turns wait
     ack 1
     bundle of 2 files
     -- stepping
-    status 0 switching 0.00 console
     status 0 stepping full
-    status 40 paused full
-    status 40 stepping full
+    status 130 paused full
+    status 130 stepping full
     error the machine stopped: Failure("a trap")
-    status 40 failed full
+    status 130 failed full
     0 turns wait
     ack 1
     bundle of 2 files

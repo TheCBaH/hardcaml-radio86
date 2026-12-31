@@ -72,6 +72,45 @@ let stops s =
   times 8 (fun () -> run ~stop:3 s 2_000_000);
   s.exec Close
 
+let tier s t = s.exec (Tier { tier = t; keep = keep t })
+
+(* switches both ways: between runs of one clock, with a marker waiting, inside RESET and a load, twice
+   at one clock, to the tier it has, and one with a role the engine does not have *)
+let tiers s =
+  create s;
+  run s 100_000;
+  tier s Full;
+  run s 1;
+  run s 20_000;
+  tier s Console;
+  run s 1;
+  run s 100_000;
+  keys s (Fixture.key "A");
+  tier s Full;
+  run s 10_000;
+  reset s;
+  run s 2;
+  tier s Console;
+  run s 1;
+  run s 10;
+  stage s Fixture.program;
+  load s 0;
+  run s 100;
+  tier s Full;
+  run s 20_000;
+  ram s 0 64;
+  tier s Console;
+  run s 20_000;
+  tier s Full;
+  tier s Console;
+  run s 1;
+  tier s Console;
+  run s 1;
+  s.exec (Tier { tier = Full; keep = [ 999 ] });
+  run s 1_000;
+  screen s;
+  s.exec Close
+
 (* two images staged and loaded in the other order, with runs that end inside the loads *)
 let loads s =
   create s;
@@ -382,6 +421,7 @@ let all =
     [
       ("boot", [ "ram" ], false, boot);
       ("boot_full", [ "ram" ], false, boot_full);
+      ("tiers", [ "ram" ], true, tiers);
       ("stops", [], false, stops);
       ("loads", [ "ram" ], false, loads);
       ("resets", [ "ram" ], false, resets);

@@ -4,9 +4,11 @@
 
 type t
 
-val init : ?count:Rk86_clock.t -> ?idx:Rk86_clock.t -> Snapshot.t -> t
+val init :
+  ?count:Rk86_clock.t -> ?idx:Rk86_clock.t -> ?epoch:int -> ?in_reset:bool -> Snapshot.t -> t
 (** [count], the T-states before the first, and [idx], the first instruction's, are 0 but in a test of
-    large numbers. *)
+    large numbers. With [epoch] the capture begins in that epoch with RESET at [in_reset] (default
+    low), see {!Bus.resume}. *)
 
 val step : t -> Frame.t -> t * Events.t list
 val snapshot : t -> Instr.snapshot option

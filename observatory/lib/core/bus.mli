@@ -52,6 +52,11 @@ type out =
 type t
 
 val init : t
+
+val resume : epoch:int -> in_reset:bool -> t
+(** As {!init} for a capture that begins in that epoch with RESET at that level: a level already high
+    is not a new {!Reset}, and the next rise starts the epoch after [epoch]. *)
+
 val step : t -> Frame.t -> t * out list
 
 val finish : t -> out list

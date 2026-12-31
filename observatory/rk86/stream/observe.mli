@@ -124,6 +124,14 @@ val of_samples :
     CPU pipeline, bus commits or DMA events; the roles it does not send read as an idle machine.
     The frames of the [Full] tier carry the master cycle as their time. *)
 
+val retier : decoder -> Samples.header -> decoder
+(** A decoder of the stream under [header] that goes on at the clock [decoder] is at, after the
+    engine changed its tier there. RESET, the epoch and the fill target are carried over; the DMA
+    handshake is taken from the next record without an event; the CPU pipeline is new, so T-state
+    numbers and instruction indexes count from the switch, there is no {!snapshot} before the next
+    accepted fetch, and a bus transfer of the instruction under way gives a note that the capture
+    began mid-instruction. [decoder] is left as it was. *)
+
 val decode : decoder -> ?pos:int -> string -> (Events.t list * int, string) result
 (** The events of the batch at [pos] (a {!Samples.Writer.finish} result) in order, with markers as
     {!Events.Action} at their place, and the position after it. The batch must begin where the

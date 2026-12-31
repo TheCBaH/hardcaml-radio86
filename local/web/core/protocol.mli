@@ -1,4 +1,4 @@
-(** The messages between the page and its worker, [rk86-web/1], and their {!Wire} values: an object
+(** The messages between the page and its worker, [rk86-web/2], and their {!Wire} values: an object
     whose [type] names the message. Clocks cross as decimal strings, exact on every backend. *)
 
 val version : string
@@ -24,8 +24,8 @@ type to_worker =
   | Speed of [ `Max | `Real ]
   | Export of { id : int }
   | Debug of bool
-      (** On: the machine goes to the [Full] tier and stops. Off: it goes back to [Console] and runs. While
-          a switch is in flight, the opposite one cancels it. *)
+      (** On: the machine goes to the [Full] tier where it is, steps until an instruction is complete and
+          stops. Off: it goes back to [Console] and runs. *)
   | Pause  (** Ends the command under way. *)
   | Run of { budget : int option }  (** To a breakpoint, or the end of the budget in clocks. *)
   | Step of { kind : step_kind; budget : int option }
@@ -35,7 +35,7 @@ type to_worker =
 
 type from_worker =
   | Ready of { version : string; build : string; backend : string }
-  | Ack of { id : int; queued : bool }  (** [queued]: it arrived during a tier switch. *)
+  | Ack of { id : int }
   | Frame of {
       clock : Rk86_clock.t;  (** The one that ended its field, for a replay to find it. *)
       rows : int;
@@ -49,7 +49,7 @@ type from_worker =
       rate : float;
       tier : Rk86_stream.Samples.tier;
       policy : Rk86_console_core.Inject.policy;
-      state : [ `Running | `Paused | `Switching of float | `Stepping | `Failed ];
+      state : [ `Running | `Paused | `Stepping | `Failed ];
     }
   | Glyphs of Glyph_atlas.t  (** What to draw a {!Frame}'s codes with, after [hello]. *)
   | Note of string

@@ -26,7 +26,6 @@ const site = {
 
 const frames = [];
 const notes = [];
-const acks = new Map();
 let glyphs;
 const waiting = new Set();
 const scope = {
@@ -37,7 +36,6 @@ const scope = {
         if (m.type === 'error') fail(`the worker says: ${m.text}`);
         if (m.type === 'frame') frames.push(m);
         if (m.type === 'note') notes.push(m.text);
-        if (m.type === 'ack') acks.set(m.id, m.queued);
         for (const waiter of [...waiting]) waiter(m);
     },
 };
@@ -214,7 +212,7 @@ async function memoryViews(rom) {
 }
 
 const scenarios = {
-    // the pane's views and the keys through two tier switches
+    // the pane's views and the keys through tier switches
     async debug() {
         // before the first round: the ROM shadows the low window, so the CPU reads it there
         const rom = await memory(0xf800, 0x800, 'physical');
@@ -224,13 +222,13 @@ const scenarios = {
         assert.deepEqual(shadowed, rom, 'the shadowed low window is the ROM');
         await screen('prompt', prompt);
 
-        // a switch cancelled as soon as it starts: the machine goes on in the Console tier
-        const started = next('a switch', (m) => m.type === 'status' && m.state === 'switching');
+        // on and off at once: the machine goes on in the Console tier
+        const on = tier('full', 'stepping');
+        const off = tier('console', 'running');
         send({ type: 'debug', on: true });
-        assert.equal((await started).progress, 0);
-        const cancelled = tier('console', 'running');
+        await on;
         send({ type: 'debug', on: false });
-        await cancelled;
+        await off;
         await pass(3);
         for (const [code, key] of [
             ['KeyF', 'f'],
@@ -249,16 +247,16 @@ const scenarios = {
         assert.deepEqual(before.bytes, [0xa5, 0xa5, 0xa5, 0xa5]);
         await memoryViews(rom);
 
-        // the switch to Full: keys and a policy change that arrive in it are queued, and delivered at
-        // the clock it keeps
+        // to Full where the machine is: keys and a policy change sent before it has stopped are the
+        // guest's when it runs
         const full = tier('full', 'paused');
         const state = debugState('the state after the switch');
         send({ type: 'debug', on: true });
         send({ type: 'policy', policy: 'game' });
         const shift = ['ShiftLeft', 'Shift', { shift: true }];
         const two = ['Digit2', '@', { shift: true }];
-        const queued = [down(...shift), down(...two)];
-        for (const n of queued) assert.equal(acks.get(n), true, `key ${n} is queued`);
+        down(...shift);
+        down(...two);
         await full;
         const landed = await state;
         const clock = landed.clock;
@@ -282,12 +280,14 @@ const scenarios = {
         send({ type: 'pause' });
         await held;
 
-        // and back: the monitor's @ is tapped once, with the keys pressed while it switches
+        // and back: the monitor's @ is tapped once, with the keys pressed as it switches
         const live = tier('console', 'running');
         send({ type: 'debug', on: false });
         send({ type: 'policy', policy: 'monitor' });
-        const chord = [down(...shift), down(...two), up(...two), up(...shift)];
-        for (const n of chord) assert.equal(acks.get(n), true, `key ${n} is queued`);
+        down(...shift);
+        down(...two);
+        up(...two);
+        up(...shift);
         await live;
         await typed('@');
         await pass(5);
@@ -375,7 +375,7 @@ async function exportSession(suffix = '') {
 const { default: createRk86 } = await load(modulePath);
 await start(scope, { createRk86, rk86Engine, program: () => load(program), build: 'test' });
 const ready = next('ready', (m) => m.type === 'ready', 60);
-send({ type: 'hello', version: 'rk86-web/1' });
+send({ type: 'hello', version: 'rk86-web/2' });
 const { backend } = await ready;
 send({ type: 'speed', speed: 'max' });
 await (scenarios[scenario] ?? (() => game(scenario)))();

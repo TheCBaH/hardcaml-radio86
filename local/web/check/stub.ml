@@ -41,7 +41,7 @@ end
 
 module Engine = struct
   type t = {
-    header : Samples.header;
+    mutable header : Samples.header;
     writer : Samples.Writer.t;
     mutable cycle : Clock.t;
     mutable script : Samples.record list;
@@ -59,6 +59,10 @@ module Engine = struct
   let header t = t.header
   let header_bytes t = Samples.Writer.header t.writer
   let apply _ _ = ()
+
+  let set_tier t tier =
+    t.header <- Samples.header ~tier ~watch:t.header.watch;
+    Samples.Writer.set_header t.writer t.header
 
   let run t ~clocks ?stop:_ () =
     let end_ = Clock.add_int t.cycle clocks in

@@ -78,7 +78,7 @@ let messages ~clock cells =
           rate = 0.5;
           tier = Console;
           policy = Game;
-          state = `Switching 0.25;
+          state = `Paused;
         };
       Protocol.frame ~clock cells;
       Status { cycle = clock; rate = 0.; tier = Full; policy = Monitor; state = `Failed };

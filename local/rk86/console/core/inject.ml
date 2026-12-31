@@ -37,6 +37,7 @@ type request =
   | Release of key
   | Down of { physical : key; monitor : key option }
   | Up of key
+  | Repeat of key
   | Reset
   | Load of { sha256 : string; entry : int }
   | Launch of key list
@@ -52,6 +53,7 @@ type config = {
   fallback : int;
   hold : int;
   game_on_launch : bool;
+  releases : bool;
 }
 
 let ms n = n * 16_000
@@ -66,6 +68,7 @@ let default =
     fallback = ms 100;
     hold = ms 70;
     game_on_launch = true;
+    releases = false;
   }
 
 type what =
@@ -297,6 +300,9 @@ let feed t ~now (e : Events.t) =
 (* deadlines *)
 type deadline = Boot | Admit | Down_wait | Up_wait | Stall | Fallback of key | Hold_over of key
 
+(* held until the host says otherwise *)
+let awaits_release t h = t.config.releases && h.source = Releasing && not h.deferred
+
 let deadlines t =
   let c = t.config in
   match t.policy with
@@ -304,6 +310,7 @@ let deadlines t =
       List.concat_map
         (fun h ->
           match (h.first, h.expires) with
+          | None, _ when awaits_release t h -> []
           | None, _ -> [ (Clock.add_int h.at c.fallback, Fallback h.key) ]
           | Some _, Some e -> [ (e, Hold_over h.key) ]
           | Some _, None -> [])
@@ -446,10 +453,11 @@ let game_request t ~now = function
   | Release k -> (
       match held_of t k with
       | Some ({ source = Releasing; first = None; _ } as h) ->
-          { t with held = { h with deferred = true } :: without t k }
+          let at = if t.config.releases then now else h.at in
+          { t with held = { h with at; deferred = true } :: without t k }
       | Some { source = Releasing; _ } -> { t with held = without t k }
       | _ -> t)
-  | Down _ | Up _ | Reset | Load _ | Launch _ | Start _ | Policy _ -> t
+  | Down _ | Up _ | Repeat _ | Reset | Load _ | Launch _ | Start _ | Policy _ -> t
 
 let launch t ~now keys =
   let t = List.fold_left (fun t k -> enqueue t ~now k) t keys in
@@ -461,6 +469,8 @@ let rec request t ~now r =
   | Down { monitor; _ } -> Option.fold monitor ~none:t ~some:(enqueue t ~now)
   | Up k when t.policy = Game -> request t ~now (Release k)
   | Up _ -> t
+  | Repeat k when t.policy = Game && held_of t k = None -> request t ~now (Press k)
+  | Repeat _ -> t
   | Reset -> begin_window t ~now Session.Reset
   | Load { sha256; entry } -> begin_window t ~now (Session.Load { sha256; entry })
   | Launch keys -> ( match t.emitted with Some (Session.Load _) -> launch t ~now keys | _ -> t)
@@ -517,7 +527,9 @@ let advance t ~now = step t ~now ~events:[] ~requests:[]
 
 let stop t =
   if t.policy = Game then
-    if List.exists (fun h -> h.first = None) t.held then Stop.of_list [ Ppi_read ] else Stop.none
+    if List.exists (fun h -> h.first = None && not (awaits_release t h)) t.held then
+      Stop.of_list [ Ppi_read ]
+    else Stop.none
   else if t.queue = [] && t.slot = Idle then Stop.none
   else
     let precise = match (t.slot, t.queue) with Releasing _, k :: _ -> urgent k | _ -> false in

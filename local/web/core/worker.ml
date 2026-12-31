@@ -18,13 +18,21 @@ end
 
 let status_ms = 250.
 let trail_lines = 16
-let event_lines = 32
 let font = "roms/sgr.bin"
 
-(* the CPU's own events, and those of the bus and the PPI, that the pane lists *)
-let listed : Events.t -> bool = function
-  | Cpu _ | Bus _ | Ppi _ | Action _ -> true
-  | Dma _ | Crtc _ | Fetch _ | Reset_release _ -> false
+(* The pane's event list keeps the newest few of each source, so that a busy one cannot push the others
+   out: the CPU's events and the bus's, the PPI's, the CRTC's frames and row fills, the DMA's handshake,
+   and the actions of the session. The scan of every character is not listed. *)
+let sources = [| ("CPU", 9); ("bus", 8); ("PPI", 4); ("CRTC", 4); ("DMA", 4); ("act", 3) |]
+
+let source : Events.t -> int option = function
+  | Cpu _ -> Some 0
+  | Bus _ -> Some 1
+  | Ppi _ -> Some 2
+  | Crtc (Frame _ | Fill _ | Underrun _) -> Some 3
+  | Dma _ -> Some 4
+  | Action _ -> Some 5
+  | Crtc (Scan _) | Fetch _ | Reset_release _ -> None
 
 let rec take n = function x :: rest when n > 0 -> x :: take (n - 1) rest | _ -> []
 
@@ -70,6 +78,7 @@ module Make (E : Rk86_session.Engine.S) (H : Host) = struct
     | Held  (** The [Full] tier, with no command under way. *)
     | Running  (** A [Run] under way. *)
     | Stepping  (** A [Step] under way. *)
+    | Failed  (** After an exception: nothing runs, and only the log is of use. *)
     | Switching of {
         retier : Loop.retier;
         goal : Samples.tier;
@@ -86,7 +95,7 @@ module Make (E : Rk86_session.Engine.S) (H : Host) = struct
     mutable mode : mode;
     mutable scheduled : bool;  (** A turn waits to run. *)
     mutable trail : string list;  (** Newest first. *)
-    mutable events : Events.t list;  (** Newest first. *)
+    events : Events.t list array;  (** Newest first, for each of the {!sources}. *)
     mutable keys : Web_keys.t;
     mutable status_due : float;
     mutable shown : Inject.policy;  (** of the last status *)
@@ -108,25 +117,42 @@ module Make (E : Rk86_session.Engine.S) (H : Host) = struct
       | Held -> `Paused
       | Stepping -> `Stepping
       | Switching { progress; _ } -> `Switching progress
+      | Failed -> `Failed
     in
     send
       (Status { cycle = Loop.cycle s.loop; rate; tier = Loop.tier s.loop; policy = s.shown; state })
 
+  (* the lines of the events kept, in the order of their clocks and labelled with their source *)
+  let listing s =
+    let labelled i e =
+      Option.map
+        (fun t -> (Events.cycle e, Printf.sprintf "%-4s %s" (fst sources.(i)) t))
+        (Events.to_text e)
+    in
+    let all =
+      List.concat
+        (List.init (Array.length sources) (fun i ->
+             List.filter_map (labelled i) (List.rev s.events.(i))))
+    in
+    List.map snd (List.stable_sort (fun (a, _) (b, _) -> Clock.compare a b) all)
+
   let debug_state s report =
     let snapshot = Decode.snapshot (Loop.decoder s.loop) in
-    let events = List.rev (List.filter_map Events.to_text (take event_lines s.events)) in
+    let events = listing s in
     send
       (Debug_state { snapshot; trail = List.rev s.trail; events; report; clock = Loop.cycle s.loop })
 
   (* what the pane lists of a round: its instructions and its events *)
   let remember s (batch : Loop.batch) =
-    let events = List.filter listed batch.events in
-    s.trail <- take trail_lines (List.rev_append (List.filter_map trail_line events) s.trail);
-    s.events <- take event_lines (List.rev_append events s.events)
+    s.trail <- take trail_lines (List.rev_append (List.filter_map trail_line batch.events) s.trail);
+    List.iter
+      (fun e -> Option.iter (fun i -> s.events.(i) <- e :: s.events.(i)) (source e))
+      batch.events;
+    Array.iteri (fun i l -> s.events.(i) <- take (snd sources.(i)) l) s.events
 
   let forget s =
     s.trail <- [];
-    s.events <- []
+    Array.fill s.events 0 (Array.length s.events) []
 
   let frames s =
     (match (Loop.take_fresh s.loop, Loop.frame_clock s.loop) with
@@ -168,9 +194,10 @@ module Make (E : Rk86_session.Engine.S) (H : Host) = struct
     anchor s;
     match goal with
     | Samples.Full ->
-        s.mode <- Held;
-        status s;
-        debug_state s None
+        (* the replay shows nothing to the pane: one instruction fills the registers, trail and events *)
+        Debug.start s.debug (Step (Instr, None));
+        s.mode <- Stepping;
+        status s
     | Console ->
         s.mode <- Live;
         status s
@@ -190,14 +217,19 @@ module Make (E : Rk86_session.Engine.S) (H : Host) = struct
   let turn s =
     match s.mode with
     | Switching { retier; goal; before; _ } -> step_switch s retier goal before
-    | Held -> ()
+    | Held | Failed -> ()
     | Live | Running | Stepping -> round s
+
+  let fail s e =
+    s.mode <- Failed;
+    error ("the machine stopped: " ^ Printexc.to_string e);
+    status s
 
   let rec run s =
     s.scheduled <- false;
     match turn s with
-    | () -> ( match s.mode with Held -> () | _ -> schedule s !(s.delay))
-    | exception e -> error ("the machine stopped: " ^ Printexc.to_string e)
+    | () -> ( match s.mode with Held | Failed -> () | _ -> schedule s !(s.delay))
+    | exception e -> fail s e
 
   and schedule s ms =
     if not s.scheduled then begin
@@ -206,7 +238,8 @@ module Make (E : Rk86_session.Engine.S) (H : Host) = struct
     end
 
   let start () =
-    let loop = Loop.create ~now_ms:H.now_ms () in
+    let config = { Inject.default with releases = true } in
+    let loop = Loop.create ~config ~now_ms:H.now_ms () in
     let delay = ref 0. in
     let pacer =
       Pacer.create ~now:H.now_ms ~sleep:(fun ms -> delay := ms) ~cycle:(Loop.cycle loop) ()
@@ -219,7 +252,7 @@ module Make (E : Rk86_session.Engine.S) (H : Host) = struct
       mode = Live;
       scheduled = false;
       trail = [];
-      events = [];
+      events = Array.make (Array.length sources) [];
       keys = Web_keys.empty;
       status_due = 0.;
       shown = Monitor;
@@ -241,6 +274,7 @@ module Make (E : Rk86_session.Engine.S) (H : Host) = struct
         status s;
         schedule s 0.
     | Switching _ -> ()
+    | Failed -> ()
     | Live -> if on then start_switch s goal Live
     | Held when on -> debug_state s None
     | Running | Stepping | Held ->
@@ -253,6 +287,7 @@ module Make (E : Rk86_session.Engine.S) (H : Host) = struct
 
   let command s (c : Debug.command) =
     match (s.mode, c) with
+    | Failed, _ -> ()
     | Live, _ -> error "the debugger is off"
     | Switching _, _ -> error "the tier is being switched"
     | Held, Pause -> ()
@@ -275,11 +310,13 @@ module Make (E : Rk86_session.Engine.S) (H : Host) = struct
   (* the machine goes on while the file comes *)
   let load s (tape : Tapes.t) =
     H.fetch tape.path (fun file ->
-        match Result.bind file (Tapes.read tape) with
-        | Ok t ->
-            ignore (Loop.load s.loop ~image:(Rk86_spec.Tape.image t) ~entry:t.start);
-            send (Note ("loading " ^ tape.name))
-        | Error m -> error ("load " ^ tape.name ^ ": " ^ m))
+        match (s.mode, Result.bind file (Tapes.read tape)) with
+        | Failed, _ -> ()
+        | _, Ok t -> (
+            match Loop.load s.loop ~image:(Rk86_spec.Tape.image t) ~entry:t.start with
+            | (_ : string) -> send (Note ("loading " ^ tape.name))
+            | exception e -> fail s e)
+        | _, Error m -> error ("load " ^ tape.name ^ ": " ^ m))
 
   let export s =
     match Bundle.make (Loop.session s.loop) ~images:(Loop.images s.loop) with
@@ -333,6 +370,13 @@ module Make (E : Rk86_session.Engine.S) (H : Host) = struct
     | Mem { addr; len; view } ->
         send (Protocol.mem_data ~addr ~view (Loop.mem s.loop view ~addr ~len))
 
+  (* a failed machine only gives its log *)
+  let dispatch s (message : Protocol.to_worker) =
+    match (s.mode, message) with
+    | Failed, (Export _ | Hello _) | (Live | Held | Running | Stepping | Switching _), _ -> (
+        try handle s message with e -> fail s e)
+    | Failed, _ -> error "the machine has stopped: Reset starts it again"
+
   let receive t wire =
     match (Protocol.to_worker_of_wire wire, t.session) with
     | Error m, _ -> error m
@@ -345,5 +389,5 @@ module Make (E : Rk86_session.Engine.S) (H : Host) = struct
         schedule s 0.
     | Ok (Hello { version }), None -> error ("the page speaks " ^ version)
     | Ok _, None -> error "no hello yet"
-    | Ok m, Some s -> handle s m
+    | Ok m, Some s -> dispatch s m
 end

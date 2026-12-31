@@ -50,7 +50,7 @@ type from_worker =
       rate : float;
       tier : Samples.tier;
       policy : Inject.policy;
-      state : [ `Running | `Paused | `Switching of float | `Stepping ];
+      state : [ `Running | `Paused | `Switching of float | `Stepping | `Failed ];
     }
   | Glyphs of Glyph_atlas.t
   | Note of string
@@ -170,6 +170,7 @@ let from_worker_wire = function
         | `Running -> [ ("state", String "running") ]
         | `Paused -> [ ("state", String "paused") ]
         | `Stepping -> [ ("state", String "stepping") ]
+        | `Failed -> [ ("state", String "failed") ]
         | `Switching done_ -> [ ("state", String "switching"); ("progress", Float done_) ]
       in
       message "status"
@@ -413,6 +414,7 @@ let from_worker_of_wire w =
         | "running" -> Ok `Running
         | "paused" -> Ok `Paused
         | "stepping" -> Ok `Stepping
+        | "failed" -> Ok `Failed
         | "switching" ->
             let* done_ = get w "progress" Wire.float in
             Ok (`Switching done_)

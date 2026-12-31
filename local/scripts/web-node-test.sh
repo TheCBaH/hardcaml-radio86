@@ -15,7 +15,7 @@ rm -rf "$dir"
 mkdir -p "$dir" "$TMPDIR"
 
 RK86_MODULE=$root/_build/web/rk86.mjs RK86_TEST_MODULE=$root/_build/web/rk86-test.mjs \
-    node --test local/web/test/shim.test.mjs local/web/test/renderer.test.mjs local/web/test/download.test.mjs local/web/test/pane.test.mjs
+    node --test local/web/test/shim.test.mjs local/web/test/renderer.test.mjs local/web/test/download.test.mjs local/web/test/pane.test.mjs local/web/test/keys.test.mjs
 
 check=local/web/engine/check
 opam exec -- dune build local/rk86/engine/callscript/rk86_callscript.exe \

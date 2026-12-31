@@ -23,7 +23,7 @@ let map ~code ~key ~ctrl =
 let holds t k = List.exists (fun (_, k') -> k' = k) t
 
 let down t ~code ~physical ~monitor =
-  if List.mem_assoc code t then (t, [])
+  if List.mem_assoc code t then (t, [ Inject.Repeat physical ])
   else
     ( t @ [ (code, physical) ],
       if holds t physical then [] else [ Inject.Down { physical; monitor } ] )

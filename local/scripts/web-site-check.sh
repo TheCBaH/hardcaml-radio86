@@ -43,6 +43,8 @@ attributed() {
     [ "$2" != dist/rk86/rk86.rom ] || grep -q F890 "$about" || fail "about.html: the F890 byte is not said"
 }
 
+! grep -q '@COMMIT@' "$site/worker.mjs" || fail "worker.mjs: the commit is not written in"
+
 set --
 while read -r path source holds; do
     file=$site/$path

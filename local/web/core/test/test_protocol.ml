@@ -104,6 +104,7 @@ let%expect_test "from_worker" =
       status `Running;
       status `Paused;
       status `Stepping;
+      status `Failed;
       status (`Switching 0.25);
       Note "a note";
       Bundle { name = "rk86-session-5.tar"; bytes = Bytes.of_string "tar" };
@@ -169,6 +170,7 @@ let%expect_test "from_worker" =
     {type: "status", cycle: "9007199254740991", rate: 0.500, tier: "console", policy: "monitor", state: "running"}
     {type: "status", cycle: "9007199254740991", rate: 0.500, tier: "console", policy: "monitor", state: "paused"}
     {type: "status", cycle: "9007199254740991", rate: 0.500, tier: "console", policy: "monitor", state: "stepping"}
+    {type: "status", cycle: "9007199254740991", rate: 0.500, tier: "console", policy: "monitor", state: "failed"}
     {type: "status", cycle: "9007199254740991", rate: 0.500, tier: "console", policy: "monitor", state: "switching", progress: 0.250}
     {type: "note", text: "a note"}
     {type: "bundle", name: "rk86-session-5.tar", bytes: <746172>}

@@ -84,6 +84,15 @@ let see s =
 
 let held s = Printf.printf "down: %s\n" (names (Inject.sent s.inj))
 
+let asked requests =
+  List.iter
+    (function
+      | Inject.Down { physical; _ } -> Printf.printf "down %s\n" (Inject.name physical)
+      | Up k -> Printf.printf "up %s\n" (Inject.name k)
+      | Repeat k -> Printf.printf "repeat %s\n" (Inject.name k)
+      | _ -> ())
+    requests
+
 let%expect_test "every_host_key_is_a_key_of_the_machine" =
   List.iter
     (fun (code, name) ->
@@ -186,6 +195,65 @@ let%expect_test "repeats_and_blur" =
     down: none
     |}]
 
+let%expect_test "a_held_key_comes_back_after_reset_and_policy" =
+  let s = start Game in
+  let repeat () = step s (keydown s "KeyA" ~key:"a") in
+  repeat ();
+  see s;
+  step s [ Inject.Reset ];
+  step s
+    ~events:
+      [
+        Bus (Rk86_stream.Commits.Reset { cycle = Clock.of_int s.now; epoch = 2 });
+        Reset_release { cycle = Clock.of_int (s.now + 4) };
+      ]
+    [];
+  (* the monitor has the keys: a repeat is not typed *)
+  s.now <- 100_000;
+  repeat ();
+  Printf.printf "%d queued\n" (Inject.queued s.inj);
+  held s;
+  step s [ Inject.Policy Game ];
+  repeat ();
+  held s;
+  step s (keyup s "KeyA");
+  [%expect {|
+      keys A
+    0 queued
+    down: none
+      keys A
+    down: A
+    |}]
+
+let%expect_test "repeats_in_the_monitor_type_once" =
+  let s = start Monitor in
+  for _ = 1 to 5 do
+    step s (keydown s "KeyA" ~key:"a")
+  done;
+  Printf.printf "%d queued\n" (Inject.queued s.inj);
+  [%expect {| 1 queued |}]
+
+let%expect_test "no_repeat_after_an_up_or_a_blur" =
+  let s = start Game in
+  let down () = asked (keydown s "KeyA" ~key:"a") in
+  down ();
+  down ();
+  asked (keyup s "KeyA");
+  down ();
+  down ();
+  asked (blur s);
+  (* the code is not held, so this is a new press *)
+  down ();
+  [%expect {|
+    down A
+    repeat A
+    up A
+    down A
+    repeat A
+    up A
+    down A
+    |}]
+
 let%expect_test "two_codes_of_a_modifier" =
   List.iter
     (fun (left, right) ->
@@ -247,16 +315,31 @@ let codes =
   [ "KeyA"; "KeyB"; "Digit2"; "Enter"; "NumpadEnter"; "ShiftLeft"; "ShiftRight"; "ControlLeft" ]
 
 let%expect_test "blur_leaves_no_key_down" =
-  let gen = QCheck.(list_size Gen.(0 -- 30) (pair bool (oneof_list codes))) in
+  (* a down of a held code is a repeat; a policy change in between lets go of what is held *)
+  let event =
+    QCheck.Gen.(
+      oneof_weighted
+        [
+          (8, map2 (fun down code -> `Key (down, code)) bool (oneof_list codes));
+          (1, oneof_list [ `Policy Inject.Game; `Policy Monitor ]);
+        ])
+  in
+  let gen = QCheck.make QCheck.Gen.(list_size (0 -- 30) event) in
   let run events =
-    let loop = Loop.create ~adaptive:false ~now_ms:(fun () -> 0.) () in
+    let config = { Inject.default with releases = true } in
+    let loop = Loop.create ~config ~adaptive:false ~now_ms:(fun () -> 0.) () in
     let s = { web = Web_keys.empty; inj = Inject.create (); now = 0 } in
     let round requests =
       List.iter (Loop.request loop) requests;
       ignore (Loop.round loop)
     in
     round [ Inject.Policy Game ];
-    List.iter (fun (down, code) -> round (if down then keydown s code else keyup s code)) events;
+    List.iter
+      (function
+        | `Key (down, code) -> round (if down then keydown s code else keyup s code)
+        | `Policy p -> round [ Inject.Policy p ])
+      events;
+    round [ Inject.Policy Game ];
     round (blur s);
     let none = Web_keys.holders s.web = [] in
     (* past the bound of a key that is never read *)

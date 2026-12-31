@@ -15,7 +15,7 @@ stand-ins here.
   $ edit() { sed "$1" site/$2 > edited && cat edited > site/$2; }
 
   $ site && $check site
-  web-site-check: 16 files
+  web-site-check: 17 files
 
 A file that is not listed, and one that is not there:
 
@@ -36,6 +36,12 @@ A hosted file that is not the recorded one:
   [1]
   $ site && cat site/tapes/XONIX.RK > site/tapes/TETRIS1.RK && $check site
   web-site-check: tapes/TETRIS1.RK: not the file of PROVENANCE.md
+  [1]
+
+The build's name not written into the worker:
+
+  $ site && cat ../app/worker.mjs > site/worker.mjs && $check site
+  web-site-check: worker.mjs: the commit is not written in
   [1]
 
 No attribution, a digest of it or the restored byte:

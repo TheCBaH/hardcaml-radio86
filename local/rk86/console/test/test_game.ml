@@ -418,3 +418,70 @@ let%expect_test "a_chord_takes_the_mapping_of_the_policy_at_its_boundary" =
     @1201 accepted @ at fe6a
       [releasing, 0 queued, sent none, deadline 4001201]
     |}]
+
+(* a host that reports every release *)
+let reporting () = game ~config:{ Inject.default with releases = true } ()
+
+let stops_at_reads s =
+  Printf.printf "stop at reads: %b\n" (Rk86_engine.Stop.mem (Inject.stop s.inj) Ppi_read)
+
+let%expect_test "a_held_key_waits_for_its_release" =
+  let s = reporting () in
+  at s ~requests:[ press "A" ] 100;
+  state s;
+  stops_at_reads s;
+  let late = 100 + (10 * fallback) in
+  at s late;
+  state s;
+  at s ~events:[ down (late + 50) (key "A") ] (late + 51);
+  state s;
+  at s ~requests:[ release_key "A" ] (late + 100);
+  state s;
+  [%expect
+    {|
+    @100 keys A
+      [game, 0 queued, sent A, deadline -]
+    stop at reads: false
+      [game, 0 queued, sent A, deadline -]
+      [game, 0 queued, sent A, deadline -]
+    @16000200 keys none
+      [game, 0 queued, sent none, deadline -]
+    |}]
+
+let%expect_test "two_unread_keys_are_held" =
+  let s = reporting () in
+  at s ~requests:[ press "A"; press "B" ] 100;
+  at s (100 + (10 * fallback));
+  state s;
+  [%expect {|
+    @100 keys A+B
+      [game, 0 queued, sent A+B, deadline -]
+    |}]
+
+let%expect_test "the_bound_of_an_unread_key_starts_at_its_release" =
+  let s = reporting () in
+  at s ~requests:[ press "A"; press "B" ] 100;
+  let up = 100 + (3 * fallback) in
+  (* a blur: every held key is released *)
+  at s ~requests:[ release_key "A"; release_key "B" ] up;
+  state s;
+  stops_at_reads s;
+  Printf.printf "bound at +%d ms from the release\n"
+    ((Option.get (next_deadline s.inj) - up) / Inject.ms 1);
+  (* A is read within the bound, B never *)
+  at s ~events:[ down (up + 50) (key "A") ] (up + 51);
+  state s;
+  at s (up + fallback);
+  state s;
+  [%expect
+    {|
+    @100 keys A+B
+      [game, 0 queued, sent A+B, deadline 6400100]
+    stop at reads: true
+    bound at +100 ms from the release
+    @4800151 keys B
+      [game, 0 queued, sent B, deadline 6400100]
+    @6400100 keys none
+    @6400100 B not taken in time
+      [game, 0 queued, sent none, deadline -]
+    |}]

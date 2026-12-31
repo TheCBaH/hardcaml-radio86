@@ -51,6 +51,7 @@ let keys () =
   let t, a = down Web_keys.empty "ShiftLeft" "Shift" in
   let t, b = down t "Digit2" "@" in
   let t, c = down t "ShiftRight" "Shift" in
+  let t, again = down t "Digit2" "@" in
   let t, d = Web_keys.up t ~code:"ShiftLeft" in
   List.iter
     (function
@@ -58,8 +59,9 @@ let keys () =
           Printf.printf "down %s %s\n" (Inject.name physical)
             (Option.fold monitor ~none:"-" ~some:Inject.name)
       | Up k -> print_endline ("up " ^ Inject.name k)
+      | Repeat k -> print_endline ("repeat " ^ Inject.name k)
       | _ -> ())
-    (a @ b @ c @ d @ snd (Web_keys.blur t))
+    (a @ b @ c @ again @ d @ snd (Web_keys.blur t))
 
 (* a status past 2^32 and a frame, to their wire values and back *)
 let messages ~clock cells =
@@ -79,6 +81,7 @@ let messages ~clock cells =
           state = `Switching 0.25;
         };
       Protocol.frame ~clock cells;
+      Status { cycle = clock; rate = 0.; tier = Full; policy = Monitor; state = `Failed };
     ];
   (* the code points of the glyphs, from string literals that the builds hold differently *)
   let glyphs = Protocol.Glyphs Rk86_web_core.Glyph_atlas.unicode in

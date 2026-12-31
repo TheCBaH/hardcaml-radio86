@@ -49,7 +49,7 @@ type from_worker =
       rate : float;
       tier : Rk86_stream.Samples.tier;
       policy : Rk86_console_core.Inject.policy;
-      state : [ `Running | `Paused | `Switching of float | `Stepping ];
+      state : [ `Running | `Paused | `Switching of float | `Stepping | `Failed ];
     }
   | Glyphs of Glyph_atlas.t  (** What to draw a {!Frame}'s codes with, after [hello]. *)
   | Note of string

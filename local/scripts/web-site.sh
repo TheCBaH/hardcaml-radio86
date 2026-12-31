@@ -13,7 +13,7 @@ emulator=thirdparty/emu80v4/dist/rk86
 opam exec -- dune build --profile release --build-dir _build-release "./$worker"
 rm -rf "$out"
 mkdir -p "$out/roms" "$out/tapes"
-for file in index.html styles.css main.mjs renderer.mjs download.mjs pane.mjs worker.mjs worker_host.mjs; do
+for file in index.html styles.css main.mjs renderer.mjs download.mjs keys.mjs pane.mjs worker.mjs worker_host.mjs; do
     cp "local/web/app/$file" "$out/$file"
 done
 cp local/web/wasm/rk86_engine.mjs _build/web/rk86.mjs _build/web/rk86.wasm "$out/"
@@ -21,6 +21,8 @@ cp local/web/wasm/rk86_engine.mjs _build/web/rk86.mjs _build/web/rk86.wasm "$out
 cat "_build-release/default/$worker" > "$out/rk86_worker.js"
 cp "$emulator/sgr.bin" "$out/roms/"
 cp "$emulator/sdcard/GAMES/TETRIS1.RK" "$emulator/sdcard/GAMES/XONIX.RK" "$out/tapes/"
-sed "s/@COMMIT@/$(git rev-parse HEAD 2> /dev/null || echo unknown)/g" local/web/app/about.html.in \
-    > "$out/about.html"
+commit=$(git rev-parse HEAD 2> /dev/null || echo unknown)
+for file in about.html.in:about.html worker.mjs:worker.mjs; do
+    sed "s/@COMMIT@/$commit/g" "local/web/app/${file%:*}" > "$out/${file#*:}"
+done
 echo "web-site: $out"

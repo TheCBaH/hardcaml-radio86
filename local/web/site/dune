@@ -6,6 +6,7 @@
   %{project_root}/local/scripts/rom-scan.sh
   %{project_root}/local/web/site.manifest
   %{project_root}/local/web/app/index.html
+  %{project_root}/local/web/app/worker.mjs
   %{project_root}/local/web/app/about.html.in
   %{project_root}/PROVENANCE.md
   %{project_root}/thirdparty/emu80v4/dist/rk86/rk86.rom

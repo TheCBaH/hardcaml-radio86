@@ -1,6 +1,9 @@
 (** The web console's worker: the console's loop over an engine, driven by {!Protocol} messages. It
     starts at [hello], then runs a round at a time, posts each new frame with its end clock, and
-    hands control back to its host between rounds, at the pace of {!Rk86_console_core.Pacer}. *)
+    hands control back to its host between rounds, at the pace of {!Rk86_console_core.Pacer}.
+
+    An exception of a turn or of a command ends the machine: the worker says so with an [error] and a
+    [failed] status, runs no more, and answers everything but [export] with an [error]. *)
 
 module type Host = sig
   val backend : string

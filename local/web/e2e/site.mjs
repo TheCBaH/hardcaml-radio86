@@ -18,6 +18,8 @@ function tap() {
     const t = { frames: [], errors: [], status: null, statuses: 0, glyphs: null, exported: 0 };
     // the progress of each tier switch the worker reported
     t.switching = [];
+    // what the page sent
+    t.sent = [];
     // a screen being waited for, as shown() gives it, and whether a frame has had it
     t.wanted = null;
     t.found = false;
@@ -45,9 +47,21 @@ function tap() {
             })
             .join('');
     window.rk86Test = t;
+    // the workers the page has made, the current one last
+    t.workers = [];
     window.Worker = class extends Worker {
+        postMessage(m) {
+            t.sent.push(m);
+            super.postMessage(m);
+        }
+
         constructor(...args) {
             super(...args);
+            t.workers.push(this);
+            // a new worker's screen and status are its own
+            t.frames = [];
+            t.status = null;
+            t.statuses = 0;
             this.addEventListener('message', ({ data: m }) => {
                 if (m.type === 'frame') {
                     t.frames.push(m);
@@ -100,7 +114,7 @@ const browser = await chromium.launch();
 const problems = [];
 
 async function open(name) {
-    const page = await browser.newPage({ acceptDownloads: true });
+    const page = await browser.newPage({ acceptDownloads: true, viewport: { width: 1600, height: 900 } });
     page.on('pageerror', (e) => problems.push(String(e)));
     page.on('console', (m) => m.type() === 'error' && problems.push(m.text()));
     page.on('response', (r) => r.status() >= 400 && problems.push(`${r.status()} ${r.url()}`));
@@ -140,6 +154,37 @@ async function run() {
         return keyLines(readFileSync(bundle));
     };
 
+    // the build's name, and typing with nothing clicked
+    await until(() => / [0-9a-f]{40}$/.test(document.getElementById('note').textContent));
+    const focused = () => page.evaluate(() => document.activeElement.id);
+    assert.equal(await focused(), 'screen');
+    await prompt();
+    await page.keyboard.press('q');
+    await until(() => window.rk86Test.lines().at(-1) === '-->Q');
+    await page.keyboard.press('Enter');
+    await prompt();
+    step('typed without a click');
+
+    // to a control by the keyboard, and its keys are not the machine's
+    const to = async (id) => {
+        await page.keyboard.press('Shift+Tab');
+        assert.equal(await focused(), 'tape');
+        for (let i = 0; i < 4 && (await focused()) !== id; i++) await page.keyboard.press('Tab');
+        assert.equal(await focused(), id);
+    };
+    const typed = () =>
+        page.evaluate(() => window.rk86Test.sent.filter((m) => m.type === 'key' && m.down));
+    const pressed = async (id, key) => {
+        await to(id);
+        const before = (await typed()).map((m) => m.code);
+        await page.keyboard.press(key);
+        assert.deepEqual((await typed()).map((m) => m.code), before, `${key} on ${id}`);
+        assert.equal(await focused(), 'screen', 'the control gave the focus back');
+    };
+    await pressed('reset', 'Space');
+    assert.ok(await page.evaluate(() => window.rk86Test.sent.some((m) => m.type === 'reset')));
+    step('pressed Reset by the keyboard');
+
     await page.selectOption('#speed', 'max');
     await prompt();
     // the font's glyphs are fetched while the machine runs
@@ -150,17 +195,37 @@ async function run() {
 
     // the debugger: the switch to the Full tier replays the session and stops the machine there
     await page.selectOption('#speed', '100');
-    await page.click('#debug');
+    await pressed('debug', 'Enter');
     await until(() => window.rk86Test.status.tier === 'full' && window.rk86Test.status.state === 'paused');
     const progress = await page.evaluate(() => window.rk86Test.switching);
     assert.ok(progress.length > 0 && progress.every((p) => p >= 0 && p <= 1), 'the switch reported progress');
     assert.ok(await page.isVisible('#pane'));
-    await page.waitForSelector('#regs tr');
+    assert.equal(await page.textContent('#debug'), 'Close debugger');
+    // entering the debugger stepped one instruction, so that the views have something in them
+    await page.waitForSelector('#regs th');
     assert.match(await page.textContent('#regs tr:last-child td'), /^[0-9A-F]{4}$/);
+    await until(() => /^stopped: instruction/.test(document.getElementById('report').textContent));
+    const text = (id) => page.textContent(`#${id}`);
+    assert.match(await text('trail'), /^[0-9A-F]{4} {2}[0-9a-f]{2}( [0-9a-f]{2})* {2}[^?\s]/, 'the trail has a disassembled line');
+    assert.doesNotMatch(await text('trail'), /\?|step or run/);
+    const events = await text('events');
+    assert.match(events, /^CPU +@\d+/m);
+    assert.doesNotMatch(events, /step or run/);
     step('switched to the Full tier');
 
+    // the pane is beside the screen, and both are on the page at once
+    const canvas = await page.locator('#screen').boundingBox();
+    const pane = await page.locator('#pane').boundingBox();
+    assert.equal(canvas.width, 936);
+    assert.ok(pane.x >= canvas.x + canvas.width, 'the pane is to the right of the screen');
+    assert.ok(pane.x + pane.width <= 1600 && pane.y >= 0 && pane.y + pane.height <= 900, 'the pane is in the viewport');
+    assert.ok(canvas.x >= 0 && canvas.y >= 0 && canvas.y + canvas.height <= 900, 'the screen is in the viewport');
+    step('laid out the pane beside the screen');
+
+    const lines = () => page.evaluate(() => document.getElementById('trail').textContent.split('\n').length);
+    const before = await lines();
     await page.click('#step-instr');
-    await until(() => document.getElementById('trail').textContent.trim() !== '');
+    await until((n) => document.getElementById('trail').textContent.split('\n').length > n, before);
     assert.match(await page.textContent('#report'), /^stopped: instruction/);
     await page.click('#run');
     await until(() => window.rk86Test.status.state === 'running' && window.rk86Test.status.tier === 'full');
@@ -188,10 +253,22 @@ async function run() {
     assert.match(await cell('7FFF'), /^[0-9A-F]{2}$/);
     step('read the memory across 7FFF');
 
-    // and back to the Console tier, with the keyboard the machine's again
+    // the Close button turns the debugger off: the pane goes, the label returns, and the machine runs
+    await page.click('#close');
+    await until(() => window.rk86Test.status.tier === 'console' && window.rk86Test.status.state === 'running');
+    assert.ok(await page.isHidden('#pane'));
+    assert.equal(await page.textContent('#debug'), 'Debug');
+    step('closed the debugger');
+
+    // the Debug button opens it again, with the views empty until the step, and closes it
+    await page.click('#debug');
+    await until(() => window.rk86Test.status.tier === 'full' && window.rk86Test.status.state === 'paused');
+    assert.ok(await page.isVisible('#pane'));
+    await until(() => /^[0-9A-F]{4} {2}/.test(document.getElementById('trail').textContent));
     await page.click('#debug');
     await until(() => window.rk86Test.status.tier === 'console' && window.rk86Test.status.state === 'running');
     assert.ok(await page.isHidden('#pane'));
+    assert.equal(await page.textContent('#debug'), 'Debug');
     await page.evaluate(() => document.activeElement.blur());
     await page.selectOption('#speed', 'max');
     await prompt();
@@ -204,6 +281,33 @@ async function run() {
     });
     assert.equal(await page.evaluate(wrongDots), 0, 'the canvas shows the dump');
     step('typed a command');
+
+    // a worker that says the engine failed: Reset starts another, which boots
+    await page.click('#debug');
+    await until(() => window.rk86Test.status.state === 'paused');
+    await page.fill('#break-addr', 'F800');
+    await page.click('#break-add');
+    const post = (worker, state) =>
+        page.evaluate(
+            ([worker, state]) => {
+                const data = { type: 'status', cycle: '0', rate: 0, tier: 'full', policy: 'monitor', state };
+                window.rk86Test.workers.at(worker).dispatchEvent(new MessageEvent('message', { data }));
+            },
+            [worker, state],
+        );
+    await post(-1, 'failed');
+    assert.match(await page.textContent('#note'), /Reset starts it again/);
+    await page.click('#reset');
+    await page.waitForFunction(() => window.rk86Test.workers.length === 2, null, { timeout: 30_000 });
+    await prompt();
+    await until(() => window.rk86Test.glyphs && window.rk86Test.status.tier === 'console');
+    assert.ok(await page.isHidden('#pane'));
+    assert.equal(await page.locator('#breaks button').count(), 0);
+    assert.equal(await page.evaluate(wrongDots), 0, 'the canvas shows the new frame');
+    // the old worker is not heard
+    await post(0, 'failed');
+    assert.doesNotMatch(await page.textContent('#status'), /failed/);
+    step('recovered from a failed engine');
 
     await page.selectOption('#policy', 'game');
     await until(() => window.rk86Test.status.policy === 'game');

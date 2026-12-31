@@ -21,7 +21,7 @@ val down :
   physical:Rk86_console_core.Inject.key ->
   monitor:Rk86_console_core.Inject.key option ->
   t * Rk86_console_core.Inject.request list
-(** A [Down] when the key gains its first holder. A code already held is ignored, as a repeat. *)
+(** A [Down] when the key gains its first holder, and a [Repeat] for a code already held. *)
 
 val up : t -> code:string -> t * Rk86_console_core.Inject.request list
 (** An [Up] of the key given at that code's [down], when its last holder goes. *)

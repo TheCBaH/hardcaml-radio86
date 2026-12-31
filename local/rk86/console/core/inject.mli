@@ -22,7 +22,7 @@ type policy =
       (** Presses and releases pass through, several keys at a time. A release that comes before
           the key's first qualifying read waits for it, and a new press before that read cancels it;
           a [Tap] is held for a window after that read, a repeated one extends it; a key never read
-          is released after a bound. *)
+          is released after a bound, which for a config with [releases] starts at its release. *)
 
 type wait = Down | Up
 
@@ -35,6 +35,11 @@ type request =
           policy at the boundary: in [Game] a [Press] of [physical], in [Monitor] a [Tap] of
           [monitor], if any. *)
   | Up of key  (** In [Game] a [Release]; nothing in [Monitor]. *)
+  | Repeat of key
+      (** A host key that is still down, as its auto-repeat says it: in [Game] a [Press] of a key
+          that is not held, so that one let go by a RESET or a policy change comes back; nothing for
+          a held one, and nothing in [Monitor]. A browser repeats only the last key pressed, so of
+          two keys held through a RESET only that one comes back. *)
   | Reset
   | Load of { sha256 : string; entry : int }
   | Launch of key list
@@ -55,6 +60,10 @@ type config = {
   fallback : int;  (** The game policy's T: a key not read in this time is released. *)
   hold : int;  (** The game policy's hold window for a [Tap]. *)
   game_on_launch : bool;  (** The keys of a [Launch] or [Start] end in the [Game] policy. *)
+  releases : bool;
+      (** The host reports every release, or a blur: a held key waits for its release however long
+          it is not read. Without it a release may be lost, so an unread key is let go after
+          [fallback]. *)
 }
 
 val ms : int -> int

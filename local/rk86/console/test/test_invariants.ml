@@ -265,10 +265,26 @@ let%expect_test "invariants" =
     timeout up: 244
     |}]
 
+(* the matrix word and modifier bits of a key of [keys] *)
+let word (k : Inject.key) =
+  match k.key with
+  | Rk86.Keyboard.Matrix n -> (Int64.shift_left 1L n, 0)
+  | Modifier m -> (0L, 1 lsl m)
+
 (* the game policy: whatever the guest reads, every key is let go once the console has released its
    own and the bounds have passed, and every action is one the schedule admits *)
-let run_game specs =
-  let inj = ref (Inject.create ()) and sched = ref Session.Schedule.initial and now = ref 20 in
+let run_game ~releases specs =
+  let config = { Inject.default with releases } in
+  let host = ref [] in
+  let holds =
+    List.iter (function
+      | Press_ k -> host := k :: List.filter (( <> ) k) !host
+      | Release_ k -> host := List.filter (( <> ) k) !host
+      | Tap_ _ | Reset_ | Load_ -> ())
+  in
+  let inj = ref (Inject.create ~config ())
+  and sched = ref Session.Schedule.initial
+  and now = ref 20 in
   let apply (t, (out : Inject.out)) =
     inj := t;
     List.iter
@@ -304,7 +320,16 @@ let run_game specs =
       apply
         (Inject.step !inj ~now:(Clock.of_int target) ~events:(List.map snd events)
            ~requests:
-             (List.filter_map (function Reset_ | Load_ -> None | r -> Some (request r)) sp.reqs)))
+             (List.filter_map (function Reset_ | Load_ -> None | r -> Some (request r)) sp.reqs));
+      holds sp.reqs;
+      let down = fst (Inject.sent !inj) and mods = snd (Inject.sent !inj) in
+      if releases then
+        List.iter
+          (fun k ->
+            let kb, m = word (key k) in
+            if Int64.logand down kb <> kb || mods land m <> m then
+              fail "%s let go at %d while held" k target)
+          !host)
     specs;
   (* the console lets go of its keys, and the bounds run out *)
   now := !now + 1;
@@ -324,13 +349,19 @@ let run_game specs =
   true
 
 let%expect_test "game_invariants" =
-  let test =
-    QCheck.Test.make ~name:"game" ~count:1000
-      (QCheck.make ~print:(QCheck.Print.list print_spec)
-         (Gen.list_size (Gen.int_range 1 60) gen_spec))
-      run_game
-  in
-  (match QCheck.Test.check_exn ~rand:(Random.State.make [| 86 |]) test with
-  | () -> print_endline "ok"
-  | exception e -> print_endline (Printexc.to_string e));
-  [%expect {| ok |}]
+  List.iter
+    (fun releases ->
+      let test =
+        QCheck.Test.make ~name:"game" ~count:1000
+          (QCheck.make ~print:(QCheck.Print.list print_spec)
+             (Gen.list_size (Gen.int_range 1 60) gen_spec))
+          (run_game ~releases)
+      in
+      match QCheck.Test.check_exn ~rand:(Random.State.make [| 86 |]) test with
+      | () -> print_endline "ok"
+      | exception e -> print_endline (Printexc.to_string e))
+    [ false; true ];
+  [%expect {|
+    ok
+    ok
+    |}]

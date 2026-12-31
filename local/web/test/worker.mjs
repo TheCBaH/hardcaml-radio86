@@ -140,6 +140,24 @@ async function shift2() {
     );
 }
 
+// A held through a policy change: the game has it again at its next repeat, and the monitor types
+// nothing
+async function repeated() {
+    const a = ['KeyA', 'a'];
+    for (const policy of ['game', 'monitor', 'game']) {
+        send({ type: 'policy', policy });
+        await round();
+        down(...a);
+        down(...a);
+        await round();
+    }
+    up(...a);
+    await round();
+    send({ type: 'policy', policy: 'monitor' });
+    const A = '0000000200000000 0';
+    ends(await exportSession(), A, NONE, A, NONE);
+}
+
 // the messages of the debugger, and the next one of a kind
 const tier = (name, state) =>
     next(`${state} on ${name}`, (m) => m.type === 'status' && m.tier === name && m.state === state);
@@ -152,6 +170,19 @@ async function memory(addr, len, view) {
     return { bytes: Array.from(m.bytes), tags: Array.from(m.tags) };
 }
 const debugState = (what) => next(what, (m) => m.type === 'debug_state');
+// what the pane shows on entering the debugger: the registers, an instruction of the trail with its
+// disassembly, and events, each labelled with its source (the bus has none for an instruction that only fetches)
+function filled(m) {
+    assert.ok(m.snapshot, 'the registers are known');
+    assert.equal(m.report.kind, 'target', 'one instruction was stepped');
+    assert.ok(m.trail.length >= 1, 'the trail has the instruction');
+    const shape = /^[0-9A-F]{4} {2}[0-9a-f]{2}( [0-9a-f]{2})* {2}[^?\s]/;
+    for (const l of m.trail) assert.match(l, shape, `a disassembled line: ${l}`);
+    assert.ok(!m.trail.some((l) => l.endsWith('?')), 'no instruction shows ?');
+    assert.ok(m.events.length > 0 && m.events.length <= 32, 'events are listed, at most 32');
+    for (const l of m.events) assert.match(l, /^(CPU|bus|PPI|CRTC|DMA|act) +@\d+/, `a labelled event: ${l}`);
+    assert.ok(m.events.some((l) => l.startsWith('CPU')), 'CPU events are listed');
+}
 const clean = (m, what) => assert.ok(m.tags.every((t) => t === 0), `${what}: every byte is there`);
 
 // what the memory looks like at the prompt, after the fill of 0000-0003 with A5: the same
@@ -229,7 +260,9 @@ const scenarios = {
         const queued = [down(...shift), down(...two)];
         for (const n of queued) assert.equal(acks.get(n), true, `key ${n} is queued`);
         await full;
-        const clock = (await state).clock;
+        const landed = await state;
+        const clock = landed.clock;
+        filled(landed);
         await memoryViews(rom);
         // the reads leave the clock where it was
         const again = debugState('the state again');
@@ -281,6 +314,7 @@ const scenarios = {
         press('Enter', 'Enter');
         await screen('dump', (lines) => lines.some((l) => l.startsWith('03F0')) && prompt(lines));
         await shift2();
+        await repeated();
     },
     async XONIX() {
         await game('XONIX');

@@ -104,6 +104,7 @@ type master = {
   hrq : bool option;
   dack : int option;
   tc : bool option;
+  unsupported : int option;
 }
 
 type video = {
@@ -146,6 +147,14 @@ let ppi_events ~cycle (m : master) =
   match (m.ppi_read, m.ppi_write) with
   | Some r, Some w -> (if r then [ strobe false ] else []) @ if w then [ strobe true ] else []
   | _ -> [ Events.Bus (Commits.Note { cycle; msg = "a PPI strobe is unknown (X or Z)" }) ]
+
+(* the event of the strobes of unmodelled accesses in this master clock *)
+let unsupported_events ~cycle (m : master) =
+  match m.unsupported with
+  | Some 0 -> []
+  | Some devices -> [ Events.Unsupported { cycle; devices } ]
+  | None ->
+      [ Events.Bus (Commits.Note { cycle; msg = "an unsupported strobe is unknown (X or Z)" }) ]
 
 (* the events of the CRTC in this master clock: its fill target where it changed, then its strobes *)
 let crtc_events ~cycle ~(last : Events.fill) (v : video) =
@@ -210,7 +219,7 @@ let step_with ~watching ~fetched ~cycle ~tick ~time st ((f : Frame.t), (m : mast
       (List.map (fun o -> Events.Bus o) bouts
       @ ppi_events ~cycle m
       @ (if changed then [ Events.Dma now ] else [])
-      @ crtc)
+      @ crtc @ unsupported_events ~cycle m)
   in
   let release =
     if watching && st.in_reset && f.reset = Some false then
@@ -330,6 +339,7 @@ let of_record (h : Samples.header) =
   let hlgt = flag "scan_hlgt" 0 and cursor = flag "scan_cursor" 0 in
   let buf = some "fill_buf" 0 and fill_field = some "fill_field" 0 in
   let fill_row = some "fill_row" 0 and frame = flag "frame" 0 and underrun = flag "underrun" 0 in
+  let unsupported = some "unsupported" 0 in
   let regs_of (r : Samples.record) =
     Some
       {
@@ -391,6 +401,7 @@ let of_record (h : Samples.header) =
         hrq = hrq r;
         dack = dack r;
         tc = tc r;
+        unsupported = unsupported r;
       }
     in
     let v =

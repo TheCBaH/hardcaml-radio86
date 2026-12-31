@@ -579,11 +579,47 @@ module Make (E : Rk86_engine.Engine.S) = struct
       (Result.is_ok (parse [ line 100 Reset; line 105 keys; stop 500 ]));
     print_endline "hand-written logs: the windows are enforced"
 
+  (* mvi a,a4; sta 8003; lda a000; jmp 0002: an 8255 mode 1 word and a read of the ROM disk, over and
+     over *)
+  let unmodelled () =
+    let image =
+      Fixture.register
+        (Scenarios.guest [ 0x3e; 0xa4; 0x32; 0x03; 0x80; 0x3a; 0x00; 0xa0; 0xc3; 0x02; 0x00 ])
+    in
+    let notes tier =
+      let h = H.create ~tier ~image () in
+      let run () =
+        let accepted = n_accepted h + 2 in
+        H.type_text h "G\n";
+        H.run_until h (fun h -> n_accepted h >= accepted);
+        H.run_for h 300_000
+      in
+      H.run_until h (fun h -> H.fetches h getc <> []);
+      run ();
+      H.request h Reset;
+      let fetched = List.length (H.fetches h getc) in
+      H.run_until h (fun h -> List.length (H.fetches h getc) > fetched);
+      run ();
+      List.filter_map
+        (fun (n : Inject.note) ->
+          match n.what with
+          | Accepted _ -> None
+          | _ ->
+              let s = Inject.note_to_string n in
+              Some
+                (String.sub s (String.index s ' ' + 1) (String.length s - String.index s ' ' - 1)))
+        (H.notes h)
+    in
+    let console = notes Console in
+    check "the tiers differ" (notes Full = console);
+    List.iter print_endline console
+
   let fast =
     [
       ("hand-written logs", hand_written);
       ("the load schedule", load_schedule);
       ("a game press during a split load", split_load_game);
+      ("notes of unmodelled hardware", unmodelled);
     ]
 
   let all =

@@ -44,7 +44,7 @@ let%expect_test "roles" =
     [ Samples.Full; Samples.Console ];
   [%expect
     {|
-    58 roles: the profile's true, the stub's true
-    58 in a header, in the profile's order true, read back true
-    25 in a header, in the profile's order true, read back true
+    59 roles: the profile's true, the stub's true
+    59 in a header, in the profile's order true, read back true
+    26 in a header, in the profile's order true, read back true
     |}]

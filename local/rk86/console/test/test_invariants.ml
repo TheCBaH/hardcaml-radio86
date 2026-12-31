@@ -146,7 +146,8 @@ let step r sp =
         | Boot_failed _ -> "boot failed"
         | Stalled _ -> "stalled"
         | Refused _ -> "refused"
-        | Game_keys -> "game keys"))
+        | Game_keys -> "game keys"
+        | Unmodelled _ -> "unmodelled"))
     out.notes;
   List.iter
     (function

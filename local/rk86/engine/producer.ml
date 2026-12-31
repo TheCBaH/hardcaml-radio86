@@ -22,6 +22,7 @@ let i_ppi_write = ix "ppi_write"
 let i_scan = ix "scan"
 let i_frame = ix "frame"
 let i_underrun = ix "underrun"
+let i_unsupported = ix "unsupported"
 let i_fill = [| ix "fill_buf"; ix "fill_field"; ix "fill_row" |]
 
 (* the opcode fetch in progress, from its SYNC to the clock that accepts it *)
@@ -92,9 +93,10 @@ let observe t ~cycle (d : int array) =
   let scan = high i_scan and frame = high i_frame and underrun = high i_underrun in
   let ppi_read = high i_ppi_read in
   let ppi = ppi_read || high i_ppi_write in
+  let unsupported = high i_unsupported in
   let reset = differs i_rst in
   let fill = Array.exists differs i_fill in
-  let strobes = scan || frame || underrun || ppi || fetched <> None in
+  let strobes = scan || frame || underrun || ppi || unsupported || fetched <> None in
   let send =
     (not t.started) || reset || strobes || fill
     ||
@@ -119,6 +121,7 @@ let observe t ~cycle (d : int array) =
             (ppi, Ppi);
             (reset, Reset);
             (fetched <> None, Fetch);
+            (unsupported, Unsupported);
           ]
     in
     let tags = Samples.tags tags in

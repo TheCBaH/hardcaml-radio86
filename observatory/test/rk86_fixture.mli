@@ -44,6 +44,7 @@ type row = {
   ppi : ppi;
   dma : dma;
   crtc : crtc;
+  unsupported : int;  (** the strobes of unmodelled accesses *)
 }
 
 val period : int

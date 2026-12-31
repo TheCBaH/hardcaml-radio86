@@ -32,7 +32,7 @@ let source : Events.t -> int option = function
   | Crtc (Frame _ | Fill _ | Underrun _) -> Some 3
   | Dma _ -> Some 4
   | Action _ -> Some 5
-  | Crtc (Scan _) | Fetch _ | Reset_release _ -> None
+  | Crtc (Scan _) | Fetch _ | Reset_release _ | Unsupported _ -> None
 
 let rec take n = function x :: rest when n > 0 -> x :: take (n - 1) rest | _ -> []
 

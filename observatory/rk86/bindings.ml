@@ -66,6 +66,7 @@ let fixture =
         fill_row = "outputs.obs_fill_row";
         frame = "outputs.obs_frame";
         underrun = "outputs.obs_underrun";
+        unsupported = "outputs.unsupported";
       };
   }
 
@@ -136,6 +137,7 @@ let top =
         fill_row = "outputs.obs_fill_row";
         frame = "outputs.obs_frame";
         underrun = "outputs.obs_underrun";
+        unsupported = "outputs.unsupported";
       };
   }
 
@@ -207,6 +209,7 @@ let top_verilator =
         fill_row = "TOP.obs_fill_row";
         frame = "TOP.obs_frame";
         underrun = "TOP.obs_underrun";
+        unsupported = "TOP.unsupported";
       };
   }
 
@@ -245,7 +248,6 @@ let top_unobserved =
     ("outputs.video_vrtc", video);
     ("outputs.video_active", video);
     ("outputs.obs_shadow", "the reset shadow, a probe of the tests");
-    ("outputs.unsupported", "a peripheral debug strobe that no model reads yet");
   ]
 
 let top_verilator_unobserved =
@@ -274,7 +276,6 @@ let top_verilator_unobserved =
     ("TOP.video_vrtc", video);
     ("TOP.video_active", video);
     ("TOP.obs_shadow", "the reset shadow, a probe of the tests");
-    ("TOP.unsupported", "a peripheral debug strobe that no model reads yet");
   ]
 
 (* what Vcd.wrap declares besides the circuit's ports *)

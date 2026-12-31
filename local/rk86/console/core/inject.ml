@@ -80,6 +80,7 @@ type what =
   | Stalled of { key : string }
   | Refused of string
   | Game_keys
+  | Unmodelled of string
 
 type note = { cycle : Clock.t; what : what }
 
@@ -95,6 +96,15 @@ let note_to_string { cycle; what } =
     | Stalled { key } -> Printf.sprintf "no watched fetch since %s was released" key
     | Refused m -> "refused: " ^ m
     | Game_keys -> "the program started: game keys"
+    | Unmodelled device ->
+        let part =
+          match device with
+          | "crtc" -> "an 8275"
+          | "ppi" -> "an 8255"
+          | "dma" -> "an 8257"
+          | _ -> "a ROM-disk"
+        in
+        Printf.sprintf "the program uses %s feature that is not modelled" part
   in
   Printf.sprintf "@%s %s" (Clock.to_string cycle) body
 

@@ -325,6 +325,51 @@ let field s =
   run ~stop:(stop_bits [ Frame ]) s 2_000_000;
   s.exec Close
 
+(* mvi a,a4; sta 8003; lda a000; jmp 0002, started by the monitor's G: an 8255 mode 1 word and a read
+   of the ROM disk, over and over, in both tiers *)
+let unsupported_program = "\x3e\xa4\x32\x03\x80\x3a\x00\xa0\xc3\x02\x00"
+
+let unsupported s =
+  List.iter
+    (fun tier ->
+      let image = s.image unsupported_program in
+      create ~tier ~image s;
+      let decoder =
+        Rk86_engine.Decode.create ~image:unsupported_program ~resolve:Fixture.images
+          (Samples.header ~tier ~watch:Watch.monitor)
+      in
+      let feed, _ = Fixture.fold_decode decoder in
+      let seen = ref false and taken = ref false in
+      let observe e =
+        match e with
+        | Rk86_observe.Events.Fetch { addr; _ } when addr = List.nth Watch.monitor 1 ->
+            taken := true
+        | _ -> (
+            match Rk86_observe.Events.to_text e with
+            | Some text when List.mem "unsupported" (String.split_on_char ' ' text) -> seen := true
+            | _ -> ())
+      in
+      let go clocks = List.iter observe (feed (s.exec_bytes (Run { clocks; stop = 0 }))) in
+      go 2_500_000;
+      (* a key is held until the monitor has it *)
+      List.iter
+        (fun name ->
+          taken := false;
+          keys s (Fixture.key name);
+          let rec hold n =
+            go 250_000;
+            if not !taken then
+              if n = 0 then failwith ("unsupported: the monitor did not take " ^ name)
+              else hold (n - 1)
+          in
+          hold 16;
+          keys s 0L;
+          go 500_000)
+        [ "G"; "enter" ];
+      if not !seen then failwith "unsupported: the program raised no strobe";
+      s.exec Close)
+    [ Samples.Console; Full ]
+
 (* what the engine alone is timed on *)
 let bench s =
   create s;
@@ -349,5 +394,6 @@ let all =
       ("fetch_phase", [], true, fetch_phase);
       ("memory", [ "ram"; "rom"; "shadow" ], true, memory);
       ("field", [], false, field);
+      ("unsupported", [], true, unsupported);
       ("bench", [], false, bench);
     ]

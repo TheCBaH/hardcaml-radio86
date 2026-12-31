@@ -55,10 +55,10 @@ const varint = (out, n) => {
     for (; n >= 0x80; n = Math.floor(n / 0x80)) out.push((n % 0x80) | 0x80);
     out.push(n);
 };
-// the header of rk86-samples/1, from the roles the module names
+// the header of rk86-samples/2, from the roles the module names
 function header(tier, keep, watch) {
     const roles = readCString(M._rk86_roles()).split(',').map((r) => r.split(':'));
-    const out = [...Buffer.from('rk86-samples/1\n'), tier === 'full' ? 0 : 1];
+    const out = [...Buffer.from('rk86-samples/2\n'), tier === 'full' ? 0 : 1];
     varint(out, keep.length);
     for (const i of keep) {
         const [name, width] = roles[i];

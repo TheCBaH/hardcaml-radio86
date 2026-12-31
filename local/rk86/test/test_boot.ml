@@ -163,7 +163,7 @@ let%expect_test "boot_to_prompt" =
             writes := []
           end)
         (fetch t);
-      if get t.o.unsupported = 1 then incr flagged;
+      if get t.o.unsupported <> 0 then incr flagged;
       match commit t with
       | Some c when c.write && c.addr >= 0x8000 ->
           writes := Printf.sprintf "%04x %02x" c.addr c.data :: !writes

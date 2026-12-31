@@ -67,12 +67,18 @@ type t =
   | Reset_release of { cycle : Rk86_clock.t }
       (** RESET falls at [cycle]: the first master clock without it. Only an observation given a
           watch set reports it. *)
+  | Unsupported of { cycle : Rk86_clock.t; devices : int }
+      (** An access that no model here stands for, on each master clock with its strobe: a bit for
+          each device, {!device_names}. *)
   | Action of { cycle : Rk86_clock.t; marker : Samples.marker }
       (** A session action of a sample stream, at its place in cycle order. It has no JSON. *)
 
 val cycle : t -> Rk86_clock.t
 val to_text : t -> string option
 val crtc_cycle : crtc -> Rk86_clock.t
+
+val device_names : int -> string list
+(** ["bus"], ["crtc"], ["ppi"] and ["dma"] for bits 0 to 3. *)
 
 val port_name : int -> string
 (** ["a"], ["b"], ["c"] or ["control"]. *)

@@ -22,8 +22,10 @@ type master = {
   hrq : bool option;
   dack : int option;
   tc : bool option;
+  unsupported : int option;
 }
-(** The roles of the commit record, PPI 1 and the DMA handshake, of one master clock. *)
+(** The roles of the commit record, PPI 1, the DMA handshake and the unmodelled accesses, of one
+    master clock. *)
 
 type video = {
   drq : bool option;

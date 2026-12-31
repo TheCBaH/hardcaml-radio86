@@ -25,7 +25,8 @@ and registers of `local/manifest.json`, the commit record (`bus_commit` and `bus
 `bus_data`, `bus_owner`), PPI 1 (the strobes `ppi_read` and `ppi_write`, the pins `ppi_pa`, `ppi_pb` and
 `ppi_pc`), the DMA controller (`hrq`, `dack` and `tc`; its HLDA is the CPU's) and the CRTC: its request
 `drq`, the displayed positions as it scans them (`scan` and the `scan_` roles), the row buffer it fills
-(`fill_buf`, `fill_field`, `fill_row`) and the strobes `frame` and `underrun`. Each waveform producer has
+(`fill_buf`, `fill_field`, `fill_row`) and the strobes `frame` and `underrun`; last, `unsupported`, a
+strobe each for the bus, the CRTC, PPI 1 and the DMA controller. Each waveform producer has
 a binding in `Bindings`, an OCaml value naming the path of every role and the sampling edge, so a new role
 does not compile until every binding names it.
 
@@ -34,8 +35,9 @@ clock, fed to `Commits` (a RESET between two ticks also reaches the next CPU fra
 `ppi` event: the register, the byte and the pins of that clock, those before a write. A master clock where
 DRQ, HRQ, HLDA, DACK or TC changes gives a `dma` event with the five. Of the CRTC, `scan` gives a `scan`
 event for each displayed position, a change of the fill target a `fill` event (a DMA commit goes to the
-target that holds on its clock), and the strobes `frame` and `underrun` events of those names. Every event
-carries its master cycle.
+target that holds on its clock), and the strobes `frame` and `underrun` events of those names. A clock
+with a bit of `unsupported` set, an access that no model here stands for, gives an `unsupported` event
+naming the devices. Every event carries its master cycle.
 `Commits.Mem_fold` folds the write commits over a baseline image.
 
 ```sh

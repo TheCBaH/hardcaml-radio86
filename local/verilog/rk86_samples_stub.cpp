@@ -1,4 +1,4 @@
-// The simulation build of rk86_top with an idle bench (Rk86.Top.circuit_loaded) under Verilator as a producer of rk86-samples/1
+// The simulation build of rk86_top with an idle bench (Rk86.Top.circuit_loaded) under Verilator as a producer of rk86-samples/2
 // batches, for rk86_engine_batched. It does what Rk86_engine.Cyclesim_api and Rk86_engine.Producer do
 // with a Cyclesim-API simulation, but steps, applies the scheduled actions, tags and encodes in C++:
 // one call per batch.
@@ -61,7 +61,7 @@ namespace {
     X(scan_rvv, obs_scan_rvv, 1) X(scan_hlgt, obs_scan_hlgt, 1)                                \
     X(scan_cursor, obs_scan_cursor, 1) X(fill_buf, obs_fill_buf, 1)                            \
     X(fill_field, obs_fill_field, 16) X(fill_row, obs_fill_row, 7) X(frame, obs_frame, 1)      \
-    X(underrun, obs_underrun, 1)
+    X(underrun, obs_underrun, 1) X(unsupported, unsupported, 4)
 
 enum Role : int {
 #define X(role, port, width) r_##role,
@@ -146,7 +146,7 @@ bool restored_monitor(std::vector<uint8_t>& monitor) {
 
 // the tags of Rk86_observe.Samples
 enum Tag : unsigned { scan_tag = 1, frame_tag = 2, underrun_tag = 4, fill_tag = 8, ppi_tag = 16,
-                      reset_tag = 32, fetch_tag = 64 };
+                      reset_tag = 32, fetch_tag = 64, unsupported_tag = 128 };
 
 // the entry kinds of the wire format, and the kinds of its markers
 enum : unsigned { k_record = 0, k_marker = 1, k_end = 2, m_keys = 0, m_reset = 1, m_load_start = 2,
@@ -370,13 +370,14 @@ struct Engine {
 
     template <class Value>
     void record(bool scan, bool frame, bool underrun, bool fill, bool ppi, bool reset, bool fetch,
-                Value get) {
+                bool unsupported, Value get) {
         out.push_back(k_record);
         varint(place(cycle, true));
         out.push_back(static_cast<uint8_t>((scan ? scan_tag : 0) | (frame ? frame_tag : 0) |
                                            (underrun ? underrun_tag : 0) | (fill ? fill_tag : 0) |
                                            (ppi ? ppi_tag : 0) | (reset ? reset_tag : 0) |
-                                           (fetch ? fetch_tag : 0)));
+                                           (fetch ? fetch_tag : 0) |
+                                           (unsupported ? unsupported_tag : 0)));
         if (fetch) {
             const uint64_t a = get(r_a);
             out.push_back(a & 0xff);
@@ -400,13 +401,15 @@ struct Engine {
         const bool fetch = top.dout_en && top.obs_tick && top.sync && top.dout == 0xa2 && fetch_of(top.a);
         const bool scan = top.obs_scan_strobe, frame = top.obs_frame, underrun = top.obs_underrun;
         const bool read_ = top.obs_ppi_read, ppi = read_ || top.obs_ppi_write;
+        const bool unsupported = top.unsupported != 0;
         const uint64_t rst = top.rst_in, fb = top.obs_fill_buf, ff = top.obs_fill_field,
                        fr = top.obs_fill_row;
         const bool reset = started && rst != last[r_rst_in];
         const bool fill = started && (fb != last[r_fill_buf] || ff != last[r_fill_field] ||
                                       fr != last[r_fill_row]);
-        if (!started || reset || scan || frame || underrun || ppi || fetch || fill)
-            record(scan, frame, underrun, fill, ppi, reset, fetch, [&](int i) { return value(i); });
+        if (!started || reset || scan || frame || underrun || ppi || fetch || fill || unsupported)
+            record(scan, frame, underrun, fill, ppi, reset, fetch, unsupported,
+                   [&](int i) { return value(i); });
         last[r_rst_in] = rst;
         last[r_fill_buf] = fb;
         last[r_fill_field] = ff;
@@ -424,12 +427,15 @@ struct Engine {
             high(r_dout_en) && high(r_tick) && high(r_sync) && d[r_dout] == 0xa2 && fetch_of(d[r_a]);
         const bool scan = high(r_scan), frame = high(r_frame), underrun = high(r_underrun);
         const bool read_ = high(r_ppi_read), ppi = read_ || high(r_ppi_write);
+        const bool unsupported = high(r_unsupported);
         const bool reset = differs(r_rst_in);
         const bool fill = differs(r_fill_buf) || differs(r_fill_field) || differs(r_fill_row);
         bool send = !started || reset || scan || frame || underrun || ppi || fetch || fill ||
-                    high(r_bus_commit);
+                    unsupported || high(r_bus_commit);
         for (int i = 0; !send && i < roles; i++) send = differs(i);
-        if (send) record(scan, frame, underrun, fill, ppi, reset, fetch, [&](int i) { return d[i]; });
+        if (send)
+            record(scan, frame, underrun, fill, ppi, reset, fetch, unsupported,
+                   [&](int i) { return d[i]; });
         std::memcpy(last, d, sizeof d);
         started = true;
         fetched = fetch;

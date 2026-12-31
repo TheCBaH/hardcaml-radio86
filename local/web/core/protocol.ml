@@ -6,7 +6,7 @@ module Decode = Rk86_session.Decode
 module Loop = Rk86_console_core.Loop
 module Regs = I8080_core.Regs
 
-let version = "rk86-web/1"
+let version = "rk86-web/2"
 
 type step_kind = Debug.step_kind = Tstate | Instr | Frame
 type view = Loop.mem_view = Physical | Cpu
@@ -36,7 +36,7 @@ type to_worker =
 
 type from_worker =
   | Ready of { version : string; build : string; backend : string }
-  | Ack of { id : int; queued : bool }
+  | Ack of { id : int }
   | Frame of {
       clock : Clock.t;
       rows : int;
@@ -50,7 +50,7 @@ type from_worker =
       rate : float;
       tier : Samples.tier;
       policy : Inject.policy;
-      state : [ `Running | `Paused | `Switching of float | `Stepping | `Failed ];
+      state : [ `Running | `Paused | `Stepping | `Failed ];
     }
   | Glyphs of Glyph_atlas.t
   | Note of string
@@ -153,7 +153,7 @@ let from_worker_wire = function
   | Ready { version; build; backend } ->
       message "ready"
         [ ("version", String version); ("build", String build); ("backend", String backend) ]
-  | Ack { id = n; queued } -> message "ack" [ id n; ("queued", Bool queued) ]
+  | Ack { id = n } -> message "ack" [ id n ]
   | Frame { clock; rows; columns; codes; attrs; cursor } ->
       message "frame"
         [
@@ -171,7 +171,6 @@ let from_worker_wire = function
         | `Paused -> [ ("state", String "paused") ]
         | `Stepping -> [ ("state", String "stepping") ]
         | `Failed -> [ ("state", String "failed") ]
-        | `Switching done_ -> [ ("state", String "switching"); ("progress", Float done_) ]
       in
       message "status"
         ([
@@ -390,8 +389,7 @@ let from_worker_of_wire w =
       Ok (Ready { version; build; backend })
   | "ack" ->
       let* id = get w "id" Wire.int in
-      let* queued = get w "queued" Wire.bool in
-      Ok (Ack { id; queued })
+      Ok (Ack { id })
   | "frame" ->
       let* clock = get w "clock" clock in
       let* rows = get w "rows" Wire.int in
@@ -415,9 +413,6 @@ let from_worker_of_wire w =
         | "paused" -> Ok `Paused
         | "stepping" -> Ok `Stepping
         | "failed" -> Ok `Failed
-        | "switching" ->
-            let* done_ = get w "progress" Wire.float in
-            Ok (`Switching done_)
         | _ -> Result.error "bad state"
       in
       Ok (Status { cycle; rate; tier; policy; state })

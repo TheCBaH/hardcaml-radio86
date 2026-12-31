@@ -135,6 +135,16 @@ module Make (E : Rk86_session.Engine.S) : sig
 
   (** {2 Switching the tier} *)
 
+  val set_tier : t -> Rk86_stream.Samples.tier -> (unit, string) result
+  (** Changes the tier of the engine at the clock the loop is at, between two rounds. No clock runs:
+      the machine, the injector, the log, the notes, the last screen and the break set stay, and the
+      decoder goes on as {!Rk86_session.Decode.retier} says. An error (an engine that cannot read its
+      RAM, or a {!retier} in flight) leaves the loop as it was. *)
+
+  (** {2 The same by a replay}
+
+      The reference for {!set_tier} in the tests. *)
+
   type retier
 
   val retier_start : ?slice:int -> t -> Rk86_stream.Samples.tier -> retier

@@ -8,6 +8,7 @@ module Shim = struct
   external create : shim -> int -> int array -> int array -> string -> handle = "create"
   [@@mel.send]
 
+  external set_tier : shim -> handle -> int -> int array -> int = "setTier" [@@mel.send]
   external stage : shim -> handle -> string -> string -> int = "stage" [@@mel.send]
   external keys : shim -> handle -> float -> int -> int -> int -> int = "keys" [@@mel.send]
   external reset : shim -> handle -> float -> int = "reset" [@@mel.send]
@@ -24,6 +25,7 @@ module Shim = struct
 
   let roles () = roles shim
   let create ~tier ~keep ~watch ~image = create shim tier keep watch image
+  let set_tier h ~tier ~keep = set_tier shim h tier keep
   let stage h ~image ~sha256 = stage shim h image sha256
   let keys h ~cycle ~low ~high ~modifiers = keys shim h cycle low high modifiers
   let reset h ~cycle = reset shim h cycle

@@ -1,5 +1,5 @@
 // The page: the worker's frames on the canvas and its status, and the keyboard and controls as
-// messages to it (rk86-web/1).
+// messages to it (rk86-web/2).
 import { download } from './download.mjs';
 import { keyUse } from './keys.mjs';
 import {
@@ -8,7 +8,6 @@ import {
     parseAddress,
     registers,
     reportText,
-    stateText,
     HINTS,
     debugButton,
     listText,
@@ -58,7 +57,7 @@ const empty = { snapshot: null, trail: [], events: [], report: null };
 const commands = ['run', 'pause', 'step-tstate', 'step-instr', 'step-frame'];
 
 function paneButtons() {
-    const full = pane.tier === 'full' && pane.state !== 'switching' && !failed;
+    const full = pane.tier === 'full' && !failed;
     for (const name of commands) element(name).disabled = !full;
     element('run').disabled = !full || pane.state === 'running';
     element('pause').disabled = !full || pane.state === 'paused';
@@ -163,12 +162,12 @@ const receive = {
     status(m) {
         const seconds = (Number(m.cycle) / 16e6).toFixed(1);
         element('status').textContent =
-            `${seconds} s  ${Math.round(100 * m.rate)}%  ${stateText(m)}  tier: ${m.tier}  keys: ${m.policy}`;
+            `${seconds} s  ${Math.round(100 * m.rate)}%  ${m.state}  tier: ${m.tier}  keys: ${m.policy}`;
         if (document.activeElement !== element('policy')) element('policy').value = m.policy;
         if (m.tier === 'console' && pane.tier === 'full') clearPane();
         pane.tier = m.tier;
         pane.state = m.state;
-        element('pane-state').textContent = stateText(m);
+        element('pane-state').textContent = m.state;
         paneButtons();
         if (m.state === 'failed') fail();
     },
@@ -198,7 +197,7 @@ function start() {
         cause = e.message || 'the worker failed';
         fail();
     };
-    send('hello', { version: 'rk86-web/1' });
+    send('hello', { version: 'rk86-web/2' });
 }
 
 // a new worker, and the page as it was at the start but for the speed
@@ -272,9 +271,8 @@ element('close').addEventListener('click', () => {
     focusScreen();
 });
 element('debug').addEventListener('click', () => {
-    // the status names the tier the machine is in: a switch goes to the other, and cancelling asks for this
-    const full = pane.tier === 'full';
-    send('debug', { on: pane.state === 'switching' ? full : !full });
+    // the status names the tier the machine is in
+    send('debug', { on: pane.tier !== 'full' });
     focusScreen();
 });
 const budget = () => {

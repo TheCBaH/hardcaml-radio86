@@ -89,6 +89,7 @@ type t = {
   crtc : crtc;
   group : group;
   closed : row list;  (** not yet compared, newest first *)
+  cut : int option;  (** the field whose fill was under way when the feed started, until one later *)
 }
 
 let empty target since = { target; since; fed = []; starved = false }
@@ -100,7 +101,17 @@ let init =
     crtc = { expected = 0; visible = false; on = false; was_off = true };
     group = empty None Clock.zero;
     closed = [];
+    cut = None;
   }
+
+(* the channel's DACK is not known before the handshake says *)
+let resume t =
+  let cut = match t.group.target with Some f -> f.field | None -> t.cut in
+  { init with dack = None; cut }
+
+(* the field number has 16 bits and wraps *)
+let covers t (f : Raster.frame) =
+  match (t.cut, f.field) with Some cut, Some n -> (cut - n) land 0xffff >= 0x8000 | _ -> true
 
 let row_of (g : group) =
   let field, row = match g.target with Some f -> (f.field, f.row) | None -> (None, None) in
@@ -221,4 +232,5 @@ let compare t (f : Raster.frame) =
   let report = go 0 ~starved:false ~ended:false 0 [] [] [] in
   let after (r : row) = match (r.field, f.field) with Some a, Some b -> a > b | _ -> false in
   let crtc = { t.crtc with was_off = not t.crtc.on } in
-  ({ t with closed = List.filter after t.closed; crtc }, report)
+  let cut = if covers t f then None else t.cut in
+  ({ t with closed = List.filter after t.closed; crtc; cut }, report)

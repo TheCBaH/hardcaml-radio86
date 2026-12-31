@@ -91,6 +91,7 @@ module Abi = struct
       char ptr ->
       char ptr ->
       unit ptr;
+    set_tier : unit ptr -> int -> int ptr -> int -> int;
     stage : unit ptr -> char ptr -> string -> int;
     action : unit ptr -> int64 -> int -> int64 -> int64 -> int;
     run : unit ptr -> int64 -> int -> int64;
@@ -114,6 +115,7 @@ module Abi = struct
         f "rk86_create"
           (int @-> ptr int @-> int @-> ptr uint16_t @-> int @-> ptr char @-> ptr char @-> ptr char
           @-> returning (ptr void));
+      set_tier = f "rk86_set_tier" (ptr void @-> int @-> ptr int @-> int @-> returning int);
       stage = f "rk86_stage" (ptr void @-> ptr char @-> string @-> returning int);
       action =
         f "rk86_action" (ptr void @-> int64_t @-> int @-> int64_t @-> int64_t @-> returning int);
@@ -145,6 +147,13 @@ let roles_text tier =
   String.concat ","
     (List.map (fun (name, width) -> Printf.sprintf "%s:%d" name width) (Samples.roles tier))
 
+let tier_code : Samples.tier -> int = function Full -> 0 | Console -> 1
+
+(* the Full index of each role the tier sends *)
+let keep (header : Samples.header) =
+  let full = List.map fst (Samples.roles Samples.Full) in
+  List.map (fun (name, _) -> Option.get (List.find_index (String.equal name) full)) header.roles
+
 module Make (O : sig
   val options : options
 end) =
@@ -152,8 +161,8 @@ struct
   type t = {
     lib : Abi.t;
     h : unit ptr;
-    header : Samples.header;
-    header_bytes : string;
+    mutable header : Samples.header;
+    mutable header_bytes : string;
     images : sha256:string -> string;
     mutable schedule : Rk86_engine.Session.Schedule.t;
     mutable cycle : Clock.t;
@@ -170,19 +179,14 @@ struct
             failwith "the stub's roles differ from the sample stream's";
           lib)
     in
-    let full = List.map fst (Samples.roles Samples.Full) in
-    let keep =
-      List.map (fun (name, _) -> Option.get (List.find_index (String.equal name) full)) header.roles
-    in
     let image = Rk86.Sim.image image in
     let bytes = CArray.make char (String.length image) in
     String.iteri (CArray.set bytes) image;
-    let keep = array int keep and watch = array uint16_t (List.map Unsigned.UInt16.of_int watch) in
+    let keep = array int (keep header)
+    and watch = array uint16_t (List.map Unsigned.UInt16.of_int watch) in
     let h =
-      lib.create
-        (match tier with Samples.Full -> 0 | Console -> 1)
-        (CArray.start keep) (List.length header.roles) (CArray.start watch)
-        (List.length header.watch) (CArray.start bytes) (from_voidp char null)
+      lib.create (tier_code tier) (CArray.start keep) (List.length header.roles)
+        (CArray.start watch) (List.length header.watch) (CArray.start bytes) (from_voidp char null)
         (from_voidp char null)
     in
     let t =
@@ -205,6 +209,16 @@ struct
 
   let header t = t.header
   let header_bytes t = t.header_bytes
+
+  let set_tier t tier =
+    if tier <> t.header.tier then begin
+      let header = Samples.header ~tier ~watch:t.header.watch in
+      let roles = array int (keep header) in
+      if t.lib.set_tier t.h (tier_code tier) (CArray.start roles) (List.length header.roles) <> 0
+      then invalid_arg "Rk86_engine_batched.set_tier";
+      t.header <- header;
+      t.header_bytes <- Producer.header_bytes (Producer.create header)
+    end
 
   let queue t kind a b =
     if t.lib.action t.h (Clock.to_int64 t.cycle) kind a b <> 0 then

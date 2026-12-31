@@ -25,6 +25,13 @@ let create ?(image = "") ~resolve header =
     analysis = Analysis.init ~ram:(Rk86_spec.Ram.image image) ();
   }
 
+let retier t header ~ram =
+  {
+    t with
+    decoder = Observe.retier t.decoder header;
+    analysis = Analysis.retier t.analysis ~ram:(Rk86_spec.Ram.image ram);
+  }
+
 let fold t events =
   (* not List.concat_map: under Melange it takes a frame of the stack for each event that gives no
      record *)

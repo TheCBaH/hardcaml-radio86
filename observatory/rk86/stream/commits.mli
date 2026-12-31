@@ -49,6 +49,12 @@ type out = Commit of commit | Reset of reset | Discarded of discarded | Note of 
 type t
 
 val init : t
+
+val resume : t -> t
+(** The state for a capture that goes on from [t] without the samples in between: its clock, epoch
+    and RESET level. A CPU strobe active at the next sample is taken as committed already. *)
+
+val epoch : t -> int
 val step : t -> sample -> t * out list
 
 val finish : last:Rk86_clock.t -> t -> out list

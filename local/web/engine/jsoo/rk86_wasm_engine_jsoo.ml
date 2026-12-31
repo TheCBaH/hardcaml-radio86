@@ -11,6 +11,7 @@ module Shim = struct
   let create ~tier ~keep ~watch ~image =
     call "create" [| arg tier; arg (Js.array keep); arg (Js.array watch); bytes image |]
 
+  let set_tier h ~tier ~keep = call "setTier" [| arg h; arg tier; arg (Js.array keep) |]
   let stage h ~image ~sha256 = call "stage" [| arg h; bytes image; bytes sha256 |]
 
   let keys h ~cycle ~low ~high ~modifiers =

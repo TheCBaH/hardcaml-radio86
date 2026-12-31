@@ -10,6 +10,8 @@ type op =
       watch : int list;
       image : string option;  (** A file next to the script; none is a zero RAM. *)
     }
+  | Tier of { tier : Rk86_stream.Samples.tier; keep : int list }
+      (** As [Create]'s; an index the engine does not have is refused. *)
   | Stage of { sha256 : string; image : string }
   | Action of { cycle : Rk86_clock.t; kind : int; a : int64; b : int64 }
   | Run of { clocks : int; stop : int }  (** [stop] is a mask of {!Rk86_session.Stop.bit}. *)
@@ -34,6 +36,7 @@ module type Abi = sig
   val create :
     tier:Rk86_stream.Samples.tier -> keep:int list -> watch:int list -> image:string -> engine
 
+  val set_tier : engine -> tier:Rk86_stream.Samples.tier -> keep:int list -> int
   val stage : engine -> image:string -> sha256:string -> int
   val action : engine -> cycle:Rk86_clock.t -> kind:int -> a:int64 -> b:int64 -> int
   val run : engine -> clocks:int -> stop:int -> string

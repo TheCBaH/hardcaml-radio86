@@ -49,6 +49,14 @@ type t
 
 val init : t
 
+val resume : t -> t
+(** A new feed for a capture that goes on where [t] is, without the transfers [t] saw: the DACK is
+    unknown until a {!Events.Dma}, and the CRTC's attribute mode until the CPU programs it. *)
+
+val covers : t -> Raster.frame -> bool
+(** Whether the feed saw the whole fill of the frame's field, for {!compare}'s report to mean
+    something: not so for the fields up to the one being filled at {!resume}. *)
+
 val step : t -> Events.t -> t * row list
 (** A group, when the fill moves on. *)
 

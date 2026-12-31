@@ -8,7 +8,7 @@ module Decode = Rk86_engine.Decode
 module Fixture = Rk86_engine_fixture.Fixture
 module E = Rk86_engine.Cyclesim_engine
 
-type t = { e : E.t; d : Decode.t; mutable events : Events.t list }
+type t = { e : E.t; mutable d : Decode.t; mutable events : Events.t list }
 
 let start () =
   let e = E.create ~tier:Full ~images:Fixture.images ~image:"" () in
@@ -92,5 +92,29 @@ let%expect_test "the first fetch of the cold boot, after RESET and after a load"
     load: none
     load, paused: none
     after the load: pc is the fetch, raw pc pc + 1, clock is the accepted one, epoch 2, 0 complete in the epoch
+      registers equal the instruction's
+    |}]
+
+let switch t tier =
+  let ram = Option.get (E.ram t.e) in
+  E.set_tier t.e tier;
+  t.d <-
+    Decode.retier t.d (E.header t.e) ~ram:(String.init Rk86.Ram.words (fun a -> Char.chr (ram a)))
+
+let%expect_test "after a switch of tier there are no registers until the next accepted fetch" =
+  let t = start () in
+  accept t;
+  switch t Console;
+  run t 3_000;
+  show t "console";
+  switch t Full;
+  show t "full again";
+  accept t;
+  show t "the next fetch";
+  [%expect
+    {|
+    console: none
+    full again: none
+    the next fetch: pc is the fetch, raw pc pc + 1, clock is the accepted one, epoch 0, 0 complete in the epoch
       registers equal the instruction's
     |}]

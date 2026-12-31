@@ -6,4 +6,8 @@ let%expect_test "breaks" =
 
 let%expect_test "mem" =
   S.mem ();
-  [%expect {| memory: both views read the replacement engine |}]
+  [%expect {| memory: both views read the engine of the new tier |}]
+
+let%expect_test "many" =
+  S.many ();
+  [%expect {| 20 switches in a row: the same as a run that never switched |}]

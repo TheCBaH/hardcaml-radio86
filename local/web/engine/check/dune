@@ -4,11 +4,16 @@
 
 (library
  (name rk86_engine_check)
- (modules rk86_engine_check rk86_loop_check)
+ (modules
+  rk86_engine_check
+  rk86_loop_check
+  rk86_tier_check
+  rk86_retier_check)
  (modes byte native melange)
  (libraries
   callscript
   rk86_console_core
+  rk86_retier_compare
   rk86_session
   rk86_stream
   i8080_core

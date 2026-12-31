@@ -23,6 +23,13 @@ val create : ?image:string -> resolve:(sha256:string -> string) -> Rk86_stream.S
 (** [image] is the engine's initial image; [resolve] gives that of each load (a {!Bundle.resolve}, or
     a live session's table). *)
 
+val retier : t -> Rk86_stream.Samples.header -> ram:string -> t
+(** A decoder for the batches after the engine's {!Engine.S.set_tier}, at the clock [t] is at:
+    [header] is the engine's new one and [ram] its RAM from 0000 at that clock. [t] is left as it
+    was. See {!Rk86_stream.Observe.retier} and {!Rk86_stream.Analysis.retier} for what carries
+    over: T-state numbers and instruction indexes count from the switch, and in the [Full] tier the
+    first events may hold one note that the capture began mid-instruction. *)
+
 val batch : t -> string -> (out, string) result
 (** The next batch of the stream. *)
 

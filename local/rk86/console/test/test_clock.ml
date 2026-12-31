@@ -3,7 +3,11 @@ module Samples = Rk86_observe.Samples
 
 (* an engine whose machine does nothing: batches without entries *)
 module Idle = struct
-  type t = { header : Samples.header; writer : Samples.Writer.t; mutable cycle : Rk86_clock.t }
+  type t = {
+    mutable header : Samples.header;
+    writer : Samples.Writer.t;
+    mutable cycle : Rk86_clock.t;
+  }
 
   let create ~tier ?(watch = []) ?images:_ ~image:_ () =
     let header = Samples.header ~tier ~watch in
@@ -12,6 +16,10 @@ module Idle = struct
   let header t = t.header
   let header_bytes t = Samples.Writer.header t.writer
   let apply _ _ = ()
+
+  let set_tier t tier =
+    t.header <- Samples.header ~tier ~watch:t.header.watch;
+    Samples.Writer.set_header t.writer t.header
 
   let run t ~clocks ?stop:_ () =
     t.cycle <- Rk86_clock.add_int t.cycle clocks;

@@ -29,11 +29,12 @@ let i_fill = [| ix "fill_buf"; ix "fill_field"; ix "fill_row" |]
 type phase = Idle | Latched of int | Dbin_seen of int
 
 type t = {
-  header : Samples.header;
+  mutable header : Samples.header;
   writer : Samples.Writer.t;
-  keep : int array;  (** the dense index of each role of the tier *)
+  mutable keep : int array;  (** the dense index of each role of the tier *)
   prev : int array;
   mutable started : bool;
+  mutable force : bool;  (** send the next clock whatever the tier's rules *)
   mutable fetched : int option;
   mutable read : bool;
   mutable phase : phase;
@@ -41,13 +42,16 @@ type t = {
   mutable fired : Stop.t;
 }
 
+let keep (header : Samples.header) = Array.of_list (List.map (fun (n, _) -> ix n) header.roles)
+
 let create ?start (header : Samples.header) =
   {
     header;
     writer = Samples.Writer.create ?start header;
-    keep = Array.of_list (List.map (fun (n, _) -> ix n) header.roles);
+    keep = keep header;
     prev = Array.make (List.length dense_roles) 0;
     started = false;
+    force = false;
     fetched = None;
     read = false;
     phase = Idle;
@@ -57,6 +61,15 @@ let create ?start (header : Samples.header) =
 
 let header t = t.header
 let header_bytes t = Samples.Writer.header t.writer
+
+let set_tier t tier =
+  if tier <> t.header.tier then begin
+    let header = Samples.header ~tier ~watch:t.header.watch in
+    t.header <- header;
+    t.keep <- keep header;
+    Samples.Writer.set_header t.writer header;
+    t.force <- true
+  end
 
 let advance t d =
   let high i = d.(i) <> 0 in
@@ -98,7 +111,7 @@ let observe t ~cycle (d : int array) =
   let fill = Array.exists differs i_fill in
   let strobes = scan || frame || underrun || ppi || unsupported || fetched <> None in
   let send =
-    (not t.started) || reset || strobes || fill
+    t.force || (not t.started) || reset || strobes || fill
     ||
     match t.header.tier with
     | Samples.Console -> false
@@ -130,6 +143,7 @@ let observe t ~cycle (d : int array) =
   end;
   Array.blit d 0 t.prev 0 (Array.length d);
   t.started <- true;
+  t.force <- false;
   t.fetched <- fetched;
   t.read <- ppi_read;
   t.fired <-

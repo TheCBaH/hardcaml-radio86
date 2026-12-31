@@ -64,6 +64,14 @@ export function rk86Engine(M) {
                 return M._rk86_create(tier, k, keep.length, w, watch.length, i);
             });
         },
+        // -1 for a bad tier or role
+        setTier(h, tier, keep) {
+            return withMemory([4 * keep.length], (k) => {
+                const heap = new DataView(M.HEAPU8.buffer);
+                keep.forEach((role, n) => heap.setInt32(k + 4 * n, role, true));
+                return M._rk86_set_tier(h, tier, k, keep.length);
+            });
+        },
         stage(h, bytes, digest) {
             image(bytes);
             return withMemory([ramWords, digest.length + 1], (i, d) => {

@@ -42,8 +42,9 @@ let step t e =
     List.fold_left
       (fun (feed, out) (f : Raster.frame) ->
         if f.complete then
+          let covered = Dma_feed.covers feed f in
           let feed, report = Dma_feed.compare feed f in
-          (feed, out @ [ Field f; Field_check report ])
+          (feed, out @ (Field f :: (if covered then [ Field_check report ] else [])))
         else (feed, out @ [ Field f ]))
       (feed, []) frames
   in
@@ -72,3 +73,4 @@ let records ?ram events =
   |> Seq.concat_map (fun (_, l) -> List.to_seq l)
 
 let rebase t ~ram = { t with vram = Vram.init ~ram (); monitor = Monitor.init ~ram () }
+let retier t ~ram = { (rebase t ~ram) with feed = Dma_feed.resume t.feed; bus = Bus_owner.resume }

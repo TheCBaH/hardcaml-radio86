@@ -30,6 +30,7 @@ type target = { field : int option; row : int option; since : Clock.t }
 type t = {
   clocked : Clocked.t;
   hlda : bool;
+  known : bool;  (** HLDA has been seen, or the capture began before it could rise *)
   at : Clock.t;  (** The master cycle up to which HLDA time is counted. *)
   target : target option;
   acc : counts;
@@ -42,11 +43,14 @@ let init =
   {
     clocked = Clocked.init;
     hlda = false;
+    known = true;
     at = Clock.zero;
     target = None;
     acc = zero;
     sofar = (zero, 0, Clock.zero);
   }
+
+let resume = { init with known = false }
 
 let plus (a : counts) (b : counts) : counts =
   {
@@ -113,21 +117,28 @@ let apply t (e : Events.t) =
       let t = account t d.cycle in
       match d.hlda with
       | Some h ->
-          let rise = h && not t.hlda in
-          ({ t with hlda = h; acc = { t.acc with bursts = t.acc.bursts + Bool.to_int rise } }, [])
+          let rise = t.known && h && not t.hlda in
+          ( {
+              t with
+              hlda = h;
+              known = true;
+              acc = { t.acc with bursts = t.acc.bursts + Bool.to_int rise };
+            },
+            [] )
       | None -> (t, []))
   | Crtc (Fill f) -> retarget t f
   | Bus (Commit c) -> (
       match c.owner with
       | Some Cpu ->
           let v =
-            if t.hlda then [ Violation { cycle = c.cycle; what = "CPU commit while HLDA is high" } ]
+            if t.known && t.hlda then
+              [ Violation { cycle = c.cycle; what = "CPU commit while HLDA is high" } ]
             else []
           in
           ({ t with acc = { t.acc with cpu = t.acc.cpu + 1 } }, v)
       | Some Dma ->
           let v =
-            if t.hlda then []
+            if t.hlda || not t.known then []
             else [ Violation { cycle = c.cycle; what = "DMA commit while HLDA is low" } ]
           in
           ({ t with acc = { t.acc with bytes = t.acc.bytes + 1 } }, v)

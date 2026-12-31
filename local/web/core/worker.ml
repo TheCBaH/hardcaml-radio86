@@ -79,13 +79,6 @@ module Make (E : Rk86_session.Engine.S) (H : Host) = struct
     | Running  (** A [Run] under way. *)
     | Stepping  (** A [Step] under way. *)
     | Failed  (** After an exception: nothing runs, and only the log is of use. *)
-    | Switching of {
-        retier : Loop.retier;
-        goal : Samples.tier;
-        before : mode;
-            (** What the loop goes on as, if the switch ends in a cancel or a failure. *)
-        progress : float;
-      }
 
   type session = {
     loop : Loop.t;
@@ -93,6 +86,8 @@ module Make (E : Rk86_session.Engine.S) (H : Host) = struct
     delay : float ref;  (** what the pacer asks before the next round *)
     debug : Debug.t;
     mutable mode : mode;
+    mutable entering : Clock.t option;
+        (** The step under way enters the debugger: the clock its budget ends at. *)
     mutable scheduled : bool;  (** A turn waits to run. *)
     mutable trail : string list;  (** Newest first. *)
     events : Events.t list array;  (** Newest first, for each of the {!sources}. *)
@@ -116,7 +111,6 @@ module Make (E : Rk86_session.Engine.S) (H : Host) = struct
       | Live | Running -> `Running
       | Held -> `Paused
       | Stepping -> `Stepping
-      | Switching { progress; _ } -> `Switching progress
       | Failed -> `Failed
     in
     send
@@ -162,12 +156,33 @@ module Make (E : Rk86_session.Engine.S) (H : Host) = struct
 
   let anchor s = Pacer.set_speed s.pacer ~cycle:(Loop.cycle s.loop) (Pacer.speed s.pacer)
 
+  (* The command under way has ended. A step that enters the debugger goes on until an instruction is
+     in the trail: the fetch of the next closes it, so that takes two. *)
+  let stopped s (report : Debug.stop_report) =
+    let left =
+      match s.entering with Some until -> Clock.diff until (Loop.cycle s.loop) | None -> 0
+    in
+    match (s.entering, report) with
+    | Some _, Target hits when s.trail = [] && left > 0 && not (Rk86_session.Stop.mem hits Break) ->
+        Debug.start s.debug (Step (Instr, Some left))
+    | entering, _ ->
+        (* the budget to report is the whole step's, not what was left of it *)
+        let report : Debug.stop_report =
+          match (entering, report) with
+          | Some _, Exhausted _ -> Exhausted { budget = Debug.step_budget }
+          | _ -> report
+        in
+        s.entering <- None;
+        s.mode <- Held;
+        status s;
+        debug_state s (Some report)
+
   (* a round of the machine: free, or for the command under way *)
   let round s =
     Loop.set_slice s.loop (Pacer.slice s.pacer);
     last := None;
     s.delay := 0.;
-    let stopped =
+    let ended =
       match s.mode with
       | Live ->
           last := Some (Loop.round s.loop);
@@ -180,45 +195,13 @@ module Make (E : Rk86_session.Engine.S) (H : Host) = struct
         Pacer.after_round s.pacer ~cycle:(Loop.cycle s.loop) ~clocks:batch.clocks ~ms:batch.ms)
       !last;
     frames s;
-    match stopped with
-    | Some report ->
-        s.mode <- Held;
-        status s;
-        debug_state s (Some report)
+    match ended with
+    | Some report -> stopped s report
     | None ->
         if H.now_ms () >= s.status_due || Inject.policy (Loop.inject s.loop) <> s.shown then
           status s
 
-  let switched s goal =
-    forget s;
-    anchor s;
-    match goal with
-    | Samples.Full ->
-        (* the replay shows nothing to the pane: one instruction fills the registers, trail and events *)
-        Debug.start s.debug (Step (Instr, None));
-        s.mode <- Stepping;
-        status s
-    | Console ->
-        s.mode <- Live;
-        status s
-
-  let step_switch s (r : Loop.retier) goal before =
-    match Loop.retier_step r with
-    | `Progress p ->
-        s.mode <- Switching { retier = r; goal; before; progress = p };
-        s.delay := 0.;
-        status s
-    | `Done -> switched s goal
-    | `Failed m ->
-        s.mode <- before;
-        error ("switching the tier: " ^ m);
-        status s
-
-  let turn s =
-    match s.mode with
-    | Switching { retier; goal; before; _ } -> step_switch s retier goal before
-    | Held | Failed -> ()
-    | Live | Running | Stepping -> round s
+  let turn s = match s.mode with Held | Failed -> () | Live | Running | Stepping -> round s
 
   let fail s e =
     s.mode <- Failed;
@@ -250,6 +233,7 @@ module Make (E : Rk86_session.Engine.S) (H : Host) = struct
       delay;
       debug = Debug.create ();
       mode = Live;
+      entering = None;
       scheduled = false;
       trail = [];
       events = Array.make (Array.length sources) [];
@@ -258,42 +242,45 @@ module Make (E : Rk86_session.Engine.S) (H : Host) = struct
       shown = Monitor;
     }
 
-  let start_switch s goal before =
-    let retier = Loop.retier_start s.loop goal in
-    s.mode <- Switching { retier; goal; before; progress = 0. };
-    status s;
-    schedule s 0.
-
-  (* the page wants the debugger on or off; the opposite of a switch in flight cancels it *)
-  let debugger s on =
-    let goal : Samples.tier = if on then Full else Console in
-    match s.mode with
-    | Switching { retier; goal = g; before; _ } when g <> goal ->
-        Loop.retier_cancel retier;
-        s.mode <- before;
+  (* the machine changes its tier where it is; into [Full] it then steps until the pane has an
+     instruction to show *)
+  let switch s (tier : Samples.tier) =
+    match Loop.set_tier s.loop tier with
+    | Error m ->
+        error ("switching the tier: " ^ m);
+        status s
+    | Ok () ->
+        forget s;
+        anchor s;
+        (match tier with
+        | Full ->
+            s.entering <- Some (Clock.add_int (Loop.cycle s.loop) Debug.step_budget);
+            Debug.start s.debug (Step (Instr, None));
+            s.mode <- Stepping
+        | Console ->
+            s.entering <- None;
+            Loop.also s.loop Rk86_session.Stop.none;
+            s.mode <- Live);
         status s;
         schedule s 0.
-    | Switching _ -> ()
+
+  (* the page wants the debugger on or off *)
+  let debugger s on =
+    match s.mode with
     | Failed -> ()
-    | Live -> if on then start_switch s goal Live
+    | Live -> if on then switch s Full
     | Held when on -> debug_state s None
-    | Running | Stepping | Held ->
-        if on then ()
-        else begin
-          Debug.start s.debug Pause;
-          Loop.also s.loop Rk86_session.Stop.none;
-          start_switch s goal Held
-        end
+    | Running | Stepping | Held -> if not on then switch s Console
 
   let command s (c : Debug.command) =
     match (s.mode, c) with
     | Failed, _ -> ()
     | Live, _ -> error "the debugger is off"
-    | Switching _, _ -> error "the tier is being switched"
     | Held, Pause -> ()
     | (Running | Stepping), Pause -> Debug.start s.debug Pause
     | (Held | Running | Stepping), (Run _ | Step _) ->
         (match s.mode with Held -> anchor s | _ -> ());
+        s.entering <- None;
         Debug.start s.debug c;
         s.mode <- (match c with Run _ -> Running | _ -> Stepping);
         status s;
@@ -331,7 +318,7 @@ module Make (E : Rk86_session.Engine.S) (H : Host) = struct
       s.keys <- keys;
       List.iter request rs
     in
-    let ack id = send (Ack { id; queued = Loop.frozen s.loop }) in
+    let ack id = send (Ack { id }) in
     match message with
     | Hello _ -> error "already started"
     | Key { id; down; code; key; ctrl; shift = _ } ->
@@ -373,7 +360,7 @@ module Make (E : Rk86_session.Engine.S) (H : Host) = struct
   (* a failed machine only gives its log *)
   let dispatch s (message : Protocol.to_worker) =
     match (s.mode, message) with
-    | Failed, (Export _ | Hello _) | (Live | Held | Running | Stepping | Switching _), _ -> (
+    | Failed, (Export _ | Hello _) | (Live | Held | Running | Stepping), _ -> (
         try handle s message with e -> fail s e)
     | Failed, _ -> error "the machine has stopped: Reset starts it again"
 

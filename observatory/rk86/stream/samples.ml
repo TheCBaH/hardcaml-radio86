@@ -198,8 +198,8 @@ let m_load_done = 3
 
 module Writer = struct
   type t = {
-    header : header;
-    widths : int array;
+    mutable header : header;
+    mutable widths : int array;
     b : Buffer.t;
     mutable start : Clock.t;
     mutable prev : Clock.t;  (** the cycle of the last entry, or the start *)
@@ -221,6 +221,12 @@ module Writer = struct
     }
 
   let header t = encode_header t.header
+  let widths header = Array.of_list (List.map snd header.roles)
+
+  (* markers do not depend on the roles, so those not yet in a batch stay *)
+  let set_header t header =
+    t.header <- header;
+    t.widths <- widths header
 
   let place t cycle ~record =
     if Clock.O.(cycle < t.prev) || (t.recorded && Clock.equal cycle t.prev) then

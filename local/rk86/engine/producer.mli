@@ -10,6 +10,9 @@ val create : ?start:Rk86_clock.t -> Rk86_observe.Samples.header -> t
 val header : t -> Rk86_observe.Samples.header
 val header_bytes : t -> string
 
+val set_tier : t -> Rk86_observe.Samples.tier -> unit
+(** As {!Engine.S.set_tier}, between {!finish} and the next {!observe}. *)
+
 val observe : t -> cycle:Rk86_clock.t -> int array -> unit
 (** The values of every role ({!Rk86_observe.Samples.roles} [Full]) of the master clock [cycle]
     before its rising edge, with its inputs applied; clocks follow one another. The first clock is

@@ -62,6 +62,7 @@ module Make (B : Backend) = struct
 
   let header t = Producer.header t.producer
   let header_bytes t = Producer.header_bytes t.producer
+  let set_tier t tier = Producer.set_tier t.producer tier
 
   (* RESET and the loader as the window has them in the clock to run *)
   let drive t =

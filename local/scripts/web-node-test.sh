@@ -82,6 +82,23 @@ for recipe in $("$tool" recipes); do
     echo "web-node-test: $recipe: $(wc -l < "$dir/$recipe.native") calls, identical"
 done
 
+# a switched engine against one of the new tier from boot
+for kind in native jsoo mel; do
+    run $kind rk86 tiers > "$dir/tiers.$kind"
+    ! grep -q DIFFERS "$dir/tiers.$kind"
+    ! grep -q 'changes nothing: false' "$dir/tiers.$kind"
+    same "tiers: the native and $kind builds" "$dir/tiers.native" "$dir/tiers.$kind"
+done
+echo "web-node-test: tiers: $(wc -l < "$dir/tiers.native") switches, as from boot"
+
+# the console's loop switched in place against one of the new tier from boot
+for kind in native jsoo mel; do
+    run $kind rk86 retier > "$dir/retier.$kind"
+    ! grep -q DIFFERS "$dir/retier.$kind"
+    same "retier: the native and $kind builds" "$dir/retier.native" "$dir/retier.$kind"
+done
+echo "web-node-test: retier: $(wc -l < "$dir/retier.native") switched loops, as from boot"
+
 # the ROM and the shadow flag of the native engine against the build's monitor and the decoder
 run native rk86 memory
 

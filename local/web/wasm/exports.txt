@@ -1,5 +1,6 @@
 _rk86_roles
 _rk86_create
+_rk86_set_tier
 _rk86_stage
 _rk86_action
 _rk86_run

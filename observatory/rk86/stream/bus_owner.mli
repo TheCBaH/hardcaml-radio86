@@ -32,6 +32,11 @@ type out = Row of row | Field of field | Violation of violation
 type t
 
 val init : t
+
+val resume : t
+(** As {!init} for a capture that begins at any clock: HLDA is unknown until a {!Events.Dma}, so
+    there is no violation before one. *)
+
 val step : t -> Events.t -> t * out list
 
 val finish : t -> t * out list

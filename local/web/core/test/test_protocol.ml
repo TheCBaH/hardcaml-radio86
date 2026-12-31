@@ -51,7 +51,7 @@ let%expect_test "to_worker" =
     messages;
   [%expect
     {|
-    {type: "hello", version: "rk86-web/1"}
+    {type: "hello", version: "rk86-web/2"}
     {type: "key", id: 1, down: true, code: "Digit2", key: "@", shift: true, ctrl: false}
     {type: "blur", id: 2}
     {type: "type", id: 3, text: "D0,3FF\n"}
@@ -82,7 +82,7 @@ let%expect_test "from_worker" =
   let messages : Protocol.from_worker list =
     [
       Ready { version = Protocol.version; build = "0123abc"; backend = "jsoo" };
-      Ack { id = 7; queued = true };
+      Ack { id = 7 };
       Frame
         {
           clock = past32;
@@ -105,7 +105,6 @@ let%expect_test "from_worker" =
       status `Paused;
       status `Stepping;
       status `Failed;
-      status (`Switching 0.25);
       Note "a note";
       Bundle { name = "rk86-session-5.tar"; bytes = Bytes.of_string "tar" };
       Debug_state { snapshot = None; trail = []; events = []; report = None; clock = Clock.zero };
@@ -163,15 +162,14 @@ let%expect_test "from_worker" =
     messages;
   [%expect
     {|
-    {type: "ready", version: "rk86-web/1", build: "0123abc", backend: "jsoo"}
-    {type: "ack", id: 7, queued: true}
+    {type: "ready", version: "rk86-web/2", build: "0123abc", backend: "jsoo"}
+    {type: "ack", id: 7}
     {type: "frame", clock: "9007199254740991", rows: 1, columns: 2, codes: <41ff>, attrs: <000f>, cursor: [0, 1]}
     {type: "frame", clock: "0", rows: 0, columns: 0, codes: <>, attrs: <>, cursor: null}
     {type: "status", cycle: "9007199254740991", rate: 0.500, tier: "console", policy: "monitor", state: "running"}
     {type: "status", cycle: "9007199254740991", rate: 0.500, tier: "console", policy: "monitor", state: "paused"}
     {type: "status", cycle: "9007199254740991", rate: 0.500, tier: "console", policy: "monitor", state: "stepping"}
     {type: "status", cycle: "9007199254740991", rate: 0.500, tier: "console", policy: "monitor", state: "failed"}
-    {type: "status", cycle: "9007199254740991", rate: 0.500, tier: "console", policy: "monitor", state: "switching", progress: 0.250}
     {type: "note", text: "a note"}
     {type: "bundle", name: "rk86-session-5.tar", bytes: <746172>}
     {type: "debug_state", snapshot: null, trail: [], events: [], report: null, clock: "0"}

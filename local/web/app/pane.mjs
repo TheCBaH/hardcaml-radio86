@@ -1,4 +1,4 @@
-// The debugger pane's text, from the messages of the worker (rk86-web/1): pure, for the page and its tests.
+// The debugger pane's text, from the messages of the worker (rk86-web/2): pure, for the page and its tests.
 
 const digits = (n, width) =>
     n === null ? '-'.repeat(width) : n.toString(16).toUpperCase().padStart(width, '0');
@@ -69,12 +69,6 @@ export function memoryRows(m, width = 16) {
 
 export const address = (a) => digits(a, 4);
 
-// the state line of a status: what the machine is doing, and how far a tier switch has come
-export function stateText(status) {
-    if (status.state === 'switching') return `switching tier ${Math.round(100 * status.progress)}%`;
-    return status.state;
-}
-
 // a hexadecimal address of 0 to FFFF, or null
 export function parseAddress(text) {
     const t = text.trim().replace(/^0x/i, '');
@@ -92,11 +86,8 @@ export const HINTS = {
 // the lines of a view, or its hint when it has none
 export const listText = (lines, hint) => (lines.length > 0 ? lines.join('\n') : hint);
 
-// the label of the Debug button, and whether the pane is on show: it follows the tier, and a switch in
-// flight is cancelled by the same button
+// the label of the Debug button, and whether the pane is on show: it follows the tier
 export function debugButton(status) {
-    const switching = status.state === 'switching';
-    if (switching) return { label: 'Cancel', open: true };
     return status.tier === 'full'
         ? { label: 'Close debugger', open: true }
         : { label: 'Debug', open: false };

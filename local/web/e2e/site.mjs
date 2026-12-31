@@ -16,8 +16,6 @@ const [site, directory] = process.argv.slice(2);
 // in the page: keeps what the worker posts
 function tap() {
     const t = { frames: [], errors: [], status: null, statuses: 0, glyphs: null, exported: 0 };
-    // the progress of each tier switch the worker reported
-    t.switching = [];
     // what the page sent
     t.sent = [];
     // a screen being waited for, as shown() gives it, and whether a frame has had it
@@ -71,7 +69,6 @@ function tap() {
                 if (m.type === 'error') t.errors.push(m.text);
                 if (m.type === 'bundle') t.exported = t.frames.length;
                 if (m.type === 'status') {
-                    if (m.state === 'switching') t.switching.push(m.progress);
                     t.status = m;
                     t.statuses++;
                 }
@@ -193,12 +190,10 @@ async function run() {
     assert.equal(await page.evaluate(wrongDots), 0, 'the canvas shows the frame');
     step('booted');
 
-    // the debugger: the switch to the Full tier replays the session and stops the machine there
+    // the debugger: the machine goes to the Full tier where it is, and stops there
     await page.selectOption('#speed', '100');
     await pressed('debug', 'Enter');
     await until(() => window.rk86Test.status.tier === 'full' && window.rk86Test.status.state === 'paused');
-    const progress = await page.evaluate(() => window.rk86Test.switching);
-    assert.ok(progress.length > 0 && progress.every((p) => p >= 0 && p <= 1), 'the switch reported progress');
     assert.ok(await page.isVisible('#pane'));
     assert.equal(await page.textContent('#debug'), 'Close debugger');
     // entering the debugger stepped one instruction, so that the views have something in them
@@ -324,6 +319,35 @@ async function run() {
     await page.keyboard.up('a');
     step('held a key and lost the focus');
 
+    // open, step, close and open again while the game runs: the export below replays through it
+    const inTheGame = async () => {
+        const clock = () => page.evaluate(() => Number(window.rk86Test.status.cycle));
+        const inState = (tier, state) =>
+            until(
+                ([tier, state]) =>
+                    window.rk86Test.status.tier === tier && window.rk86Test.status.state === state,
+                [tier, state],
+            );
+        const trail = () => page.textContent('#trail');
+        for (const round of ['opened', 'opened again']) {
+            const before = await clock();
+            await page.click('#debug');
+            await inState('full', 'paused');
+            await until(() => /^[0-9A-F]{4} {2}/.test(document.getElementById('trail').textContent));
+            assert.ok((await clock()) >= before, 'the machine did not start over');
+            assert.match(await page.textContent('#regs tr:last-child td'), /^[0-9A-F]{4}$/);
+            const lines = (await trail()).split('\n').length;
+            await page.click('#step-instr');
+            await until((n) => document.getElementById('trail').textContent.split('\n').length > n, lines);
+            await page.click('#debug');
+            await inState('console', 'running');
+            assert.ok(await page.isHidden('#pane'));
+            const closed = await clock();
+            await until((c) => Number(window.rk86Test.status.cycle) > c, closed);
+            step(`${round} the debugger in the game`);
+        }
+    };
+
     // the screens of the native runs that have the tapes as their image from power on
     for (const tape of ['TETRIS1', 'XONIX']) {
         const [, , , , codes, attrs] = readFileSync(join(directory, `${tape}.reference`), 'utf8')
@@ -339,6 +363,7 @@ async function run() {
         await page.selectOption('#tape', tape);
         await until(() => window.rk86Test.found);
         step(`loaded ${tape}`);
+        if (tape === 'TETRIS1') await inTheGame();
     }
 
     await exportSession();

@@ -4,17 +4,30 @@ name: web
 # The module and the scripts' outputs hold ROM bytes or screens: the only upload is the site, after
 # web-site-check.sh, as the Pages artifact. It and the deploy job run from main while the
 # repository variable PAGES_PREVIEW is 'true'.
+# A run dispatched with two builds only compares their speed (local/scripts/web-compare.sh).
 on:
   push:
   workflow_dispatch:
+    inputs:
+      baseline:
+        description: 'Compare speed: the first build, SHA:MODE'
+        default: ''
+      candidate:
+        description: 'The second build, SHA:MODE'
+        default: ''
+      pairs:
+        description: 'Pairs of runs'
+        default: '5'
 permissions:
   contents: read
   packages: read
 concurrency:
-  group: web-${{ github.ref }}
+  # a comparison does not cancel the run of a push
+  group: web-${{ inputs.baseline && 'compare-' || '' }}${{ github.ref }}
   cancel-in-progress: true
 jobs:
   web:
+    if: ${{ !inputs.baseline && !inputs.candidate }}
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 60
     outputs:
@@ -60,6 +73,50 @@ jobs:
         uses: actions/upload-pages-artifact@v5
         with:
           path: _build/web/site
+  compare:
+    if: ${{ inputs.baseline || inputs.candidate }}
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 120
+    steps:
+      - name: Free runner disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          df -h / | tail -1
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          submodules: true
+          persist-credentials: false
+          # the builds are older commits
+          fetch-depth: 0
+      - name: Authenticate image cache
+        run: echo '${{ secrets.GITHUB_TOKEN }}' | docker login ghcr.io -u '${{ github.actor }}' --password-stdin
+      - name: Development container
+        uses: TheCBaH/devcontainer-action/devcontainer@v1
+        id: container
+        env:
+          OCAML_VERSION: '5.4.1'
+        with:
+          cli-version: '0.88.0'
+          post-create: 'false'
+          variant: '5.4.1'
+          platform: linux/arm64
+      - name: The site, for the engine and the page of both
+        run: ${{ steps.container.outputs.exec }} make web-site
+      - name: Compare
+        # with pipefail
+        shell: bash
+        env:
+          BASELINE: ${{ inputs.baseline }}
+          CANDIDATE: ${{ inputs.candidate }}
+          PAIRS: ${{ inputs.pairs }}
+        run: |
+          for input in "$BASELINE" "$CANDIDATE"; do
+            [[ "$input" =~ ^[0-9a-f]{7,40}:[a-z=]+$ ]] || { echo "not SHA:MODE: $input"; exit 1; }
+          done
+          [[ "$PAIRS" =~ ^[1-9][0-9]?$ ]] || { echo "not a number of pairs: $PAIRS"; exit 1; }
+          ${{ steps.container.outputs.exec }} make web-compare BASELINE="$BASELINE" CANDIDATE="$CANDIDATE" PAIRS="$PAIRS" | tee compare.log
+          sed -n '/^baseline /,$p' compare.log >> "$GITHUB_STEP_SUMMARY"
   deploy:
     needs: web
     if: github.ref == 'refs/heads/main' && vars.PAGES_PREVIEW == 'true'

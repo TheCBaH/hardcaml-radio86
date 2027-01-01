@@ -176,6 +176,7 @@ struct Engine {
     // threads() is fatal once the model exists; the default starts an idle pool
     Vrk86_top top{(ctx.threads(1), &ctx)};
     bool console = false;
+    bool skip = false;  // pass over the quiet clocks, in the console tier
     std::vector<int> keep;
     std::vector<uint16_t> watch;
     std::vector<uint8_t> breaks = std::vector<uint8_t>(0x10000);
@@ -465,9 +466,35 @@ struct Engine {
         return fired;
     }
 
-    void step() {
+    // The clocks to pass over after this one: none if it is an enable, else those before the next one,
+    // up to [room] and to the next action. They change no register but the dividers and the dot shifter
+    // (Rk86 test quiet_clocks), and the console tier records nothing there, so the dividers are moved on
+    // before the edge and the clocks counted. Not past a RESET window: it drives the model itself.
+    uint64_t quiet(uint64_t room) {
+        if (!skip || !console || windowed) return 0;
+        const unsigned cpu = top.rootp->rk86_top__DOT__div9, crtc = top.rootp->rk86_top__DOT__div12;
+        if (cpu == 8 || crtc == 11) return 0;
+        uint64_t k = (16 - cpu) % 9;
+        const uint64_t character = (22 - crtc) % 12;
+        if (character < k) k = character;
+        if (room < k) k = room;
+        if (!actions.empty()) {
+            const uint64_t at = actions.front().cycle;
+            if (at < cycle + 1 + k) k = at > cycle + 1 ? at - cycle - 1 : 0;
+        }
+        if (k) {
+            top.rootp->rk86_top__DOT__div9 = (cpu + k) % 9;
+            top.rootp->rk86_top__DOT__div12 = (crtc + k) % 12;
+        }
+        return k;
+    }
+
+    // one clock and the quiet ones after it, at most [1 + room]: the number of clocks
+    uint64_t step(uint64_t room) {
+        bool acted = false;
         while (!actions.empty() && static_cast<uint64_t>(actions.front().cycle) <= cycle) {
             apply_action(actions.front());
+            acted = true;
             actions.pop_front();
         }
         drive();
@@ -476,8 +503,12 @@ struct Engine {
         else observe_full();
         force = false;
         fired = track();
+        // The clock after an action is run. Every stop fires on an enable clock, so a run that ends at
+        // one has passed over none.
+        const uint64_t k = acted ? 0 : quiet(room);
         edge();
-        cycle++;
+        cycle += 1 + k;
+        return 1 + k;
     }
 
     uint64_t run(uint64_t clocks, int stop) {
@@ -486,8 +517,8 @@ struct Engine {
         prev = start;
         recorded = false;
         fired = 0;
-        for (uint64_t n = 0; n < clocks; n++) {
-            step();
+        for (uint64_t n = 0; n < clocks;) {
+            n += step(clocks - n - 1);
             if (fired & stop) break;
         }
         hits = fired & stop;
@@ -543,6 +574,10 @@ int rk86_set_tier(void* h, int tier, const int* keep, int nkeep) {
     e->force = true;
     return 0;
 }
+
+// Whether the console tier passes over the quiet clocks, from the next run on. Off at create. The
+// records, markers, stops and clock numbers are the same either way.
+void rk86_set_skip(void* h, int on) { static_cast<Engine*>(h)->skip = on != 0; }
 
 // the index of a copy of a 32 KiB image and its digest, for a Load
 int rk86_stage(void* h, const uint8_t* image, const char* digest) {

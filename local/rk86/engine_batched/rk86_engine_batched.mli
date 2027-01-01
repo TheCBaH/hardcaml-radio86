@@ -27,6 +27,8 @@ module Abi : sig
             a monitor or a font it does not accept. *)
     set_tier : unit ptr -> int -> int ptr -> int -> int;
         (** Tier and kept roles; -1 for a bad tier or role. *)
+    set_skip : unit ptr -> int -> unit;
+        (** Whether the console tier passes over the quiet clocks. Off at create. *)
     stage : unit ptr -> char ptr -> string -> int;
     action : unit ptr -> int64 -> int -> int64 -> int64 -> int;
     run : unit ptr -> int64 -> int -> int64;
@@ -53,6 +55,9 @@ end
 type options = {
   cache : bool;  (** Whether to keep the library for the next run. *)
   test : bool;  (** A library with [rk86_test_set_cycle], for {!Make.seed}. *)
+  skip : bool;
+      (** The console tier passes over the clocks that change nothing it records; what it returns is
+          the same. *)
 }
 
 val default : options

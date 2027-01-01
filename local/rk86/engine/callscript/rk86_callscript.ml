@@ -10,6 +10,9 @@ type roms = Constant | Loadable of { zero_font : bool }
 
 let roms = ref Constant
 
+(* the console tier passing over the quiet clocks *)
+let skip = ref false
+
 let lib =
   lazy
     (Private.with_captured_output ~log:(Private.log "callscript") (fun () ->
@@ -58,6 +61,7 @@ module Native = struct
         (List.length watch) (CArray.start image) monitor font
     in
     if is_null h then failwith "the engine refused the ROMs";
+    lib.set_skip h (Bool.to_int !skip);
     h
 
   let set_tier h ~tier ~keep =
@@ -145,7 +149,7 @@ let usage () =
   prerr_endline
     "usage: rk86_callscript recipes [--cyclesim]\n\
     \       rk86_callscript record <recipe> <directory>\n\
-    \       rk86_callscript replay [--time] [--roms loadable|zero-font] [--dump <line> \
+    \       rk86_callscript replay [--time] [--skip] [--roms loadable|zero-font] [--dump <line> \
      <directory>] <script>";
   exit 2
 
@@ -161,6 +165,9 @@ let () =
   | "replay" :: args ->
       let rec options ~time ~dump = function
         | "--time" :: rest -> options ~time:true ~dump rest
+        | "--skip" :: rest ->
+            skip := true;
+            options ~time ~dump rest
         | "--roms" :: kind :: rest ->
             (roms :=
                match kind with

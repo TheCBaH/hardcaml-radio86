@@ -49,9 +49,11 @@ let create ?font_loader (i : t I.t) =
   let cell = lined ^: repeat s.rvv dots in
   (* the second clock of each dot *)
   let second = reg_fb spec ~width:1 ~f:(fun p -> mux2 i.tick gnd ~:p) in
+  let second = second -- "dot_phase" in
   let shift =
     reg_fb spec ~width:dots ~f:(fun r -> mux2 i.tick cell (mux2 second (r.:[dots - 2, 0] @: gnd) r))
   in
+  let shift = shift -- "dot_shift" in
   let held x = reg spec ~enable:i.tick x in
   {
     O.dot = msb shift;

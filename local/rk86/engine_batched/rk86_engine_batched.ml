@@ -5,9 +5,9 @@ module Clock = Rk86_clock
 module Producer = Rk86_engine.Producer
 module Stop = Rk86_engine.Stop
 
-type options = { cache : bool; test : bool }
+type options = { cache : bool; test : bool; skip : bool }
 
-let default = { cache = true; test = false }
+let default = { cache = true; test = false; skip = false }
 
 (* the commands that build the library, from the directory of the verilated model. A profiled build
    of the stub's own main runs the boot, and the library is built again from the profile. A loadable
@@ -92,6 +92,7 @@ module Abi = struct
       char ptr ->
       unit ptr;
     set_tier : unit ptr -> int -> int ptr -> int -> int;
+    set_skip : unit ptr -> int -> unit;
     stage : unit ptr -> char ptr -> string -> int;
     action : unit ptr -> int64 -> int -> int64 -> int64 -> int;
     run : unit ptr -> int64 -> int -> int64;
@@ -116,6 +117,7 @@ module Abi = struct
           (int @-> ptr int @-> int @-> ptr uint16_t @-> int @-> ptr char @-> ptr char @-> ptr char
           @-> returning (ptr void));
       set_tier = f "rk86_set_tier" (ptr void @-> int @-> ptr int @-> int @-> returning int);
+      set_skip = f "rk86_set_skip" (ptr void @-> int @-> returning void);
       stage = f "rk86_stage" (ptr void @-> ptr char @-> string @-> returning int);
       action =
         f "rk86_action" (ptr void @-> int64_t @-> int @-> int64_t @-> int64_t @-> returning int);
@@ -201,6 +203,7 @@ struct
         closed = false;
       }
     in
+    lib.set_skip h (Bool.to_int O.options.skip);
     String.iteri
       (fun a c ->
         if lib.ram h a <> Char.code c then failwith "the RAM of the model is not the image")

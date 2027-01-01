@@ -32,6 +32,8 @@ for suffix in -blur ""; do
         --frames "$dir/frames$suffix.txt"
 done
 
+browser probes_test _build/web/site
+
 browser paced _build/web/site TETRIS1 "$dir/paced"
 paced() { # frames
     "$check" --engine batched --bundle "$dir/paced.tar" --frames "$1" --until "$(cat "$dir/paced.clock")"

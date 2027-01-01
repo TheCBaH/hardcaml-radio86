@@ -168,6 +168,12 @@ web-e2e: export RK86_OUT = $(RK86_ROOT)
 web-e2e: web-site
 	local/scripts/web-e2e.sh
 
+# The speed of two commits' builds of the console, each as SHA:MODE (web-variant.sh), against each other: over
+# half an hour of a quiet machine, so a job of web.yml that is only dispatched. Run make web-site first.
+web-compare: export RK86_OUT = $(RK86_ROOT)
+web-compare:
+	local/scripts/web-compare.sh "$(BASELINE)" "$(CANDIDATE)" $(PAIRS)
+
 # The closure of each pure library holds nothing native.
 allowlist-check:
 	local/scripts/allowlist-check.sh

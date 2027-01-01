@@ -1,7 +1,8 @@
 // The worker of a build over the module on a workload of play.mjs, whose keys and ends follow the machine's
 // clock: Node starves timers while the worker runs.
 // usage: node turns.mjs [--no-start] <rk86.mjs> <program> <workload> <mode> <output>
-//   time: how long the machine takes at full speed, as JSON; figures only
+//   time: how long the machine takes at full speed, as JSON; figures only. The workload may also be
+//     debugger: the run of debugger.mjs.
 //   frames: every frame and note the worker posts, a line each, at 100%, for a byte comparison of two builds.
 //     The worker's clock is the machine's, so the rounds do not depend on the host. Holds screens: a
 //     private file.
@@ -14,6 +15,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { start } from '../app/worker_host.mjs';
 import { rk86Engine } from '../wasm/rk86_engine.mjs';
+import { budget, debuggerRun } from './debugger.mjs';
 import { inPlay, schedule } from './play.mjs';
 import { line } from './session.mjs';
 
@@ -30,7 +32,10 @@ const site = {
     'tapes/TETRIS1.RK': `${emulator}sdcard/GAMES/TETRIS1.RK`,
     'tapes/XONIX.RK': `${emulator}sdcard/GAMES/XONIX.RK`,
 };
-const { actions, from, until } = schedule(workload, { start: !options['no-start'] });
+// the debugger starts from the prompt
+const debugging = workload === 'debugger' && mode === 'time';
+const guest = debugging ? 'boot' : workload;
+const { actions, from, until } = schedule(guest, { start: !options['no-start'] });
 
 function fail(why, status = 1) {
     console.error(`turns ${workload}: ${why}`);
@@ -50,6 +55,7 @@ const scope = {
             frames++;
             last = m;
         }
+        if (debugging) run.see(m);
         if (mode !== 'frames') return;
         if (m.type === 'frame') posted.push(`frame ${line(m)}\n`);
         if (m.type === 'note') posted.push(`note ${m.text}\n`);
@@ -58,12 +64,20 @@ const scope = {
 let id = 0;
 const send = (message) => scope.onmessage({ data: { id: ++id, ...message } });
 
+const run = debuggerRun(send, (ms, why) => {
+    if (ms === null) fail(why);
+    const rate = Math.round((1000 * budget) / ms);
+    writeFileSync(output, `${JSON.stringify({ workload, rate })}\n`);
+    console.log(`turns ${workload}: ${(rate / 1e6).toFixed(2)} M clocks a second`);
+    process.exit(0);
+});
+
 function engine(M) {
     const e = rk86Engine(M);
-    const run = e.run;
+    const engineRun = e.run;
     e.run = (h, ...rest) => {
         const began = performance.now();
-        const batch = run(h, ...rest);
+        const batch = engineRun(h, ...rest);
         engineMs += performance.now() - began;
         clock = e.cycle(h);
         return batch;
@@ -72,7 +86,7 @@ function engine(M) {
 }
 
 const mark = () => ({ ms: performance.now(), clock, engineMs });
-const checked = (when) => last && inPlay[workload](last) || fail(`not in play ${when}`, 4);
+const checked = (when) => (last && inPlay[guest](last)) || fail(`not in play ${when}`, 4);
 const plain = [];
 const field = [];
 
@@ -92,6 +106,7 @@ function finish(a, b) {
     // seconds of the host for one of the machine, and the turns in milliseconds
     const figures = {
         workload,
+        rate: Math.round((1000 * (b.clock - a.clock)) / (b.ms - a.ms)),
         all: per(b.ms - a.ms),
         engine: per(b.engineMs - a.engineMs),
         plain: quantiles(plain),
@@ -108,19 +123,20 @@ function finish(a, b) {
 
 // the actions that are due, and the turn
 let begun = null;
-function turn(run) {
+function turn(work) {
     while (actions.length && clock >= actions[0].clock) send(actions.shift().message);
     if (!begun && clock >= from) {
         checked('at the start');
         begun = mark();
-    } else if (begun && clock >= until) {
+        if (debugging) run.enter();
+    } else if (begun && !debugging && clock >= until) {
         const end = mark();
         checked('at the end');
         finish(begun, end);
     }
     const before = frames;
     const began = performance.now();
-    run();
+    work();
     if (begun) (frames > before ? field : plain).push(performance.now() - began);
 }
 

@@ -61,6 +61,7 @@ function tap(target) {
                 if (m.type === 'frame') {
                     t.frames.push(m);
                     if (t.wanted && t.shown(m) === t.wanted) t.found = true;
+                    t.onframe?.(m);
                 }
                 if (m.type === 'glyphs') t.glyphs = m;
                 if (m.type === 'error') t.errors.push(m.text);

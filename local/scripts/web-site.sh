@@ -21,7 +21,7 @@ cp local/web/wasm/rk86_engine.mjs _build/web/rk86.mjs _build/web/rk86.wasm "$out
 cat "_build-release/default/$worker" > "$out/rk86_worker.js"
 cp "$emulator/sgr.bin" "$out/roms/"
 cp "$emulator/sdcard/GAMES/TETRIS1.RK" "$emulator/sdcard/GAMES/XONIX.RK" "$out/tapes/"
-commit=$(git rev-parse HEAD 2> /dev/null || echo unknown)
+commit=${RK86_COMMIT:-$(git rev-parse HEAD 2> /dev/null || echo unknown)}
 for file in about.html.in:about.html worker.mjs:worker.mjs; do
     sed "s/@COMMIT@/$commit/g" "local/web/app/${file%:*}" > "$out/${file#*:}"
 done

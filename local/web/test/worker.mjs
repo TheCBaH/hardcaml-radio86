@@ -11,7 +11,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { start } from '../app/worker_host.mjs';
 import { rk86Engine } from '../wasm/rk86_engine.mjs';
-import { keyLines } from './session.mjs';
+import { keyLines, line } from './session.mjs';
 
 const [modulePath, program, scenario, directory] = process.argv.slice(2);
 const load = (path) => import(pathToFileURL(resolve(path)));
@@ -78,10 +78,6 @@ const last = (lines) => lines.filter((l) => l !== '').at(-1) ?? '';
 const prompt = (lines) => last(lines) === '-->';
 
 const hex = (bytes) => Buffer.from(bytes).toString('hex');
-// a frame as Cells_log writes one
-const line = (f) =>
-    [f.clock, f.rows, f.columns, f.cursor ? f.cursor.join(',') : '-', hex(f.codes), hex(f.attrs)]
-        .join(' ');
 
 // a key goes down or up, as a browser reports it
 const move = (down) => (code, key, flags = {}) =>

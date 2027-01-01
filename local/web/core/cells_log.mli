@@ -11,3 +11,10 @@ val line : Rk86_clock.t -> Rk86_console_core.Cells.t -> string
 
 val parse : string -> ((Rk86_clock.t * Rk86_console_core.Cells.t) list, string) result
 (** The frames of a text of such lines. An error names the line. *)
+
+val same :
+  expected:(Rk86_clock.t * Rk86_console_core.Cells.t) list ->
+  (Rk86_clock.t * Rk86_console_core.Cells.t) list ->
+  (int, string) result
+(** How many frames there are when the two lists are equal, [expected] in the order of its clocks.
+    Else an error names the first frame that is missing, not expected or different. *)

@@ -83,3 +83,17 @@ let parse text =
         | None -> Error (Printf.sprintf "line %d: not a frame" n))
   in
   go 1 [] lines
+
+let same ~expected recorded =
+  let wrong cycle what = Error (Printf.sprintf "the frame at %s %s" (Clock.to_string cycle) what) in
+  let rec go n expected recorded =
+    match (expected, recorded) with
+    | [], [] -> Ok n
+    | (e, _) :: _, [] -> wrong e "is missing"
+    | [], (r, _) :: _ -> wrong r "is not expected"
+    | (e, _) :: _, (r, _) :: _ when Clock.O.(e < r) -> wrong e "is missing"
+    | (e, _) :: _, (r, _) :: _ when Clock.O.(r < e) -> wrong r "is not expected"
+    | (e, x) :: _, (_, y) :: _ when x <> y -> wrong e "differs"
+    | _ :: expected, _ :: recorded -> go (n + 1) expected recorded
+  in
+  go 0 expected recorded

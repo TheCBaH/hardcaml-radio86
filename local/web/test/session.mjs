@@ -17,3 +17,10 @@ export function keyLines(tar) {
     }
     throw new Error('no session.log');
 }
+
+const hex = (bytes) => Buffer.from(bytes).toString('hex');
+
+// a frame as Cells_log writes one
+export const line = (f) =>
+    [f.clock, f.rows, f.columns, f.cursor ? f.cursor.join(',') : '-', hex(f.codes), hex(f.attrs)]
+        .join(' ');

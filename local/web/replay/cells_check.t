@@ -37,3 +37,39 @@ A frame that differs, a clock at which no frame ends, no frame at all and a dama
   $ $check --bundle short.tar --frames frames.txt
   rk86_cells_check: truncated archive
   [2]
+
+With a clock the recording must hold every frame that ended before it:
+
+  $ second=$(tail -n 1 frames.txt | cut -d ' ' -f 1)
+  $ $check --bundle session.tar --frames frames.txt --until $((second + 1))
+  2 frames equal
+  $ head -n 1 frames.txt > first.txt
+  $ $check --bundle session.tar --frames first.txt --until $second
+  1 frames equal
+  $ tail -n 1 frames.txt > lost.txt
+  $ $check --bundle session.tar --frames lost.txt
+  1 frames equal
+  $ $check --bundle session.tar --frames lost.txt --until $((second + 1))
+  rk86_cells_check: the frame at 321123 is missing
+  [1]
+  $ $check --bundle session.tar --frames first.txt --until $((second + 1))
+  rk86_cells_check: the frame at 721123 is missing
+  [1]
+
+It may hold none that ended later, the session must reach the clock, and there must be frames:
+
+  $ $check --bundle session.tar --frames frames.txt --until $second
+  rk86_cells_check: the frame at 721123 is not before 721123
+  [2]
+  $ $check --bundle session.tar --frames frames.txt --until 99999999
+  rk86_cells_check: the session ends at 1040000, before 99999999
+  [1]
+  $ $check --bundle session.tar --frames none.txt --until $second
+  rk86_cells_check: no frame is recorded
+  [2]
+  $ $check --bundle session.tar --until $second
+  rk86_cells_check: --until needs --frames
+  [2]
+  $ $check --bundle session.tar --frames frames.txt --until soon
+  rk86_cells_check: not a clock: soon
+  [2]

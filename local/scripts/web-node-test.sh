@@ -1,8 +1,8 @@
 #!/bin/sh
 # The Node tests of the web build (make web-wasm): the engine's shim, the page's renderer and download, the
 # adapters of local/web/engine as js_of_ocaml and Melange build them against the native batched engine,
-# and the console's worker of local/web/worker, whose exports are replayed natively. The call scripts,
-# images, sessions and results are in the private tree.
+# and the console's worker of local/web/worker, whose exports are replayed natively, and whose every frame
+# and note is the same under both. The call scripts, images, sessions and results are in the private tree.
 # usage: web-node-test.sh   (RK86_OUT as make web-node-test sets it)
 set -eu
 root=$(cd "$(dirname "$0")/../.." && pwd)
@@ -237,4 +237,61 @@ done
 join
 for scenario in boot debug TETRIS1 XONIX; do
     cat "$dir/worker/$scenario.jsoo" "$dir/worker/$scenario.mel"
+done
+
+# every frame and note of a workload, in order, on the machine's own clock: the same under both builds
+turns() { # build, arguments of turns.mjs: options, workload, mode, output
+    case $1 in
+        jsoo) program=$root/_build/default/$worker/rk86_worker_js.bc.js ;;
+        mel) program=$root/_build/default/$worker/mel/out/$worker/mel/rk86_worker_mel.mjs ;;
+    esac
+    shift
+    option=
+    case $1 in --*) option=$1 && shift ;; esac
+    # shellcheck disable=SC2086
+    node local/web/test/turns.mjs $option "$root/_build/web/rk86.mjs" "$program" "$@"
+}
+
+# two files of turns.mjs: what differs is said by its line only, for they hold screens
+equal() { # what, files
+    status=0
+    cmp "$2" "$3" > "$dir/turns/cmp.log" 2>&1 || status=$?
+    [ $status -eq 0 ] && return 0
+    echo "web-node-test: $1 differ: $(sed 's/.*differ: //' "$dir/turns/cmp.log")" >&2
+    exit 1
+}
+
+# a file without one of its frames, the first, a middle or the last, must differ from it
+each_counts() { # file
+    n=$(grep -c '^frame ' "$1")
+    [ "$n" -ge 3 ] || { echo "web-node-test: $1: $n frames" >&2; exit 1; }
+    for lost in 1 $((n / 2 + 1)) "$n"; do
+        awk -v lost="$lost" '/^frame / && ++k == lost { next } { print }' "$1" > "$1.lost"
+        status=0
+        cmp -s "$1" "$1.lost" || status=$?
+        [ $status -eq 1 ] || { echo "web-node-test: $1: lost frame $lost: cmp gave $status" >&2; exit 1; }
+    done
+}
+
+# a game left at its title is no workload, though its tape has started
+unstarted() { # workload
+    status=0
+    turns jsoo --no-start "$1" frames "$dir/turns/$1.unstarted" 2>&1 || status=$?
+    [ $status -eq 4 ] || { echo "web-node-test: $1 at its title: turns gave $status" >&2; exit 1; }
+}
+
+mkdir -p "$dir/turns"
+for workload in boot TETRIS1 XONIX; do
+    for kind in jsoo mel; do
+        spawn "$dir/turns/$workload.$kind.log" turns $kind $workload frames "$dir/turns/$workload.$kind"
+    done
+done
+for workload in TETRIS1 XONIX; do
+    spawn "$dir/turns/$workload.unstarted.log" unstarted $workload
+done
+join
+for workload in boot TETRIS1 XONIX; do
+    equal "$workload: the frames under jsoo and mel" "$dir/turns/$workload.jsoo" "$dir/turns/$workload.mel"
+    each_counts "$dir/turns/$workload.jsoo"
+    cat "$dir/turns/$workload.jsoo.log"
 done

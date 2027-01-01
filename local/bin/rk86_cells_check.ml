@@ -33,6 +33,22 @@ let check (module E : Rk86_engine.Engine.S) bundle recorded =
       | Some _ -> Ok (n + 1))
     (Ok 0) recorded
 
+(* every complete frame of the replay that ended before [until] must be a recorded one, in order *)
+let check_all (module E : Rk86_engine.Engine.S) bundle ~until recorded =
+  let module D = Rk86_console_lib.Driver.Make (E) in
+  let frames = ref [] in
+  let on_record : Rk86_observe.Analysis.record -> unit = function
+    | Field f when Clock.O.(f.cycle < until) ->
+        Option.iter (fun c -> frames := (f.cycle, c) :: !frames) (Cells.of_frame f)
+    | _ -> ()
+  in
+  let* end_, _, _ = D.replay ~on_record ~tier:Console bundle in
+  if Clock.O.(end_ < until) then
+    Error
+      (Printf.sprintf "the session ends at %s, before %s" (Clock.to_string end_)
+         (Clock.to_string until))
+  else Cells_log.same ~expected:(List.rev !frames) recorded
+
 (* the last complete frame of the replay, as a line of [Cells_log] *)
 let last (module E : Rk86_engine.Engine.S) bundle =
   let module D = Rk86_console_lib.Driver.Make (E) in
@@ -47,7 +63,7 @@ let last (module E : Rk86_engine.Engine.S) bundle =
   | None -> Error "the replay has no frame"
 
 (* [frames] is the file to compare with, none for the last frame *)
-let run out engine bundle frames =
+let run out engine bundle frames until =
   let refuse m =
     prerr_endline ("rk86_cells_check: " ^ m);
     2
@@ -59,10 +75,17 @@ let run out engine bundle frames =
         let private_tree = Rk86_live.Out_root.private_tree ?out () in
         Result.map ignore (Rk86_engine.Private.check_tmpdir ~private_tree)
   in
-  match (engine_module engine, environment) with
-  | None, _ -> refuse "batched engine not built"
-  | _, Error m -> refuse m
-  | Some engine, Ok () -> (
+  let until_clock =
+    match until with
+    | None -> Ok None
+    | Some _ when frames = None -> Error "--until needs --frames"
+    | Some s -> (
+        match Clock.of_string s with Some c -> Ok (Some c) | None -> Error ("not a clock: " ^ s))
+  in
+  match (engine_module engine, environment, until_clock) with
+  | None, _, _ -> refuse "batched engine not built"
+  | _, Error m, _ | _, _, Error m -> refuse m
+  | Some engine, Ok (), Ok until -> (
       let replay f =
         match f () with
         | exception Rk86_engine.Private.Failed log ->
@@ -82,9 +105,17 @@ let run out engine bundle frames =
           match Cells_log.parse (In_channel.with_open_bin frames In_channel.input_all) with
           | Error m -> refuse m
           | Ok [] -> refuse "no frame is recorded"
-          | Ok recorded ->
-              replay (fun () ->
-                  Result.map (Printf.sprintf "%d frames equal") (check engine bundle recorded))))
+          | Ok recorded -> (
+              let equal = Result.map (Printf.sprintf "%d frames equal") in
+              match until with
+              | None -> replay (fun () -> equal (check engine bundle recorded))
+              | Some until -> (
+                  match List.find_opt (fun (c, _) -> Clock.O.(c >= until)) recorded with
+                  | Some (c, _) ->
+                      refuse
+                        (Printf.sprintf "the frame at %s is not before %s" (Clock.to_string c)
+                           (Clock.to_string until))
+                  | None -> replay (fun () -> equal (check_all engine bundle ~until recorded))))))
 
 let out =
   Arg.(
@@ -112,10 +143,19 @@ let frames =
           "The recorded frames, a line each as $(b,Cells_log) writes them. Without it the last \
            frame of the replay is printed.")
 
+let until =
+  Arg.(
+    value
+    & opt (some string) None
+    & info [ "until" ] ~docv:"CLOCK"
+        ~doc:
+          "With $(b,--frames): they must be all the complete frames of the replay that ended \
+           before this master clock, in order.")
+
 let () =
   exit
     (Cmd.eval'
        (Cmd.v
           (Cmd.info "rk86_cells_check"
              ~doc:"Compare recorded frames with a native replay of their session.")
-          Term.(const run $ out $ engine $ bundle $ frames)))
+          Term.(const run $ out $ engine $ bundle $ frames $ until)))

@@ -44,6 +44,15 @@ for recipe in $("$tool" recipes); do
     cmp "$dir/$recipe.recorded" "$dir/$recipe.native"
     node "$driver" "$(module_of "$dir/$recipe.calls")" "$dir/$recipe.calls" > "$dir/$recipe.wasm"
     same "$recipe"
+    # passing over the quiet clocks returns the same
+    "$tool" replay --skip "$dir/$recipe.calls" > "$dir/$recipe.native-skip"
+    node "$driver" --skip "$(module_of "$dir/$recipe.calls")" "$dir/$recipe.calls" > "$dir/$recipe.wasm-skip"
+    for build in native-skip wasm-skip; do
+        cmp "$dir/$recipe.native" "$dir/$recipe.$build" || {
+            echo "web-callscript: $recipe: $build differs from a run of every clock" >&2
+            exit 1
+        }
+    done
     echo "web-callscript: $recipe: $(wc -l < "$dir/$recipe.native") calls, identical"
 done
 

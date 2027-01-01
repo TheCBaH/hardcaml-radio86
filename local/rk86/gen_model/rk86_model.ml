@@ -18,6 +18,11 @@ let verilog ?(roms = Rk86.Top.Constant) () =
       (not (Hardcaml.Signal.is_empty s))
       && List.exists (fun name -> List.mem name (Hardcaml.Signal.names s)) readable)
   |> List.iter (fun s -> ignore (Hardcaml.Signal.set_comment s "verilator public_flat_rd"));
+  (* the stub moves the enable dividers on when it passes over clocks *)
+  Hardcaml.Signal_graph.filter (Hardcaml.Circuit.signal_graph circuit) ~f:(fun s ->
+      (not (Hardcaml.Signal.is_empty s))
+      && List.exists (fun name -> List.mem name [ "div9"; "div12" ]) (Hardcaml.Signal.names s))
+  |> List.iter (fun s -> ignore (Hardcaml.Signal.set_comment s "verilator public_flat_rw"));
   let b = Buffer.create (1 lsl 20) in
   Hardcaml.Rtl.output ~output_mode:(To_buffer b) Verilog circuit;
   Buffer.contents b

@@ -117,7 +117,7 @@ let enable ~clock ~rst_in n =
     reg_fb (Reg_spec.create ~clock ~clear:rst_in ()) ~width ~f:(fun c ->
         mux2 (c ==:. n - 1) (zero width) (c +:. 1))
   in
-  count ==:. n - 1
+  count -- Printf.sprintf "div%d" n ==:. n - 1
 
 (** [rom] stands for the 2 KiB monitor. [loader] and [bench] are the simulation build's; without
     [frame_interrupt] the CRTC never reports a frame. [rom_loader] makes the monitor and the font
@@ -146,7 +146,7 @@ let create ?(rom = Roms.monitor) ?loader ?rom_loader ?bench ?frame_interrupt (i 
               Memory.I.clock;
               addr = r.addr.:[Memory.address_bits - 1, 0];
               rd = r.mem_read;
-              we = r.ram_write;
+              we = r.ram_write -- "ram_we";
               wdata = r.wdata;
             }
         in

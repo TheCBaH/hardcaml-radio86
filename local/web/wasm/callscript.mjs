@@ -1,6 +1,6 @@
 // The Node driver of the call scripts (local/rk86/engine/callscript), over the WebAssembly build of
 // the engine. It prints what rk86_callscript replay prints for the native build.
-// usage: node callscript.mjs [--time] [--dump <line> <directory>] [--corrupt-read|rom|shadow|hits] <rk86.mjs> <script>
+// usage: node callscript.mjs [--time] [--skip] [--dump <line> <directory>] [--corrupt-read|rom|shadow|hits] <rk86.mjs> <script>
 import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
@@ -9,6 +9,7 @@ import { pathToFileURL } from 'node:url';
 const ramWords = 0x8000;
 const args = process.argv.slice(2);
 let time = false;
+let skip = false;
 let dump = null;
 let corruptRead = false;
 let corruptHits = false;
@@ -17,6 +18,7 @@ let corruptShadow = false;
 while (args[0]?.startsWith('--')) {
     const flag = args.shift();
     if (flag === '--time') time = true;
+    else if (flag === '--skip') skip = true;
     else if (flag === '--dump') dump = { line: Number(args.shift()), dir: args.shift() };
     else if (flag === '--corrupt-read') corruptRead = true;
     else if (flag === '--corrupt-hits') corruptHits = true;
@@ -116,6 +118,7 @@ const operations = {
             [words(Int32Array, keep), words(Uint16Array, watch), image(imageWord.slice(6))],
             (k, w, i) => M._rk86_create(tier === 'full' ? 0 : 1, k, keep.length, w, watch.length, i),
         );
+        M._rk86_set_skip(engine, skip ? 1 : 0);
         const bytes = header(tier, keep, watch);
         return [`create ${sha256(bytes)} ${readCString(M._rk86_roles())}`, bytes];
     },

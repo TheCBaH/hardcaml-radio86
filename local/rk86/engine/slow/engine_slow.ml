@@ -20,6 +20,7 @@ let () =
   | [ _; "--tape" ] -> Actions.tape_over_nonzero ()
   | [ _; "--oracle" ] -> Oracle.run ()
   | [ _; "--game-keys" ] -> Game_keys.run ()
+  | [ _; "--skipping" ] -> Skipping.run ()
   | [ _; "--measure" ] -> Console.measure ()
   | [ _; "--replay" ] -> Console.replay ()
   | [ _; "--console" ] -> Console.run ()
@@ -41,6 +42,7 @@ let () =
       Console.run ();
       Console.replay ();
       Game_keys.run ();
+      Skipping.run ();
       Throughput.run ~out:(Out_root.resolve ()) ~summary_check ~checker
   | _ ->
       die

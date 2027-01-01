@@ -61,7 +61,9 @@ export function rk86Engine(M) {
                 keep.forEach((role, n) => heap.setInt32(k + 4 * n, role, true));
                 watch.forEach((address, n) => heap.setUint16(w + 2 * n, address, true));
                 putString(i, bytes);
-                return M._rk86_create(tier, k, keep.length, w, watch.length, i);
+                const h = M._rk86_create(tier, k, keep.length, w, watch.length, i);
+                M._rk86_set_skip(h, 1);
+                return h;
             });
         },
         // -1 for a bad tier or role

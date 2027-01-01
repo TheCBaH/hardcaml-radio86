@@ -18,13 +18,16 @@ let scan f ~row ~line ~column =
     f.scans.((((row * f.lines) + line) * f.columns) + column)
   else None
 
+let larger (m : int) = function Some n when n > m -> n | _ -> m
+
+(* every known coordinate counts, also of a scan whose others are unknown *)
+let rec extents rows lines columns = function
+  | [] -> (rows + 1, lines + 1, columns + 1)
+  | (s : Events.scan) :: l ->
+      extents (larger rows s.row) (larger lines s.line) (larger columns s.column) l
+
 let frame ~cycle ~field (l : Events.scan list) =
-  let extent get =
-    1 + List.fold_left (fun m s -> max m (Option.value (get s) ~default:(-1))) (-1) l
-  in
-  let rows = extent (fun s -> s.row)
-  and lines = extent (fun s -> s.line)
-  and columns = extent (fun s -> s.column) in
+  let rows, lines, columns = extents (-1) (-1) (-1) l in
   let scans = Array.make (rows * lines * columns) None in
   let first, filled =
     List.fold_left
@@ -32,7 +35,7 @@ let frame ~cycle ~field (l : Events.scan list) =
         match (s.row, s.line, s.column) with
         | Some r, Some n, Some c ->
             let k = (((r * lines) + n) * columns) + c in
-            let filled = if scans.(k) = None then filled + 1 else filled in
+            let filled = match scans.(k) with None -> filled + 1 | Some _ -> filled in
             scans.(k) <- Some s;
             (s.cycle, filled)
         | _ -> (first, filled))

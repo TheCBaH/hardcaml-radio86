@@ -350,6 +350,40 @@ let%expect_test "clocks past 2^31 and 2^32" =
     6 of 6, last 4294967299
     |}]
 
+let%test_unit "the field numbers and the other values that have shared options" =
+  let p = pair console in
+  let set n = [ ("scan", 1); ("scan_field", n); ("scan_char", n land 0x7f); ("bus_addr", n) ] in
+  let numbers = [ 255; 256; 65_535; 0; 0; 256; 256; 255; 65_535 ] in
+  let records = List.mapi (fun i n -> record i (set n)) numbers in
+  let count = List.length records in
+  (match both p (batch ~start:0 ~end_:count records) with
+  | n, None when n = count - 1 -> ()
+  | _ -> failwith "not by the shortcut");
+  let seen = ref [] in
+  (match
+     Observe.live (decoder console)
+       (batch ~start:0 ~end_:count records)
+       ~settled:(fun () -> true)
+       ~scan:(fun s -> seen := s.field :: !seen)
+       ~event:(function Crtc (Scan s) -> seen := s.field :: !seen | _ -> ())
+   with
+  | Ok _ -> ()
+  | Error m -> failwith m);
+  if List.rev !seen <> List.map Option.some numbers then failwith "other field numbers"
+
+let%test_unit "values past the shared ones" =
+  let numbers = [ 1; 255; 256; 511; 65_535; 0 ] in
+  let fill i n = record ~tags:[ S.Fill ] i [ ("fill_field", n) ] in
+  let data = batch ~start:0 ~end_:9 (plain 0 :: List.mapi (fun i n -> fill (i + 1) n) numbers) in
+  match Observe.decode (decoder console) data with
+  | Error m -> failwith m
+  | Ok (events, _) ->
+      let fields =
+        List.filter_map (function Events.Crtc (Fill f) -> f.field | _ -> None) events
+      in
+      if fields <> numbers then
+        failwith ("fills of " ^ String.concat " " (List.map string_of_int fields))
+
 let%expect_test "after a change of tier, and other headers" =
   let count h p ~start =
     let n, error =

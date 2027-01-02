@@ -52,6 +52,9 @@ let step t e =
     List.map (fun w -> Vram_write w) written
     @ monitored did @ typed keys @ owned held @ rows fed @ fields )
 
+let scan t s = { t with raster = fst (Raster.step t.raster (Crtc (Scan s))) }
+let settled t = Dma_feed.settled t.feed && Bus_owner.settled t.bus
+
 let finish t =
   let feed, fed = Dma_feed.finish t.feed in
   let monitor, did = Monitor.finish t.monitor in

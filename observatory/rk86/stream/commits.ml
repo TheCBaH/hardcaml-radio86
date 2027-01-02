@@ -50,6 +50,9 @@ let init = { epoch = 0; last = None; in_reset = false; strobe = Idle }
 let resume t = match t.last with None -> t | Some _ -> { t with strobe = Committed }
 let epoch t = t.epoch
 
+let idle t =
+  match t with { last = Some _; in_reset = false; strobe = Idle; _ } -> true | _ -> false
+
 let discarded ~cycle ~epoch (a : access) why =
   Discarded { cycle; epoch; since = a.since; write = a.write; addr = a.addr; why }
 

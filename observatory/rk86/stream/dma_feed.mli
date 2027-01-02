@@ -62,6 +62,9 @@ val step : t -> Events.t -> t * row list
 
 val finish : t -> t * row list
 
+val settled : t -> bool
+(** No commit is held for an event of a later clock. *)
+
 val visible : t -> bool
 (** The attribute mode the CPU last programmed; transparent before it does. *)
 

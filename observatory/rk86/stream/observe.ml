@@ -430,6 +430,74 @@ let of_record (h : Samples.header) =
     in
     (f, m, v, tick r <> 0)
 
+(* The console roles that the shortcut of [live] was reviewed for, in the order of their values. Written
+   out, not taken from Samples: a role added there must end the shortcut until [plain] knows it. *)
+let reviewed =
+  [
+    ("rst_in", 1);
+    ("bus_addr", 16);
+    ("bus_data", 8);
+    ("ppi_read", 1);
+    ("ppi_write", 1);
+    ("ppi_pa", 8);
+    ("ppi_pb", 8);
+    ("ppi_pc", 8);
+    ("scan", 1);
+    ("scan_field", 16);
+    ("scan_row", 7);
+    ("scan_line", 4);
+    ("scan_column", 8);
+    ("scan_char", 7);
+    ("scan_attr", 6);
+    ("scan_vsp", 1);
+    ("scan_lten", 1);
+    ("scan_rvv", 1);
+    ("scan_hlgt", 1);
+    ("scan_cursor", 1);
+    ("fill_buf", 1);
+    ("fill_field", 16);
+    ("fill_row", 7);
+    ("frame", 1);
+    ("underrun", 1);
+    ("unsupported", 4);
+  ]
+
+let scan_only = Samples.tags [ Scan ]
+
+(* a record of the reviewed roles whose one event is a scan, and that changes no state but the clock,
+   given that the last record left the machine out of RESET and with this fill target *)
+let plain (target : Events.fill) (r : Samples.record) =
+  let v = r.values in
+  let same saved (n : int) = match saved with Some s -> Int.equal s n | None -> false in
+  r.tags = scan_only && Option.is_none r.fetch
+  && v.(8) = 1
+  && v.(0) = 0
+  && v.(3) = 0
+  && v.(4) = 0
+  && v.(23) = 0
+  && v.(24) = 0
+  && v.(25) = 0
+  && same target.buf v.(20)
+  && same target.field v.(21)
+  && same target.row v.(22)
+
+let scan_of (r : Samples.record) : Events.scan =
+  let v = r.values in
+  {
+    cycle = r.cycle;
+    field = Some v.(9);
+    row = Some v.(10);
+    line = Some v.(11);
+    column = Some v.(12);
+    char = Some v.(13);
+    attr = Some v.(14);
+    vsp = Some (v.(15) <> 0);
+    lten = Some (v.(16) <> 0);
+    rvv = Some (v.(17) <> 0);
+    hlgt = Some (v.(18) <> 0);
+    cursor = Some (v.(19) <> 0);
+  }
+
 type decoder = {
   rule : I8080_core.Snapshot.t;
   header : Samples.header;
@@ -437,6 +505,8 @@ type decoder = {
   on_frame : cycle:Clock.t -> Frame.t -> unit;
   mutable state : state;
   mutable next : Clock.t;  (** the clock the next batch begins at *)
+  shortcut : bool;  (** the header has the reviewed roles *)
+  mutable seen : bool;  (** a record of this header took the general path *)
 }
 
 let of_samples ?(on_frame = fun ~cycle:_ _ -> ()) ~snapshot header =
@@ -447,6 +517,8 @@ let of_samples ?(on_frame = fun ~cycle:_ _ -> ()) ~snapshot header =
     on_frame;
     state = init snapshot;
     next = Clock.zero;
+    shortcut = header.roles = reviewed;
+    seen = false;
   }
 
 let retier d (header : Samples.header) =
@@ -466,7 +538,14 @@ let retier d (header : Samples.header) =
         last = st.last;
       }
   in
-  { d with header; decode = of_record header; state }
+  {
+    d with
+    header;
+    decode = of_record header;
+    state;
+    shortcut = header.roles = reviewed;
+    seen = false;
+  }
 
 let events outs d =
   List.filter_map
@@ -477,21 +556,21 @@ let events outs d =
           None)
     outs
 
-let decode d ?pos batch =
-  let out = ref [] in
-  let entry = function
-    | Samples.Marker { cycle; marker } -> out := Events.Action { cycle; marker } :: !out
-    | Samples.Record r ->
-        let f, m, v, tick = d.decode r in
-        (* only a T-state's frame carries the time *)
-        let time = if tick then Clock.to_int64 r.cycle else 0L in
-        let st, outs =
-          step_with ~watching:true ~fetched:r.fetch ~cycle:r.cycle ~tick ~time d.state (f, m, v)
-        in
-        d.state <- st;
-        out := List.rev_append (events outs d) !out
+(* the events of a record *)
+let general d (r : Samples.record) =
+  let f, m, v, tick = d.decode r in
+  (* only a T-state's frame carries the time *)
+  let time = if tick then Clock.to_int64 r.cycle else 0L in
+  let st, outs =
+    step_with ~watching:true ~fetched:r.fetch ~cycle:r.cycle ~tick ~time d.state (f, m, v)
   in
-  match Samples.Reader.batch d.header ?pos batch ~f:entry with
+  d.state <- st;
+  d.seen <- true;
+  events outs d
+
+(* the batch's entries, and the position after it *)
+let read d ?pos batch ~f =
+  match Samples.Reader.batch d.header ?pos batch ~f with
   | Error _ as e -> e
   | Ok b when not (Clock.equal b.start d.next) ->
       Error
@@ -499,8 +578,45 @@ let decode d ?pos batch =
            (Clock.to_string d.next))
   | Ok b ->
       d.next <- b.end_;
-      Ok (List.rev !out, b.next)
+      Ok b.next
 
+let decode d ?pos batch =
+  let out = ref [] in
+  let entry = function
+    | Samples.Marker { cycle; marker } -> out := Events.Action { cycle; marker } :: !out
+    | Samples.Record r -> out := List.rev_append (general d r) !out
+  in
+  Result.map (fun next -> (List.rev !out, next)) (read d ?pos batch ~f:entry)
+
+let live d ?pos batch ~settled ~scan ~event =
+  let ready () =
+    d.shortcut && d.seen && (not d.state.in_reset) && Commits.idle d.state.commits && settled ()
+  in
+  let short = ref (ready ()) in
+  (* the clock of the last scan that came by the shortcut, until the state has it *)
+  let last = ref d.state.last and behind = ref false in
+  let catch_up () =
+    if !behind then begin
+      d.state <- { d.state with last = !last };
+      behind := false
+    end
+  in
+  let entry = function
+    | Samples.Marker { cycle; marker } -> event (Events.Action { cycle; marker })
+    | Samples.Record r when !short && plain d.state.target r ->
+        last := r.cycle;
+        behind := true;
+        scan (scan_of r)
+    | Samples.Record r ->
+        catch_up ();
+        List.iter event (general d r);
+        short := ready ()
+  in
+  let result = read d ?pos batch ~f:entry in
+  catch_up ();
+  result
+
+let sampled d = d.state.last
 let snapshot d = state_snapshot d.state
 
 let close d =

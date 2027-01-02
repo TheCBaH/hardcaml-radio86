@@ -137,6 +137,23 @@ val decode : decoder -> ?pos:int -> string -> (Events.t list * int, string) resu
     {!Events.Action} at their place, and the position after it. The batch must begin where the
     last ended (at clock 0 for the first). *)
 
+val live :
+  decoder ->
+  ?pos:int ->
+  string ->
+  settled:(unit -> bool) ->
+  scan:(Events.scan -> unit) ->
+  event:(Events.t -> unit) ->
+  (int, string) result
+(** As {!decode}, each event given at once and in order; those before an error have been given.
+    [scan] gets the scans that came by a shortcut, which most records of a running console take:
+    a record with no other event, of a machine out of RESET, while [settled ()] says that the
+    caller's models hold nothing back for a later clock. Every other event, scans of the general path
+    among them, goes to [event]. Batches may go through {!decode} and [live] in any order. *)
+
+val sampled : decoder -> Rk86_clock.t
+(** The clock of the last record, 0 before any. For tests. *)
+
 val snapshot : decoder -> snapshot option
 (** {!state_snapshot} of the clocks decoded so far. *)
 

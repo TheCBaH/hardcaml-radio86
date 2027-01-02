@@ -7,6 +7,9 @@ type t
 
 val init : t
 
+val is_empty : t -> bool
+(** No commit is held. *)
+
 val step : t -> Events.t -> t * Events.t list
 (** The events now in order. *)
 

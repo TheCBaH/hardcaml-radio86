@@ -1,6 +1,7 @@
 type t = Events.t list (* the commits held, newest first *)
 
 let init = []
+let is_empty = function [] -> true | _ :: _ -> false
 
 let step held (e : Events.t) =
   match e with

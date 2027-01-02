@@ -8,29 +8,40 @@ let contributing ~lines =
   if lines >= 3 then List.init (lines - 2) (fun i -> i + 1) else List.init lines Fun.id
 
 let cell t ~row ~column = t.cells.((row * t.columns) + column)
+let is_on = function Some true -> true | _ -> false
 
 let of_frame (f : Raster.frame) =
   if not f.complete then None
   else
-    let scans ~row ~column lines =
-      List.filter_map (fun line -> Raster.scan f ~row ~line ~column) lines
-    in
-    let on get l = List.length (List.filter (fun s -> get s = Some true) l) in
-    let all_lines = List.init f.lines Fun.id and inner = contributing ~lines:f.lines in
     let cursor = ref None in
     let cells =
       Array.init (f.rows * f.columns) (fun i ->
           let row = i / f.columns and column = i mod f.columns in
-          let every = scans ~row ~column all_lines and decisive = scans ~row ~column inner in
-          let n = List.length decisive in
-          if !cursor = None && on (fun (s : Events.scan) -> s.cursor) every > 0 then
-            cursor := Some (row, column);
+          let code = ref None and underline = ref false and highlight = ref false in
+          let here = ref false in
+          (* of the lines of [contributing] *)
+          let n = ref 0 and dark = ref 0 and inverse = ref 0 in
+          for line = 0 to f.lines - 1 do
+            match Raster.scan f ~row ~line ~column with
+            | None -> ()
+            | Some s ->
+                (match !code with None -> code := s.char | Some _ -> ());
+                if is_on s.lten then underline := true;
+                if is_on s.hlgt then highlight := true;
+                if is_on s.cursor then here := true;
+                if f.lines < 3 || (line > 0 && line < f.lines - 1) then begin
+                  incr n;
+                  if is_on s.vsp then incr dark;
+                  if is_on s.rvv then incr inverse
+                end
+          done;
+          (match !cursor with None when !here -> cursor := Some (row, column) | _ -> ());
           {
-            code = List.find_map (fun (s : Events.scan) -> s.char) every;
-            blank = n > 0 && on (fun (s : Events.scan) -> s.vsp) decisive = n;
-            reverse = 2 * on (fun (s : Events.scan) -> s.rvv) decisive > n;
-            underline = on (fun (s : Events.scan) -> s.lten) every > 0;
-            highlight = on (fun (s : Events.scan) -> s.hlgt) every > 0;
+            code = !code;
+            blank = !n > 0 && !dark = !n;
+            reverse = 2 * !inverse > !n;
+            underline = !underline;
+            highlight = !highlight;
           })
     in
     Some { rows = f.rows; columns = f.columns; cells; cursor = !cursor }

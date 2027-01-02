@@ -182,6 +182,7 @@ let finish t =
   ({ t with group = empty None Clock.zero }, out @ last)
 
 let visible t = t.crtc.visible
+let settled t = Clocked.is_empty t.clocked
 
 let compare t (f : Raster.frame) =
   let of_field (r : row) = r.field = f.field in

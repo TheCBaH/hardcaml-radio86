@@ -55,6 +55,11 @@ val resume : t -> t
     and RESET level. A CPU strobe active at the next sample is taken as committed already. *)
 
 val epoch : t -> int
+
+val idle : t -> bool
+(** A sample was seen, without RESET, and no strobe is active: another such sample without a commit
+    gives nothing and changes nothing but the time. *)
+
 val step : t -> sample -> t * out list
 
 val finish : last:Rk86_clock.t -> t -> out list

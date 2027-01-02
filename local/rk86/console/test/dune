@@ -12,6 +12,7 @@
   test_parser
   test_keymap
   test_render
+  test_cells
   test_glyphs
   test_prompt
   test_pacer

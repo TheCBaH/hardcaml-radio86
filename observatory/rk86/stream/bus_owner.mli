@@ -41,3 +41,6 @@ val step : t -> Events.t -> t * out list
 
 val finish : t -> t * out list
 (** The row and the field still open at the end of the capture are not reported. *)
+
+val settled : t -> bool
+(** No commit is held for an event of a later clock. *)

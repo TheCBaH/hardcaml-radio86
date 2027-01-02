@@ -157,3 +157,4 @@ let step t e =
   run { t with clocked } events
 
 let finish t = run t (Clocked.finish t.clocked)
+let settled t = Clocked.is_empty t.clocked

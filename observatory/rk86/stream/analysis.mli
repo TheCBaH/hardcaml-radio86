@@ -17,6 +17,12 @@ val init : ?ram:string -> unit -> t
 
 val step : t -> Events.t -> t * record list
 
+val settled : t -> bool
+(** No commit is held for an event of a later clock, so a scan is only for the raster. *)
+
+val scan : t -> Events.scan -> t
+(** As {!step} of the scan, which gives no record, for models that are {!settled}. *)
+
 val rebase : t -> ram:string -> t
 (** [t] with its video RAM and monitor models started afresh from [ram], the image a load put in the
     RAM under RESET, outside the observed bus. The raster, the DMA feed, the keyboard and the bus

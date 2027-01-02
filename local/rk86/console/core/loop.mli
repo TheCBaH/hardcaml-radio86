@@ -82,6 +82,15 @@ module Make (E : Rk86_session.Engine.S) : sig
       boundary at its end as any other: nothing is dropped. Raises [Invalid_argument] while a
       {!retier} is in flight. *)
 
+  type live_batch = { clocks : int; ms : float; hits : Rk86_session.Stop.t }
+  (** As in {!batch}. *)
+
+  val live_round :
+    ?poll:(t -> Inject.request list) -> ?stop_at:Rk86_clock.t -> ?limit:int -> t -> live_batch
+  (** {!round} without its events and records, which takes less time: the machine, the screen, the log
+      and the notes are as after it, and the two can take turns. Only for the [Console] tier: raises
+      [Invalid_argument] in the other, before any clock runs. *)
+
   val boundary : t -> unit
   (** The injector's step at the clock the loop is at, with no run: the requests that wait, the
       scripted items that are due, and no events. *)

@@ -4,6 +4,8 @@ module Clock = Rk86_clock
 module Events = Rk86_stream.Events
 module Samples = Rk86_stream.Samples
 module Session = Rk86_session.Session
+module Decode = Rk86_session.Decode
+module Analysis = Rk86_stream.Analysis
 module Cells = Rk86_console_core.Cells
 module Glyphs = Rk86_console_core.Glyphs
 module Inject = Rk86_console_core.Inject
@@ -45,20 +47,36 @@ struct
 
     let made = ref None
 
+    (* the batch of the last run: none when only the injector stepped *)
+    let sent = ref None
+
     let create ~tier ?watch ?images ~image () =
       let t = E.create ~tier ?watch ?images ~image () in
       made := Some t;
       t
+
+    let run t ~clocks ?stop () =
+      let data = E.run t ~clocks ?stop () in
+      sent := Some data;
+      data
   end
 
   module Loop = Rk86_console_core.Loop.Make (Tracked)
 
-  type run = { loop : Loop.t; events : Buffer.t; mutable count : int }
+  type run = {
+    loop : Loop.t;
+    live : bool;  (** by [live_round], which gives no events *)
+    beside : Decode.t;  (** of a general run: fed the same batches by [live_batch] *)
+    events : Buffer.t;
+    mutable count : int;
+    mutable states : string list;  (** at each checkpoint, newest first *)
+  }
 
-  let create ~slice ~adaptive =
+  let create ~live ~slice ~adaptive =
     let images ~sha256:s = if s = sha256 then program else failwith ("no image " ^ s) in
     let loop = Loop.create ~images ~slice ~adaptive ~now_ms:Env.now_ms () in
-    { loop; events = Buffer.create (1 lsl 16); count = 0 }
+    let beside = Decode.create ~resolve:images (E.header (Option.get !Tracked.made)) in
+    { loop; live; beside; events = Buffer.create (1 lsl 16); count = 0; states = [] }
 
   let at r clock requests = List.iter (fun q -> Loop.script r.loop ~at:clock (Request q)) requests
 
@@ -88,11 +106,58 @@ struct
     in
     Printf.printf "cursor %s flags %s\n" cursor (I8080_core.Sha256.hex (Buffer.contents flags))
 
+  (* what both kinds of round must leave alike *)
+  let state r =
+    let cells = Option.get (Loop.cells r.loop) in
+    let all =
+      List.init (cells.rows * cells.columns) (fun i ->
+          let x = Cells.cell cells ~row:(i / cells.columns) ~column:(i mod cells.columns) in
+          let flag b = if b then '1' else '0' in
+          Printf.sprintf "%d%c%c%c%c"
+            (Option.value x.code ~default:(-1))
+            (flag x.blank) (flag x.reverse) (flag x.underline) (flag x.highlight))
+    in
+    let pair = function Some (a, b) -> Printf.sprintf "%d,%d" a b | None -> "none" in
+    String.concat "\n"
+      ([
+         Clock.to_string (Loop.cycle r.loop);
+         string_of_int (Loop.frames r.loop);
+         Clock.to_string (Option.get (Loop.frame_clock r.loop));
+         Printf.sprintf "%dx%d cursor %s" cells.rows cells.columns (pair cells.cursor);
+         String.concat " " all;
+         Session.print (Loop.session r.loop);
+       ]
+      @ List.map Inject.note_to_string (Loop.notes r.loop))
+
+  (* the batch of a round through [live_batch], against what the round gave *)
+  let beside r (batch : Loop.batch) =
+    let check what ok =
+      if not ok then
+        failwith
+          (Printf.sprintf "live_batch gives other %s before clock %s" what
+             (Clock.to_string (Loop.cycle r.loop)))
+    in
+    match !Tracked.sent with
+    | None -> check "events" (batch.events = [])
+    | Some data -> (
+        match Decode.live_batch r.beside data with
+        | Error m -> failwith ("live_batch: " ^ m)
+        | Ok out ->
+            let control = function Events.Crtc (Scan _) -> false | _ -> true in
+            let field = function Analysis.Field f -> Some f | _ -> None in
+            check "events" (out.controls = List.filter control batch.events);
+            check "fields" (out.fields = List.filter_map field batch.records))
+
   (* to the clock [until], which the script holds the loop to *)
   let to_checkpoint r name until =
     Loop.script r.loop ~at:until (Action (Checkpoint name));
+    while r.live && Clock.O.(Loop.cycle r.loop < until) do
+      ignore (Loop.live_round r.loop)
+    done;
     while Clock.O.(Loop.cycle r.loop < until) do
+      Tracked.sent := None;
       let batch = Loop.round r.loop in
+      beside r batch;
       List.iter
         (fun e ->
           Option.iter
@@ -103,12 +168,15 @@ struct
             (event_text e))
         batch.events
     done;
-    show r name
+    r.states <- state r :: r.states;
+    if not r.live then show r name
 
   let finish r ~accepted =
     let notes = Loop.notes r.loop in
-    print_string (Session.print (Loop.session r.loop));
-    List.iter (fun n -> print_endline (Inject.note_to_string n)) notes;
+    if not r.live then begin
+      print_string (Session.print (Loop.session r.loop));
+      List.iter (fun n -> print_endline (Inject.note_to_string n)) notes
+    end;
     let taken =
       List.length
         (List.filter
@@ -116,11 +184,21 @@ struct
            notes)
     in
     if taken < accepted then failwith (Printf.sprintf "the guest took %d keys of %d" taken accepted);
-    Loop.close r.loop
+    Loop.close r.loop;
+    List.rev r.states
+
+  (* the script by [round], then by [live_round] *)
+  let both script =
+    let general = script ~live:false in
+    List.iteri
+      (fun i (g, l) ->
+        if g <> l then failwith (Printf.sprintf "live_round: another state at checkpoint %d" i))
+      (List.combine general (script ~live:true))
 
   (* typing, a tape load and launch, a key to the program, a reset and a chord *)
   let session ~slice ~adaptive =
-    let r = create ~slice ~adaptive in
+    both @@ fun ~live ->
+    let r = create ~live ~slice ~adaptive in
     let c = Clock.of_int in
     at r (c 0) (taps [ "D"; "0"; ","; "1"; "enter" ]);
     to_checkpoint r "typed" (c 7_000_000);
@@ -140,7 +218,8 @@ struct
   (* the counter moved to just under [boundary] on an idle monitor: keys whose deadlines are past
      it, then a reset *)
   let seeded ~boundary ~slice ~adaptive =
-    let r = create ~slice ~adaptive in
+    both @@ fun ~live ->
+    let r = create ~live ~slice ~adaptive in
     let near offset = Clock.of_int64 (Int64.add boundary (Int64.of_int offset)) in
     at r Clock.zero (taps [ "D" ]);
     to_checkpoint r "ready" (Clock.of_int 5_000_000);

@@ -126,6 +126,20 @@
  (libraries rk86_engine rk86_console_machine))
 
 (library
+ (name rk86_console_live_round)
+ (modules test_live_round)
+ (inline_tests)
+ (preprocess
+  (pps ppx_expect))
+ (libraries
+  rk86_clock
+  rk86_observe
+  rk86_engine
+  rk86_engine_fixture
+  rk86_console_lib
+  rk86_console_machine))
+
+(library
  (name rk86_console_loop_debug)
  (modules test_loop_debug)
  (inline_tests)

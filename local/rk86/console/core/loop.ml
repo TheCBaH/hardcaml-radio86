@@ -64,6 +64,8 @@ module Make (E : Rk86_session.Engine.S) = struct
     hits : Stop.t;
   }
 
+  type live_batch = { clocks : int; ms : float; hits : Stop.t }
+
   let create ?(tier = Samples.Console) ?(watch = Rk86_stream.Observe.Watch.monitor) ?config
       ?(image = "") ?(images = Rk86_session.Engine.no_images) ?(slice = 160_000) ?(adaptive = true)
       ?(budget_ms = 10.) ~now_ms () =
@@ -177,18 +179,16 @@ module Make (E : Rk86_session.Engine.S) = struct
     let injector = List.filter (Stop.mem i) [ Stop.Watched_fetch; Ppi_read ] in
     Stop.union (Stop.of_list injector) t.also
 
-  let take_records t records =
+  let take_fields t fields =
     List.iter
-      (function
-        | Analysis.Field f -> (
-            match Cells.of_frame f with
-            | Some c ->
-                t.cells <- Some (f.cycle, c);
-                t.fresh <- true;
-                t.frames <- t.frames + 1
-            | None -> ())
-        | _ -> ())
-      records
+      (fun (f : Rk86_stream.Raster.frame) ->
+        match Cells.of_frame f with
+        | Some c ->
+            t.cells <- Some (f.cycle, c);
+            t.fresh <- true;
+            t.frames <- t.frames + 1
+        | None -> ())
+      fields
 
   let adapted t ~slice ~clocks ~ms =
     if t.adaptive && clocks = slice && ms > 0. then begin
@@ -202,7 +202,9 @@ module Make (E : Rk86_session.Engine.S) = struct
 
   let adapt t ~clocks ~ms = t.slice <- adapted t ~slice:t.slice ~clocks ~ms
 
-  let round ?(poll = fun _ -> []) ?stop_at ?limit t =
+  (* A round, whose batch [decode] takes and of which [events] and [fields] give what the loop needs.
+     The decoded batch is none when no clock ran. *)
+  let drive ?(poll = fun _ -> []) ?stop_at ?limit t ~decode ~events ~fields =
     if t.frozen then invalid_arg "Loop.round: a retier is in flight";
     (match limit with Some l when l < 1 -> invalid_arg "Loop.round: limit" | _ -> ());
     let now = cycle t in
@@ -216,26 +218,43 @@ module Make (E : Rk86_session.Engine.S) = struct
     if b = 0 then begin
       t.still <- t.still + 1;
       deliver t ~now ~final:false ~events:[] ~polled:[];
-      { events = []; records = []; clocks = 0; ms = 0.; hits = Stop.none }
+      (None, { clocks = 0; ms = 0.; hits = Stop.none })
     end
     else begin
       t.still <- 0;
       let start = t.now_ms () in
       let data = E.run t.e ~clocks:b ~stop:(stop_set t) () in
-      let out =
-        match Decode.batch t.d data with Ok o -> o | Error m -> failwith ("decode: " ^ m)
-      in
+      let out = match decode t.d data with Ok o -> o | Error m -> failwith ("decode: " ^ m) in
       let ms = t.now_ms () -. start in
       let end_ = cycle t in
       let clocks = Clock.diff end_ now in
-      take_records t out.records;
-      note_unmodelled t out.events;
+      take_fields t (fields out);
+      note_unmodelled t (events out);
       adapt t ~clocks ~ms;
       let final = Option.fold stop_at ~none:false ~some:(Clock.equal end_) in
       let polled = if final then [] else poll t in
-      deliver t ~now:end_ ~final ~events:out.events ~polled;
-      { events = out.events; records = out.records; clocks; ms; hits = E.hits t.e }
+      deliver t ~now:end_ ~final ~events:(events out) ~polled;
+      (Some out, { clocks; ms; hits = E.hits t.e })
     end
+
+  let round ?poll ?stop_at ?limit t =
+    let fields (o : Decode.out) =
+      List.filter_map (function Analysis.Field f -> Some f | _ -> None) o.records
+    in
+    let out, { clocks; ms; hits } =
+      drive ?poll ?stop_at ?limit t ~decode:Decode.batch ~events:(fun o -> o.events) ~fields
+    in
+    let { Decode.events; records } =
+      Option.value out ~default:{ Decode.events = []; records = [] }
+    in
+    { events; records; clocks; ms; hits }
+
+  let live_round ?poll ?stop_at ?limit t =
+    (match t.tier with Console -> () | Full -> invalid_arg "Loop.live_round: the full tier");
+    snd
+      (drive ?poll ?stop_at ?limit t ~decode:Decode.live_batch
+         ~events:(fun o -> o.controls)
+         ~fields:(fun o -> o.fields))
 
   let boundary t = deliver t ~now:(cycle t) ~final:false ~events:[] ~polled:[]
   let cells t = Option.map snd t.cells

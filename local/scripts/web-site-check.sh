@@ -44,6 +44,7 @@ attributed() {
 }
 
 ! grep -q '@COMMIT@' "$site/worker.mjs" || fail "worker.mjs: the commit is not written in"
+! grep -q -w -e live -e onRound "$site/worker.mjs" || fail "worker.mjs: chooses the console's rounds"
 
 set --
 while read -r path source holds; do

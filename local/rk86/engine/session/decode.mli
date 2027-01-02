@@ -19,6 +19,11 @@ type out = {
   records : Rk86_stream.Analysis.record list;
 }
 
+type live_out = {
+  controls : Rk86_stream.Events.t list;  (** The events but the scans of the display, in order. *)
+  fields : Rk86_stream.Raster.frame list;  (** Every {!Rk86_stream.Analysis.Field}, in order. *)
+}
+
 val create : ?image:string -> resolve:(sha256:string -> string) -> Rk86_stream.Samples.header -> t
 (** [image] is the engine's initial image; [resolve] gives that of each load (a {!Bundle.resolve}, or
     a live session's table). *)
@@ -32,6 +37,11 @@ val retier : t -> Rk86_stream.Samples.header -> ram:string -> t
 
 val batch : t -> string -> (out, string) result
 (** The next batch of the stream. *)
+
+val live_batch : t -> string -> (live_out, string) result
+(** As {!batch}, for a caller that only needs these: a running console's. It leaves the models as
+    {!batch} does, so that the two can take turns and {!retier} can follow either. After an error the
+    decoder is of no more use. *)
 
 val close : t -> out
 (** The end of the stream, stamped from the clock before the end of the last batch. *)

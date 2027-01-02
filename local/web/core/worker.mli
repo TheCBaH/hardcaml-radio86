@@ -22,7 +22,10 @@ end
 module Make (_ : Rk86_session.Engine.S) (_ : Host) : sig
   type t
 
-  val create : unit -> t
+  val create : ?live:bool -> ?on_round:(live:bool -> unit) -> unit -> t
+  (** [live], true by default, runs the machine without the debugger by
+      {!Rk86_console_core.Loop.Make.live_round}. What the page gets is the same either way. [on_round] is
+      told of each such round which way it went. Both are for tests: the site gives neither. *)
 
   val receive : t -> Wire.t -> unit
   (** A message of the page. One that is no {!Protocol.to_worker}, or comes before [hello], is

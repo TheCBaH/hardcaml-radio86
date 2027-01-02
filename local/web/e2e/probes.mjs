@@ -1,12 +1,19 @@
 // The time from a key to the first repaint that shows its effect, on the site at its default speed.
-// usage: node probes.mjs <site directory> <workload> [<output>]
+// usage: node probes.mjs [--expect general|live] <site directory> <workload> [<output>]
+//   --expect is the path of its console rounds: exits with 3 when they took the other.
 // Every key must be answered: one that is not ends the run with an error. The output is JSON, figures only.
 import { writeFileSync } from 'node:fs';
+import { parseArgs } from 'node:util';
 
+import { PathError, checkPath, wrongPath } from '../test/path.mjs';
 import { perStart, startKey } from '../test/play.mjs';
-import { openSite } from './page.mjs';
+import { openSite, rounds } from './page.mjs';
 
-const [site, workload, output] = process.argv.slice(2);
+const { values: options, positionals } = parseArgs({
+    options: { expect: { type: 'string' } },
+    allowPositionals: true,
+});
+const [site, workload, output] = positionals;
 const wanted = 30;
 // milliseconds, for all builds: twice the slowest answer of the build before the live round
 const timeout = 4000;
@@ -79,6 +86,7 @@ async function some(from, count) {
             if (answer.spoilt) return false;
             answers.push(answer);
         }
+        if (options.expect) checkPath(options.expect, await rounds(page));
     } finally {
         await page.close();
     }
@@ -117,7 +125,7 @@ try {
     );
 } catch (e) {
     console.error(`probes ${workload}: ${e.message}`);
-    process.exitCode = 1;
+    process.exitCode = e instanceof PathError ? wrongPath : 1;
 } finally {
     await close();
 }

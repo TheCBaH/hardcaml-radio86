@@ -78,6 +78,22 @@ function tap(target) {
     };
 }
 
+// the console rounds of the worker of a page of web-variant.sh, by path
+export const rounds = (page) =>
+    page.evaluate(
+        () =>
+            new Promise((done, failed) => {
+                const channel = new BroadcastChannel('rk86-rounds');
+                const late = setTimeout(() => failed(new Error('the worker does not count its rounds')), 10_000);
+                channel.onmessage = ({ data }) => {
+                    clearTimeout(late);
+                    channel.close();
+                    done(data);
+                };
+                channel.postMessage('rounds?');
+            }),
+    );
+
 // the pages of a site directory, and what went wrong in them; the modules of local/web are at /web/ for the
 // tests. [target] is a clock of the machine, for rk86Test.reached.
 export async function openSite(site) {

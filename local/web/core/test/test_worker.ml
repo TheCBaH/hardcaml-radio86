@@ -672,3 +672,57 @@ let%expect_test "an engine that fails" =
     ack 1
     bundle of 2 files
     |}]
+
+(* the same messages to a worker of each kind of round: what it posts, and the rounds it counted *)
+let%expect_test "general and live rounds" =
+  site := files;
+  Queue.clear deferred;
+  let run ?live () =
+    let general = ref 0 and lives = ref 0 in
+    let on_round ~live = incr (if live then lives else general) in
+    let w = Worker.create ?live ~on_round () in
+    let sent = ref [] in
+    let keep () =
+      Queue.iter (fun m -> sent := m :: !sent) posted;
+      Queue.clear posted
+    in
+    let send m =
+      Worker.receive w (Protocol.to_worker_wire m);
+      keep ()
+    in
+    let turns n =
+      for _ = 1 to n do
+        (Queue.take deferred) ();
+        keep ()
+      done
+    in
+    send (Hello { version = Protocol.version });
+    send (Type { id = 1; text = "D" });
+    turns 20;
+    (* the debugger's rounds are not counted *)
+    send (Debug true);
+    while not (Queue.is_empty deferred) do
+      turns 1
+    done;
+    send (Debug false);
+    turns 5;
+    send (Reset { id = 2 });
+    turns 5;
+    send (Export { id = 3 });
+    Queue.clear deferred;
+    Printf.printf "%d general rounds, %d live\n" !general !lives;
+    List.rev !sent
+  in
+  let general = run ~live:false () and live = run ~live:true () in
+  let kept = run () in
+  let count = function Protocol.Frame _ -> true | _ -> false in
+  Printf.printf "%d messages, %d of them frames; equal: %b %b\n" (List.length general)
+    (List.length (List.filter count general))
+    (general = live) (general = kept);
+  [%expect
+    {|
+    30 general rounds, 0 live
+    0 general rounds, 30 live
+    0 general rounds, 30 live
+    19 messages, 7 of them frames; equal: true true
+    |}]

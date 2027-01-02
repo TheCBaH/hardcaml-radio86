@@ -1,13 +1,16 @@
 // The worker of a build over the module on a workload of play.mjs, whose keys and ends follow the machine's
 // clock: Node starves timers while the worker runs.
-// usage: node turns.mjs [--no-start] <rk86.mjs> <program> <workload> <mode> <output>
+// usage: node turns.mjs [--no-start] [--live true|false] [--expect general|live]
+//     <rk86.mjs> <program> <workload> <mode> <output>
 //   time: how long the machine takes at full speed, as JSON; figures only. The workload may also be
 //     debugger: the run of debugger.mjs.
 //   frames: every frame and note the worker posts, a line each, at 100%, for a byte comparison of two builds.
 //     The worker's clock is the machine's, so the rounds do not depend on the host. Holds screens: a
 //     private file.
 //   --no-start leaves a game at its title, which must be refused.
-// Exits with 4 when the guest is not in play (play.mjs) before the measured interval or at its end.
+//   --live is that of Worker.create, whose default holds without it; --expect is the path that its console
+//     rounds must take.
+// Exits with 3 when the rounds took the other path, and with 4 when the guest is not in play (play.mjs) before the measured interval or at its end.
 import { readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { parseArgs } from 'node:util';
@@ -16,15 +19,22 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { start } from '../app/worker_host.mjs';
 import { rk86Engine } from '../wasm/rk86_engine.mjs';
 import { budget, debuggerRun } from './debugger.mjs';
+import { PathError, checkPath, wrongPath } from './path.mjs';
 import { inPlay, schedule } from './play.mjs';
 import { line } from './session.mjs';
 
 const { values: options, positionals } = parseArgs({
-    options: { 'no-start': { type: 'boolean', default: false } },
+    options: {
+        'no-start': { type: 'boolean', default: false },
+        live: { type: 'string' },
+        expect: { type: 'string' },
+    },
     allowPositionals: true,
 });
 const [modulePath, program, workload, mode, output] = positionals;
-if (!output || !['time', 'frames'].includes(mode)) throw new Error('usage: see turns.mjs');
+if (!output || !['time', 'frames'].includes(mode) || ![undefined, 'true', 'false'].includes(options.live)) {
+    throw new Error('usage: see turns.mjs');
+}
 const load = (path) => import(pathToFileURL(resolve(path)));
 const emulator = fileURLToPath(new URL('../../../thirdparty/emu80v4/dist/rk86/', import.meta.url));
 const site = {
@@ -40,6 +50,16 @@ const { actions, from, until } = schedule(guest, { start: !options['no-start'] }
 function fail(why, status = 1) {
     console.error(`turns ${workload}: ${why}`);
     process.exit(status);
+}
+
+const rounds = { general: 0, live: 0 };
+function end() {
+    try {
+        checkPath(options.expect, rounds);
+    } catch (e) {
+        fail(e.message, e instanceof PathError ? wrongPath : 1);
+    }
+    process.exit(0);
 }
 
 let clock = 0;
@@ -69,7 +89,7 @@ const run = debuggerRun(send, (ms, why) => {
     const rate = Math.round((1000 * budget) / ms);
     writeFileSync(output, `${JSON.stringify({ workload, rate })}\n`);
     console.log(`turns ${workload}: ${(rate / 1e6).toFixed(2)} M clocks a second`);
-    process.exit(0);
+    end();
 });
 
 function engine(M) {
@@ -94,7 +114,7 @@ function finish(a, b) {
     if (mode === 'frames') {
         writeFileSync(output, posted.join(''));
         console.log(`turns ${workload}: ${frames} frames, ${posted.length - frames} notes`);
-        process.exit(0);
+        end();
     }
     const seconds = (b.clock - a.clock) / 16e6;
     const per = (ms) => Number((ms / 1000 / seconds).toFixed(3));
@@ -118,7 +138,7 @@ function finish(a, b) {
             `a turn p50/p95 ${figures.plain.p50}/${figures.plain.p95} ms, ` +
             `with a field end ${figures.field.p50}/${figures.field.p95} ms`,
     );
-    process.exit(0);
+    end();
 }
 
 // the actions that are due, and the turn
@@ -145,6 +165,8 @@ await start(scope, {
     createRk86,
     rk86Engine: engine,
     build: 'test',
+    live: options.live && options.live === 'true',
+    onRound: (live) => rounds[live ? 'live' : 'general']++,
     program() {
         const host = globalThis.rk86Host;
         const { defer } = host;

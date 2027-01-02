@@ -1,19 +1,29 @@
 // The worker of a build over the module, driven as the page drives it. It writes the session bundle
 // the worker exports and the frames it posted, for a native replay to compare
 // (rk86_cells_check). What it writes holds screens: a private directory.
-// usage: node worker.mjs <rk86.mjs> <program> <scenario> <directory>
+// usage: node worker.mjs [--live true] <rk86.mjs> <program> <scenario> <directory>
+// With --live its console rounds are the live ones.
 // A scenario named for a tape loads it, and waits for the screen of the directory's reference.txt, a
 // line of Cells_log from a native run of that tape.
 import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { parseArgs } from 'node:util';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { start } from '../app/worker_host.mjs';
 import { rk86Engine } from '../wasm/rk86_engine.mjs';
+import { checkPath } from './path.mjs';
 import { keyLines, line } from './session.mjs';
 
-const [modulePath, program, scenario, directory] = process.argv.slice(2);
+const { values: options, positionals } = parseArgs({
+    options: { live: { type: 'string', default: 'false' } },
+    allowPositionals: true,
+});
+const [modulePath, program, scenario, directory] = positionals;
+const live = options.live === 'true';
+const rounds = { general: 0, live: 0 };
+const onRound = (live) => rounds[live ? 'live' : 'general']++;
 const load = (path) => import(pathToFileURL(resolve(path)));
 
 // the files of the site, from where the repository has them
@@ -369,12 +379,13 @@ async function exportSession(suffix = '') {
 }
 
 const { default: createRk86 } = await load(modulePath);
-await start(scope, { createRk86, rk86Engine, program: () => load(program), build: 'test' });
+await start(scope, { createRk86, rk86Engine, program: () => load(program), build: 'test', live, onRound });
 const ready = next('ready', (m) => m.type === 'ready', 60);
 send({ type: 'hello', version: 'rk86-web/2' });
 const { backend } = await ready;
 send({ type: 'speed', speed: 'max' });
 await (scenarios[scenario] ?? (() => game(scenario)))();
+checkPath(live ? 'live' : 'general', rounds);
 if (glyphs?.rows?.length !== 128 * glyphs?.lines) fail('no font glyphs');
 await exportSession();
 console.log(`worker test ${scenario}: ${backend}: ${frames.length} frames, ${notes.length} notes`);

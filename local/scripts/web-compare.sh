@@ -2,7 +2,8 @@
 # The speed of two builds of the web console against each other. Their frames and notes must be equal first;
 # then they take turns, so that the host's own changes meet both. For each pair: every workload and the
 # debugger at full speed in Node and in Chromium, and the time from a key to the screen at 100%. The first
-# failure ends it, with the side and the check, and without a ratio. Figures only are printed; the
+# failure ends it, with the side and the check, and without a ratio; rounds of the console on another path
+# than the side's are one. Figures only are printed; the
 # frames are in the private tree.
 # usage: web-compare.sh BASELINE CANDIDATE [PAIRS]   (after make web-site; RK86_OUT as the Makefile sets it)
 #   A side is SHA:MODE, see web-variant.sh.
@@ -29,8 +30,10 @@ for side in baseline candidate; do
     local/scripts/web-variant.sh "$(spec $side)" "$dir/$side"
 done
 
+# the options are words
+# shellcheck disable=SC2046
 turns() { # side, workload, mode, output
-    node local/web/test/turns.mjs "$dir/$1/rk86.mjs" "$dir/$1/rk86_worker.js" "$2" "$3" "$4"
+    node local/web/test/turns.mjs $(cat "$dir/$1.node") "$dir/$1/rk86.mjs" "$dir/$1/rk86_worker.js" "$2" "$3" "$4"
 }
 
 # nothing is timed yet, so both sides run at once
@@ -47,6 +50,11 @@ for workload in boot TETRIS1 XONIX; do
     }
 done
 echo "web-compare: every frame and note is equal"
+
+# shellcheck disable=SC2046
+browser() { # side, program of local/web/e2e, workload, output
+    node "local/web/e2e/$2.mjs" $(cat "$dir/$1.browser") "$dir/$1" "$3" "$4"
+}
 
 results=$dir/results.jsonl
 figures=$dir/figures.json
@@ -68,11 +76,11 @@ while [ $pair -le "$pairs" ]; do
             run $pair $side $workload node turns $side $workload time "$figures"
         done
         for side in $order; do
-            run $pair $side $workload chromium node local/web/e2e/speed.mjs "$dir/$side" $workload "$figures"
+            run $pair $side $workload chromium browser $side speed $workload "$figures"
         done
         [ $workload != debugger ] || continue
         for side in $order; do
-            run $pair $side $workload keys node local/web/e2e/probes.mjs "$dir/$side" $workload "$figures"
+            run $pair $side $workload keys browser $side probes $workload "$figures"
         done
     done
     pair=$((pair + 1))

@@ -9,6 +9,7 @@
   qcheck-core
   rk86
   rk86_observe
+  rk86_stream
   rk86_engine
   rk86_engine_check
   rk86_engine_fixture

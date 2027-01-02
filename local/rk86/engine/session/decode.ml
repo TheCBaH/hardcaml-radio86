@@ -17,6 +17,7 @@ type snapshot = Observe.snapshot = {
 }
 
 type out = { events : Events.t list; records : Analysis.record list }
+type live_out = { controls : Events.t list; fields : Rk86_stream.Raster.frame list }
 
 let create ?(image = "") ~resolve header =
   {
@@ -32,27 +33,38 @@ let retier t header ~ram =
     analysis = Analysis.retier t.analysis ~ram:(Rk86_spec.Ram.image ram);
   }
 
+(* the records of an event *)
+let step t = function
+  | Events.Action { marker = Load_done { sha256 }; _ } ->
+      t.analysis <- Analysis.rebase t.analysis ~ram:(Rk86_spec.Ram.image (t.resolve ~sha256));
+      []
+  | e ->
+      let a, records = Analysis.step t.analysis e in
+      t.analysis <- a;
+      records
+
 let fold t events =
   (* not List.concat_map: under Melange it takes a frame of the stack for each event that gives no
      record *)
-  let records =
-    List.fold_left
-      (fun acc -> function
-        | Events.Action { marker = Load_done { sha256 }; _ } ->
-            t.analysis <- Analysis.rebase t.analysis ~ram:(Rk86_spec.Ram.image (t.resolve ~sha256));
-            acc
-        | e ->
-            let a, records = Analysis.step t.analysis e in
-            t.analysis <- a;
-            List.rev_append records acc)
-      [] events
-  in
+  let records = List.fold_left (fun acc e -> List.rev_append (step t e) acc) [] events in
   { events; records = List.rev records }
 
 let batch t data =
   match Observe.decode t.decoder data with
   | Error m -> Error m
   | Ok (events, _) -> Ok (fold t events)
+
+let live_batch t data =
+  let controls = ref [] and fields = ref [] in
+  let event e =
+    List.iter (function Analysis.Field f -> fields := f :: !fields | _ -> ()) (step t e);
+    match e with Events.Crtc (Scan _) -> () | _ -> controls := e :: !controls
+  in
+  Observe.live t.decoder data
+    ~settled:(fun () -> Analysis.settled t.analysis)
+    ~scan:(fun s -> t.analysis <- Analysis.scan t.analysis s)
+    ~event
+  |> Result.map (fun (_ : int) -> { controls = List.rev !controls; fields = List.rev !fields })
 
 let close t =
   let out = fold t (Observe.close t.decoder) in

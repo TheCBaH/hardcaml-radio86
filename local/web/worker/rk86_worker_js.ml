@@ -47,7 +47,16 @@ end
 
 module Worker = Rk86_web_core.Worker.Make (Rk86_wasm_engine_jsoo) (Host)
 
+(* only a test gives these *)
+let given name = Js.Optdef.to_option (Js.Unsafe.get host name)
+
 let () =
-  let worker = Worker.create () in
+  let live = Option.map Js.to_bool (given "live") in
+  let on_round =
+    Option.map
+      (fun f ~live -> ignore (Js.Unsafe.fun_call f [| inj (Js.bool live) |]))
+      (given "onRound")
+  in
+  let worker = Worker.create ?live ?on_round () in
   let receive message = Worker.receive worker (wire message) in
   ignore (call "listen" [| inj (Js.wrap_callback receive) |])

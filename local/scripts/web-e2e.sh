@@ -59,6 +59,18 @@ done
 for pid in $pids; do wait "$pid"; done
 echo "web-e2e: each of three lost frames was missed"
 
+# the check of the path tells the two kinds of round apart, for a worker told which to take and for its default
+path() { # status, runtime, mode
+    status=0
+    local/scripts/web-path-check.sh "$2" "HEAD:$3" _build/web/site/rk86_worker.js || status=$?
+    [ $status -eq "$1" ] || { echo "web-e2e: $2 $3: the path check gave $status, not $1" >&2; exit 1; }
+}
+for runtime in node chromium; do
+    path 0 $runtime true
+    path 0 $runtime default=general
+    path 3 $runtime default=live
+done
+
 # a game left at its title is refused
 for tape in TETRIS1 XONIX; do
     status=0

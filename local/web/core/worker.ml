@@ -82,6 +82,8 @@ module Make (E : Rk86_session.Engine.S) (H : Host) = struct
 
   type session = {
     loop : Loop.t;
+    live : bool;
+    on_round : live:bool -> unit;
     pacer : Pacer.t;
     delay : float ref;  (** what the pacer asks before the next round *)
     debug : Debug.t;
@@ -96,9 +98,9 @@ module Make (E : Rk86_session.Engine.S) (H : Host) = struct
     mutable shown : Inject.policy;  (** of the last status *)
   }
 
-  type t = { mutable session : session option }
+  type t = { live : bool; on_round : live:bool -> unit; mutable session : session option }
 
-  let create () = { session = None }
+  let create ?(live = false) ?(on_round = fun ~live:_ -> ()) () = { live; on_round; session = None }
   let send m = H.post (Protocol.from_worker_wire m)
   let error text = send (Error text)
 
@@ -180,20 +182,31 @@ module Make (E : Rk86_session.Engine.S) (H : Host) = struct
   (* a round of the machine: free, or for the command under way *)
   let round s =
     Loop.set_slice s.loop (Pacer.slice s.pacer);
-    last := None;
     s.delay := 0.;
+    let paced ~clocks ~ms = Pacer.after_round s.pacer ~cycle:(Loop.cycle s.loop) ~clocks ~ms in
     let ended =
       match s.mode with
       | Live ->
-          last := Some (Loop.round s.loop);
+          (if s.live then
+             let { Loop.clocks; ms; hits = _ } : Loop.live_batch = Loop.live_round s.loop in
+             paced ~clocks ~ms
+           else
+             let b : Loop.batch = Loop.round s.loop in
+             paced ~clocks:b.clocks ~ms:b.ms);
+          s.on_round ~live:s.live;
           None
-      | _ -> ( match Controller.turn s.debug s.loop with `More -> None | `Stopped r -> Some r)
+      | _ ->
+          last := None;
+          let ended =
+            match Controller.turn s.debug s.loop with `More -> None | `Stopped r -> Some r
+          in
+          Option.iter
+            (fun (b : Loop.batch) ->
+              remember s b;
+              paced ~clocks:b.clocks ~ms:b.ms)
+            !last;
+          ended
     in
-    Option.iter
-      (fun (batch : Loop.batch) ->
-        (match s.mode with Live -> () | _ -> remember s batch);
-        Pacer.after_round s.pacer ~cycle:(Loop.cycle s.loop) ~clocks:batch.clocks ~ms:batch.ms)
-      !last;
     frames s;
     match ended with
     | Some report -> stopped s report
@@ -220,7 +233,7 @@ module Make (E : Rk86_session.Engine.S) (H : Host) = struct
       H.defer ms (fun () -> run s)
     end
 
-  let start () =
+  let start ~live ~on_round =
     let config = { Inject.default with releases = true } in
     let loop = Loop.create ~config ~now_ms:H.now_ms () in
     let delay = ref 0. in
@@ -229,6 +242,8 @@ module Make (E : Rk86_session.Engine.S) (H : Host) = struct
     in
     {
       loop;
+      live;
+      on_round;
       pacer;
       delay;
       debug = Debug.create ();
@@ -368,7 +383,7 @@ module Make (E : Rk86_session.Engine.S) (H : Host) = struct
     match (Protocol.to_worker_of_wire wire, t.session) with
     | Error m, _ -> error m
     | Ok (Hello { version }), None when version = Protocol.version ->
-        let s = start () in
+        let s = start ~live:t.live ~on_round:t.on_round in
         t.session <- Some s;
         send (Ready { version; build = H.build; backend = H.backend });
         status s;

@@ -211,11 +211,11 @@ opam exec -- dune build ./$worker/rk86_worker_js.bc.js @$worker/mel/melange \
     local/bin/rk86_console.exe local/bin/rk86_cells_check.exe
 check_cells=$root/_build/default/local/bin/rk86_cells_check.exe
 
-session() { # scenario, build, program
-    out=$dir/worker/$2/$1
+session() { # scenario, build, program, live
+    out=$dir/worker/$2.$4/$1
     mkdir -p "$out"
     case $1 in TETRIS1 | XONIX) cp "$dir/worker/$1.reference" "$out/reference.txt" ;; esac
-    node local/web/test/worker.mjs "$root/_build/web/rk86.mjs" "$3" "$1" "$out"
+    node local/web/test/worker.mjs --live "$4" "$root/_build/web/rk86.mjs" "$3" "$1" "$out"
     # one for each export: session.tar with frames.txt, and those with a suffix
     for tar in "$out"/session*.tar; do
         frames=${tar%.tar}.txt
@@ -229,27 +229,30 @@ for tape in TETRIS1 XONIX; do
 done
 join
 for scenario in boot debug TETRIS1 XONIX; do
-    spawn "$dir/worker/$scenario.jsoo" session $scenario jsoo \
-        "$root/_build/default/$worker/rk86_worker_js.bc.js"
-    spawn "$dir/worker/$scenario.mel" session $scenario mel \
-        "$root/_build/default/$worker/mel/out/$worker/mel/rk86_worker_mel.mjs"
+    for live in false true; do
+        spawn "$dir/worker/$scenario.jsoo.$live" session $scenario jsoo \
+            "$root/_build/default/$worker/rk86_worker_js.bc.js" $live
+        spawn "$dir/worker/$scenario.mel.$live" session $scenario mel \
+            "$root/_build/default/$worker/mel/out/$worker/mel/rk86_worker_mel.mjs" $live
+    done
 done
 join
 for scenario in boot debug TETRIS1 XONIX; do
-    cat "$dir/worker/$scenario.jsoo" "$dir/worker/$scenario.mel"
+    cat "$dir/worker/$scenario.jsoo".* "$dir/worker/$scenario.mel".*
 done
 
-# every frame and note of a workload, in order, on the machine's own clock: the same under both builds
+# every frame and note of a workload, in order, on the machine's own clock: the same under both builds and by
+# both kinds of round
 turns() { # build, arguments of turns.mjs: options, workload, mode, output
     case $1 in
         jsoo) program=$root/_build/default/$worker/rk86_worker_js.bc.js ;;
         mel) program=$root/_build/default/$worker/mel/out/$worker/mel/rk86_worker_mel.mjs ;;
     esac
     shift
-    option=
-    case $1 in --*) option=$1 && shift ;; esac
+    options=
+    while case $1 in --*) true ;; *) false ;; esac; do options="$options $1" && shift; done
     # shellcheck disable=SC2086
-    node local/web/test/turns.mjs $option "$root/_build/web/rk86.mjs" "$program" "$@"
+    node local/web/test/turns.mjs $options "$root/_build/web/rk86.mjs" "$program" "$@"
 }
 
 # two files of turns.mjs: what differs is said by its line only, for they hold screens
@@ -283,7 +286,10 @@ unstarted() { # workload
 mkdir -p "$dir/turns"
 for workload in boot TETRIS1 XONIX; do
     for kind in jsoo mel; do
-        spawn "$dir/turns/$workload.$kind.log" turns $kind $workload frames "$dir/turns/$workload.$kind"
+        spawn "$dir/turns/$workload.$kind.log" turns $kind --live=false --expect=general \
+            $workload frames "$dir/turns/$workload.$kind"
+        spawn "$dir/turns/$workload.$kind.live.log" turns $kind --live=true --expect=live \
+            $workload frames "$dir/turns/$workload.$kind.live"
     done
 done
 for workload in TETRIS1 XONIX; do
@@ -292,6 +298,10 @@ done
 join
 for workload in boot TETRIS1 XONIX; do
     equal "$workload: the frames under jsoo and mel" "$dir/turns/$workload.jsoo" "$dir/turns/$workload.mel"
+    for kind in jsoo mel; do
+        equal "$workload: the frames of general and live rounds under $kind" \
+            "$dir/turns/$workload.$kind" "$dir/turns/$workload.$kind.live"
+    done
     each_counts "$dir/turns/$workload.jsoo"
     cat "$dir/turns/$workload.jsoo.log"
 done

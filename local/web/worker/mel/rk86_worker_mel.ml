@@ -14,6 +14,10 @@ external listen : host -> ((js -> unit)[@mel.uncurry]) -> unit = "listen" [@@mel
 external fetch : host -> string -> ((bool -> string -> unit)[@mel.uncurry]) -> unit = "fetch"
 [@@mel.send]
 
+(* only a test gives these *)
+external live : host -> bool option = "live" [@@mel.get] [@@mel.return undefined_to_opt]
+external counted : host -> js option = "onRound" [@@mel.get] [@@mel.return undefined_to_opt]
+external on_round : host -> bool -> unit = "onRound" [@@mel.send]
 external inj : 'a -> js = "%identity"
 external as_bool : js -> bool = "%identity"
 external as_float : js -> float = "%identity"
@@ -60,5 +64,6 @@ end
 module Worker = Rk86_web_core.Worker.Make (Rk86_wasm_engine_mel) (Host)
 
 let () =
-  let worker = Worker.create () in
+  let on_round = Option.map (fun (_ : js) ~live -> on_round host live) (counted host) in
+  let worker = Worker.create ?live:(live host) ?on_round () in
   listen host (fun message -> Worker.receive worker (wire message))

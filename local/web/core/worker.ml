@@ -100,7 +100,7 @@ module Make (E : Rk86_session.Engine.S) (H : Host) = struct
 
   type t = { live : bool; on_round : live:bool -> unit; mutable session : session option }
 
-  let create ?(live = false) ?(on_round = fun ~live:_ -> ()) () = { live; on_round; session = None }
+  let create ?(live = true) ?(on_round = fun ~live:_ -> ()) () = { live; on_round; session = None }
   let send m = H.post (Protocol.from_worker_wire m)
   let error text = send (Error text)
 

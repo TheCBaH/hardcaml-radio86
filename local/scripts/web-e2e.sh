@@ -66,9 +66,9 @@ path() { # status, runtime, mode
     [ $status -eq "$1" ] || { echo "web-e2e: $2 $3: the path check gave $status, not $1" >&2; exit 1; }
 }
 for runtime in node chromium; do
-    path 0 $runtime true
-    path 0 $runtime default=general
-    path 3 $runtime default=live
+    path 0 $runtime false
+    path 0 $runtime default=live
+    path 3 $runtime default=general
 done
 
 # a game left at its title is refused

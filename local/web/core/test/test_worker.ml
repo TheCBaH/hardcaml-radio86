@@ -723,6 +723,6 @@ let%expect_test "general and live rounds" =
     {|
     30 general rounds, 0 live
     0 general rounds, 30 live
-    30 general rounds, 0 live
+    0 general rounds, 30 live
     19 messages, 7 of them frames; equal: true true
     |}]
